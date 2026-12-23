@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -32,13 +32,14 @@ namespace Wsm
             if(section=="drivers")
             {
                 AddDriverActions(actions,en);
+                AddStagingActions(actions,en);
                 actions.Add(new SystemAction("driver-ranks",T(en,"Совместимые драйверы и ранги","Matching drivers and ranks"),
                     T(en,"PnPUtil покажет совместимые пакеты Driver Store для подключённых устройств и ранг каждого пакета.","PnPUtil lists matching Driver Store packages and their ranks for connected devices."),false));
             }
             if(section=="drivers" || section=="repair")
                 actions.Add(new SystemAction("scan-drivers", T(en,"Найти обновления драйверов","Find driver updates"),
-                    T(en,"Windows Update проверит предложения для этого компьютера. Поиск может занять несколько минут. Для установки используйте выбор драйверов в Windows Update.",
-                        "Windows Update will search for applicable drivers. This may take several minutes. Select drivers for installation in Windows Update."),false));
+                    T(en,"Windows Update проверит предложения для этого компьютера. Поиск может занять несколько минут. Для поддерживаемых предложений появится команда добавления в Driver Store.",
+                        "Windows Update will search for applicable drivers. This may take several minutes. Supported offers can be staged in the Driver Store."),false));
             if(section=="drivers")
                 actions.Add(new SystemAction("backup-drivers",T(en,"Сохранить OEM-драйверы","Back up OEM drivers"),
                     T(en,"Скопировать доступные пакеты OEM из Driver Store в новую папку WindowsSetupManager в локальных данных пользователя. Потребуется место на диске.",
@@ -83,6 +84,7 @@ namespace Wsm
         public static string Run(string id,bool en)
         {
             if(id!=null && id.StartsWith("maint.",StringComparison.Ordinal)) return Maintain(id,en);
+            if(id!=null && id.StartsWith("stage.",StringComparison.Ordinal)) return StageOffer(id.Substring(6),en);
             switch(id)
             {
                 case "scan-drivers": return string.Join(Environment.NewLine, UpdateList(true,true,en,false));
@@ -128,6 +130,7 @@ namespace Wsm
                 if((int)result.ResultCode!=2) throw new InvalidOperationException("Windows Update • "+((int)result.ResultCode));
                 updates=result.Updates;
                 var offers=new Dictionary<string,string>(StringComparer.Ordinal);
+                var stageable=new Dictionary<string,string>(StringComparer.Ordinal);
                 var present=drivers ? PresentDeviceIds() : null;
                 int count=(int)updates.Count;
                 lines.Add(T(en,"Доступно: ","Available: ")+count);
@@ -157,13 +160,14 @@ namespace Wsm
                                     string key=OfferKey((string)identity.UpdateID,(int)identity.RevisionNumber);
                                     offers[key]=Value((object)u.Title);
                                     if(IsSkipped(key)) continue;
+                                    if(match!=null && DriverTicket.CanStageClass(deviceClass)) stageable[key]=s;
                                 } finally { Release((object)identity); }
                             }
                             lines.Add(s);
                         }
                         finally { Release((object)u); }
                     }
-                if(drivers) lock(OfferLock) LastOffers=offers;
+                if(drivers) lock(OfferLock) { LastOffers=offers; StageableOffers=stageable; }
             }
             finally { Release((object)updates); Release((object)result); Release((object)search); Release((object)session); }
             return lines;

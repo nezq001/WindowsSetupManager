@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -135,8 +135,9 @@ public partial class Shell : Window {
         if(current=="settings"){Preferences();return;}
         if(RenderConfiguration(current))return;
         Heading(Label(page),current=="home"?Environment.MachineName:null);
+        if(current=="drivers")DriverPanel();
         var actions=new WrapPanel();body.Children.Add(actions);
-        actions.Children.Add(Btn(T("Обновить","Refresh"),delegate{cache.Remove(CacheKey());Render();},true));
+        actions.Children.Add(Btn(T("Обновить","Refresh"),delegate{cache.Remove(CacheKey());if(current=="drivers")ResetDriverPanel();Render();},true));
         if(current=="home")foreach(var id in new[]{"drivers","profiles","recovery"}){var p=pages.First(x=>x.Id==id);actions.Children.Add(Btn(Label(p)+"  ›",delegate{Go(p.Id);},false));}
         LoadActions(actions,current,revision);
         AddSettingsLink(actions); AddReadStatus();
@@ -158,7 +159,7 @@ public partial class Shell : Window {
     }
     private void ConfirmAction(SystemAction action){
         string detail=action.Detail+(action.Elevated?Environment.NewLine+T("Windows запросит права администратора.","Windows will request administrator approval."):"");
-        if(!Confirm(action.Title,detail))return;bool english=en;if(action.Id=="scan-drivers" || action.Id=="scan-updates" || action.Id=="trim-status"){RunRead(action.Id,action.Title,()=>SystemEngine.Run(action.Id,english));return;}RunAction(action.Title,()=>SystemEngine.Run(action.Id,english));
+        if(!Confirm(action.Title,detail))return;if(action.Id.StartsWith("stage.",StringComparison.Ordinal))ResetDriverPanel();bool english=en;if(action.Id=="scan-drivers" || action.Id=="scan-updates" || action.Id=="trim-status"){RunRead(action.Id,action.Title,()=>SystemEngine.Run(action.Id,english));return;}RunAction(action.Title,()=>SystemEngine.Run(action.Id,english));
     }
     private bool Confirm(string title,string detail){return MessageBox.Show(this,detail,title,MessageBoxButton.OKCancel,MessageBoxImage.Information,MessageBoxResult.Cancel)==MessageBoxResult.OK;}
     private async void RunAction(string title,Func<string> operation){

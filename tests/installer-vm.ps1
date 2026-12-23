@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw "Disposable hosted runner required" }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$install = Join-Path $env:RUNNER_TEMP ('wsm-install-' + [guid]::NewGuid())
+$install = Join-Path $env:ProgramFiles 'Windows Setup Manager'
 $setup = Join-Path $root 'dist\WindowsSetupManager-Setup-x64.exe'
 function Wait-Tool($file, $arguments) {
     $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -11,6 +11,10 @@ function Wait-Tool($file, $arguments) {
 Wait-Tool $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $install + '"'))
 $exe = Join-Path $install 'WindowsSetupManager.exe'
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $root 'build\WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
+$broker = Join-Path $install 'Wsm.DriverHost.exe'
+if ((Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $root 'build\Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
+$invalid = Start-Process -FilePath $broker -ArgumentList @('install','invalid') -WindowStyle Hidden -Wait -PassThru
+if ($invalid.ExitCode -ne 87) {throw 'Broker accepted invalid selection'}
 $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
 try {
     if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Installed UI startup failed'}

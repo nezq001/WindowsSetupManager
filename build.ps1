@@ -12,11 +12,20 @@ $logic = @(Get-ChildItem core/*.cs, engine/*.cs | ForEach-Object FullName)
 $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
 & $compiler @options /target:winexe /win32manifest:packaging/app.manifest /out:build/WindowsSetupManager.exe @logic @window
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
+
+$broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
+$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
+& $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
+if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 if ($Test) {
-    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs")
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}
+    & $compiler @options /target:exe /main:DriverBrokerTests /out:build/DriverBrokerTests.exe @shared @broker (Join-Path $PSScriptRoot "tests\DriverBrokerTests.cs")
+    if ($LASTEXITCODE -ne 0) {throw "Driver broker test compilation failed"}
+    & .\build\DriverBrokerTests.exe
+    if ($LASTEXITCODE -ne 0) {throw "Driver broker tests failed"}
 }
 if ($Package) {
     New-Item -ItemType Directory -Force dist | Out-Null

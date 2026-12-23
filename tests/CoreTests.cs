@@ -60,6 +60,7 @@ internal static class CoreTests
             Reject<InvalidDataException>(()=>SoftwareEngine.Run(new[]{"unknown"},"install",true),"reject unknown package");
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
             Console.WriteLine("Passed "+count+" checks.");
+            DriverJournalTests.Run();
         } finally {
             Registry.CurrentUser.DeleteSubKeyTree(branch,false);
             Directory.Delete(ProfileEngine.Data,true);

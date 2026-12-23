@@ -1,14 +1,16 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
 AppName=Windows Setup Manager
-#define WsmVersion "0.1.0-alpha.1"
+#define WsmVersion "0.1.0-alpha.2"
 AppVersion={#WsmVersion}
 VersionInfoVersion=0.1.0.0
 VersionInfoProductTextVersion={#WsmVersion}
 AppVerName=Windows Setup Manager {#WsmVersion}
-DefaultDirName={localappdata}\Programs\Windows Setup Manager
+DefaultDirName={commonpf64}\Windows Setup Manager
 DefaultGroupName=Windows Setup Manager
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+UsePreviousAppDir=no
+DisableDirPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
@@ -22,8 +24,18 @@ UninstallDisplayIcon={app}\WindowsSetupManager.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
+Source: "..\build\Wsm.DriverHost.exe"; DestDir: "{commonpf64}\Windows Setup Manager"; Flags: ignoreversion
 Source: "..\build\WindowsSetupManager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\Windows Setup Manager"; Filename: "{app}\WindowsSetupManager.exe"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if CompareText(ExpandFileName(ExpandConstant('{app}')), ExpandConstant('{commonpf64}\Windows Setup Manager')) <> 0 then
+    Result := 'Install Windows Setup Manager in its fixed Program Files directory.'
+  else
+    Result := '';
+end;

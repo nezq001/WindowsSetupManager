@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.Eventing.Reader;
@@ -88,6 +88,7 @@ namespace Wsm
             {
                 case "home":
                     Hardware(r);
+                    AddDriverJournal(r);
                     Volumes(r);
                     Problems(r);
                     Protection(r);
@@ -97,6 +98,7 @@ namespace Wsm
                     Events(r, "System", false);
                     break;
                 case "drivers":
+                    AddDriverJournal(r);
                     r.Group(T(en,"Сохранённые копии драйверов","Driver backups"), DriverBackups);
                     r.Group(T(en,"Драйверы в последних 250 операциях Windows Update","Driver entries among the latest 250 Windows Update operations"), () => DriverHistory(en));
                     Problems(r);
