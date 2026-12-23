@@ -67,3 +67,11 @@ The first hosted candidate run [51451410060](https://github.com/nezq001/WindowsS
 The release candidate adds two guarded hosted-only scenarios: actual startup-mode and runtime round trips on a uniquely identified disposable service, and public cleanup, restoration, archive review and release under a distinct temporary standard-user profile. These scenarios must pass in the hosted workflow before publishing.
 
 First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupManager/actions/runs/51455295122) passed the real SCM startup/runtime tests and all eight public cleanup assertions in the temporary non-administrator account. The publication gate held because PowerShell's alternate-credential process wrapper did not return an exit code. The lab launcher now keeps the native process handle and reads redirected output, requires a final marker emitted after fixture cleanup, and checks its exit code. Fixture code and launcher syntax were verified locally without running the lab on the owner PC.
+
+### Published alpha.12
+
+- Source commit `27462d542664267fe1ab2feee45dcdc185c6311b` passed [GitHub Actions run 51455809704](https://github.com/nezq001/WindowsSetupManager/actions/runs/51455809704).
+- The disposable native SCM lab verified startup-mode change/rollback, StartServiceW, ControlService STOP, both runtime rollback directions and startup/runtime interlocks on an inert service fixture. The hosted standard-user lab created an isolated account and verified public preview, selected-file removal, compressed backup, exact restoration, explicit archive verification, redundant archive release, and completion after fixture cleanup. Installer and portable launch, uninstall, manifest, driver stage-only, read-only diagnostics and UI smoke all passed.
+- [Published prerelease v0.1.0-alpha.12](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.12) was downloaded and both assets matched the published SHA-256 manifest.
+- Setup `c8f7ca946dce5f551d773f05a4bb50590b6f37396cebaae1ea10ed09535422e0`.
+- Portable `8a35a6aa1802adbac586bdbfdddd457b34f9cc3a597771685fe98f2db5e91bbc`.
