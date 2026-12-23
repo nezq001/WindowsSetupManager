@@ -25,13 +25,31 @@ namespace Wsm
         [DllImport("setupapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
         private static extern bool SetupGetStringFieldW(ref Context line,uint index,StringBuilder value,uint size,out uint needed);
 
-        internal static bool Supports(string inf,string hardwareId)
+        internal static string VersionField(string inf,string key,uint index)
         {
+            uint errorLine;
+            IntPtr file=SetupOpenInfFileW(inf,null,2,out errorLine);
+            if(file==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                Context context;
+                if(!SetupFindFirstLineW(file,"Version",key,out context)) return null;
+                var value=new StringBuilder(4096);
+                uint needed;
+                return SetupGetStringFieldW(ref context,index,value,(uint)value.Capacity,out needed)?value.ToString():null;
+            } finally { SetupCloseInfFile(file); }
+        }
+
+        internal static bool Supports(string inf,string hardwareId)
+        { return MatchingId(inf,new[]{hardwareId})!=null; }
+
+        internal static string MatchingId(string inf,string[] hardwareIds)
+        {
+            if(hardwareIds==null||hardwareIds.Length==0)return null;
             uint line; IntPtr file=SetupOpenInfFileW(inf,null,2,out line);
             if(file==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
             try {
                 Context manufacturer;
-                if(!SetupFindFirstLineW(file,"Manufacturer",null,out manufacturer)) return false;
+                if(!SetupFindFirstLineW(file,"Manufacturer",null,out manufacturer)) return null;
                 var text=new StringBuilder(4096);
                 do {
                     uint needed;
@@ -41,12 +59,14 @@ namespace Wsm
                     do {
                         uint count=SetupGetFieldCount(ref model);
                         for(uint field=2;field<=count;field++) {
-                            if(SetupGetStringFieldW(ref model,field,text,(uint)text.Capacity,out needed) &&
-                                String.Equals(text.ToString(),hardwareId,StringComparison.OrdinalIgnoreCase)) return true;
+                            if(!SetupGetStringFieldW(ref model,field,text,(uint)text.Capacity,out needed))continue;
+                            string modelId=text.ToString();
+                            string match=Array.Find(hardwareIds,id=>String.Equals(modelId,id,StringComparison.OrdinalIgnoreCase));
+                            if(match!=null)return match;
                         }
                     } while(SetupFindNextLine(ref model,out model));
                 } while(SetupFindNextLine(ref manufacturer,out manufacturer));
-                return false;
+                return null;
             } finally {SetupCloseInfFile(file);}
         }
     }

@@ -120,6 +120,9 @@ namespace Wsm
             using(algorithm)using(var stream=File.OpenRead(file))return BitConverter.ToString(algorithm.ComputeHash(stream)).Replace("-","");
         }
         public static string Download(VendorDevice choice,bool en){
+            using(var result=DownloadDetailed(choice,en))return result.Report;
+        }
+        public static VendorInspection DownloadDetailed(VendorDevice choice,bool en){
             var d=Search(choice);
             if(d.Download==null || !Eq(d.Download,choice.Download))throw new InvalidOperationException("Offer changed. Repeat search.");
             string extension=Path.GetExtension(new Uri(d.Download).AbsolutePath);
@@ -127,29 +130,35 @@ namespace Wsm
             string folder=Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsSetupManager","VendorDownloads",Guid.NewGuid().ToString("N"))).FullName;
             string file=Path.Combine(folder,"driver"+extension);
             string temporary=Path.Combine(folder,"driver.partial");
+            VendorInspection result=null;
             try{
                 using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))Transfer(d,d.Download,stream,3L*1024*1024*1024);
                 if(d.Sha512!=null && !Eq(Hash(temporary,SHA512.Create()),d.Sha512))throw new InvalidDataException("Vendor SHA512 mismatch.");
-                string report=InspectPayload(d,temporary,extension,en);
+                result=InspectPayload(d,temporary,extension,en,false);
                 string digest=Hash(temporary,SHA256.Create());
                 File.Move(temporary,file);
-                return report+Environment.NewLine+file+Environment.NewLine+"SHA256: "+digest;
-            }catch{File.Delete(temporary);throw;}
+                result.Report+=Environment.NewLine+file+Environment.NewLine+"SHA256: "+digest;
+                return result;
+            }catch{if(result!=null)result.Dispose();File.Delete(temporary);throw;}
         }
         public static string Inspect(VendorDevice d,string file,bool en){
-            if(Directory.Exists(file))return CheckInfFolder(d,file,en);
-            return InspectPayload(d,file,Path.GetExtension(file),en);
+            using(var result=InspectDetailed(d,file,en))return result.Report;
         }
-        private static string InspectPayload(VendorDevice d,string file,string extension,bool en){
+        public static VendorInspection InspectDetailed(VendorDevice d,string file,bool en){
+            if(Directory.Exists(file))return new VendorInspection(CheckInfFolder(d,file,en));
+            return InspectPayload(d,file,Path.GetExtension(file),en,true);
+        }
+        private static VendorInspection InspectPayload(VendorDevice d,string file,string extension,bool en,bool makeSnapshot){
             if(Eq(extension,".exe")){
+                if(VendorPackage.SupportsExtraction(d))return VendorPackage.Inspect(d,file,en,makeSnapshot);
                 string signer=VendorSignature.Publisher(file,d.Vendor);
-                return signer+Environment.NewLine+(en?"Publisher verified. Hardware ID and catalog compatibility of embedded INF remain unverified. WSM never executes this package.":"Издатель проверен. Совместимость Hardware ID и каталог вложенного INF ещё не подтверждены. WSM не запускает этот пакет.");
+                return new VendorInspection(signer+Environment.NewLine+(en?"Publisher verified. Hardware ID and catalog compatibility of embedded INF remain unverified. WSM never executes this package.":"Издатель проверен. Совместимость Hardware ID и каталог вложенного INF ещё не подтверждены. WSM не запускает этот пакет."));
             }
             if(!Eq(extension,".zip"))throw new InvalidDataException("ZIP or EXE required.");
             string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-vendor-"+Guid.NewGuid().ToString("N"))).FullName;
             try{
                 ExtractZip(file,folder);
-                return CheckInfFolder(d,folder,en);
+                return new VendorInspection(CheckInfFolder(d,folder,en));
             }finally{Directory.Delete(folder,true);}
         }
         private static string CheckInfFolder(VendorDevice d,string folder,bool en){

@@ -45,7 +45,7 @@ namespace Wsm
         {
             if(command=="batch") return DriverBatch.Valid(identity);
             if (String.IsNullOrEmpty(identity) || identity.Length > 64) return false;
-            if (command == "install") return Regex.IsMatch(identity, @"\A[0-9a-f]{64}\z");
+            if (command == "install" || command == "stage-vendor") return Regex.IsMatch(identity, @"\A[0-9a-f]{64}\z");
             Guid id;
             if (command == "rollback") return Guid.TryParseExact(identity, "N", out id) && id != Guid.Empty && identity == id.ToString("N");
             if (command != "stage") return false;
@@ -84,7 +84,7 @@ namespace Wsm
                     code.ToString(CultureInfo.InvariantCulture) + ". " + (en
                     ? "Refresh the Drivers page to inspect the journal and the active INF."
                     : "Обновите раздел «Драйверы», чтобы проверить журнал и активный INF."));
-            if (command == "stage") return en
+            if (command == "stage" || command == "stage-vendor") return en
                 ? "The package is staged. Search the local Driver Store, then select the device and INF you want to install."
                 : "Пакет добавлен в хранилище. Выполните поиск в локальном Driver Store и выберите устройство и INF для установки.";
             if(command=="batch") return code==3010

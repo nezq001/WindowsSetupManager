@@ -1,7 +1,7 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
 AppName=Windows Setup Manager
-#define WsmVersion "0.1.0-alpha.4"
+#define WsmVersion "0.1.0-alpha.5"
 AppVersion={#WsmVersion}
 VersionInfoVersion=0.1.0.0
 VersionInfoProductTextVersion={#WsmVersion}
@@ -24,6 +24,7 @@ UninstallDisplayIcon={app}\WindowsSetupManager.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
+Source: "..\build\extractor\*"; DestDir: "{app}\extractor"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\Wsm.DriverHost.exe"; DestDir: "{commonpf64}\Windows Setup Manager"; Flags: ignoreversion
 Source: "..\build\WindowsSetupManager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion

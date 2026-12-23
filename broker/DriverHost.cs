@@ -34,7 +34,7 @@ namespace Wsm
             if(args.Length!=2) return 87;
             Guid id;
             string verb=args[0],ticket=args[1];
-            if(!(verb=="batch" && DriverBatch.Valid(ticket) || verb=="install" && Regex.IsMatch(ticket,@"\A[0-9a-f]{64}\z") ||
+            if(!(verb=="stage-vendor" && VendorStage.ValidTicket(ticket) || verb=="batch" && DriverBatch.Valid(ticket) || verb=="install" && Regex.IsMatch(ticket,@"\A[0-9a-f]{64}\z") ||
                  verb=="rollback" && Guid.TryParseExact(ticket,"N",out id) ||
                  verb=="stage" && DriverStage.ValidOffer(ticket))) return 87;
             var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Windows Setup Manager","Wsm.DriverHost.exe");
@@ -43,6 +43,7 @@ namespace Wsm
             Environment.CurrentDirectory=Environment.SystemDirectory;
             try {
                 if(verb=="stage") { DriverStage.Run(ticket); return 0; }
+                if(verb=="stage-vendor") { VendorStage.Run(ticket); return 0; }
                 if(verb=="batch") {
                     var plan=DriverBatch.Resolve(ticket,DriverNative.List());
                     foreach(var item in plan) DriverNative.Validate(item,false);

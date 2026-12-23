@@ -13,8 +13,13 @@ $exe = Join-Path $install 'WindowsSetupManager.exe'
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $root 'build\WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
 $broker = Join-Path $install 'Wsm.DriverHost.exe'
 if ((Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $root 'build\Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
+foreach($file in Get-ChildItem (Join-Path $root "build\extractor") -File){
+    if((Get-FileHash (Join-Path $install ("extractor\"+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw "Installed extractor file mismatch"}
+}
 $invalid = Start-Process -FilePath $broker -ArgumentList @('install','invalid') -WindowStyle Hidden -Wait -PassThru
 if ($invalid.ExitCode -ne 87) {throw 'Broker accepted invalid selection'}
+$invalidVendor = Start-Process -FilePath $broker -ArgumentList @("stage-vendor","invalid") -WindowStyle Hidden -Wait -PassThru
+if ($invalidVendor.ExitCode -ne 87) {throw "Broker accepted invalid vendor ticket"}
 $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
 try {
     if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Installed UI startup failed'}

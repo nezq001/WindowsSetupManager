@@ -53,7 +53,17 @@ function Invoke-ReleasePreflight {
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.exe')
     try {
         $entries=@($zip.Entries | ForEach-Object {$_.FullName})
-        if(($entries.Count -ne 3) -or (@(Compare-Object -CaseSensitive @('WindowsSetupManager.exe','README.md','LICENSE') $entries).Count -ne 0)){throw 'Unexpected portable contents.'}
+        $expectedEntries=@('WindowsSetupManager.exe','README.md','LICENSE',
+            'extractor/7za.exe','extractor/License.txt','extractor/readme.txt','extractor/LGPL-2.1.txt','extractor/SOURCE.txt','extractor/SOURCE.7z')
+        $actualFiles=@($zip.Entries | Where-Object { $_.Name -ne '' } | ForEach-Object { $_.FullName.Replace('\','/') })
+        if(($actualFiles.Count -ne $expectedEntries.Count) -or (@(Compare-Object -CaseSensitive $expectedEntries $actualFiles).Count -ne 0)){throw 'Unexpected portable contents.'}
+        $extractorEntry=$zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'extractor/7za.exe' }
+        $stream=$extractorEntry.Open()
+        try {
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try { $digest=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $sha.Dispose() }
+            if($digest -ne 'DD3757F31C97E33776F2590317D4FB12F2DA075DB3DBB1E3F94D0F2A01D84FFA'){throw 'Unexpected bundled extractor hash.'}
+        } finally { $stream.Dispose() }
         $entry=$zip.GetEntry('WindowsSetupManager.exe')
         if($entry.Length -lt 1 -or $entry.Length -gt 268435456){throw 'Unexpected executable size.'}
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$tmp,$false)

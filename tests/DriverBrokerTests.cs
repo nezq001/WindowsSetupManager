@@ -8,6 +8,7 @@ internal static class DriverBrokerTests
 {
     public static void Main(string[] args)
     {
+        VendorStageTests.Run();
         string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-cab-test-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
             if(args.Length==1) {

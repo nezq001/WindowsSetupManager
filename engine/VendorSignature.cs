@@ -22,6 +22,7 @@ namespace Wsm
         [DllImport("wintrust.dll",ExactSpelling=true)]
         private static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
         internal static bool PublisherAllowed(string vendor,string name){
+            if(vendor=="AMD"&&String.Equals(name,"Advanced Micro Devices",StringComparison.OrdinalIgnoreCase))return true;
             return String.Equals(name,vendor=="NVIDIA"?"NVIDIA Corporation":vendor=="AMD"?"Advanced Micro Devices, Inc.":
                 vendor=="Intel"?"Intel Corporation":vendor=="Realtek"?"Realtek Semiconductor Corp.":"",StringComparison.OrdinalIgnoreCase) && !String.IsNullOrEmpty(name);
         }
@@ -52,6 +53,19 @@ namespace Wsm
         private static extern bool SetupDiGetINFClassW(string inf,out Guid id,StringBuilder name,uint capacity,out uint required);
         [DllImport("setupapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
         private static extern bool SetupVerifyInfFileW(string inf,IntPtr platform,ref Signer info);
+        internal static bool DisplayProviderAllowed(string vendor,string provider){
+            if(String.IsNullOrWhiteSpace(provider))return false;
+            string[] names=vendor=="NVIDIA"?new[]{"NVIDIA","NVIDIA Corporation"}:
+                vendor=="AMD"?new[]{"AMD","Advanced Micro Devices","Advanced Micro Devices, Inc.","Advanced Micro Devices Inc.","ATI Technologies Inc."}:new string[0];
+            return Array.Exists(names,name=>String.Equals(name,provider.Trim(),StringComparison.OrdinalIgnoreCase));
+        }
+        internal static bool DisplayInfMatches(string inf,string vendor){
+            Guid guid;uint required;var name=new StringBuilder(256);
+            if(!SetupDiGetINFClassW(inf,out guid,name,(uint)name.Capacity,out required)||
+                guid!=new Guid("4d36e968-e325-11ce-bfc1-08002be10318")||
+                !String.Equals(name.ToString(),"Display",StringComparison.OrdinalIgnoreCase))return false;
+            return InfMatches(inf,"Display")&&DisplayProviderAllowed(vendor,InfModels.VersionField(inf,"Provider",1));
+        }
         internal static bool InfMatches(string inf,string cls){
             Guid guid; uint required;var name=new StringBuilder(256);
             var signer=new Signer{Size=(uint)Marshal.SizeOf(typeof(Signer))};

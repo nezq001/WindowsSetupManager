@@ -14,18 +14,20 @@ $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
-$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
+$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs", "engine\VendorSignature.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
 & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
+& (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
     & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}
-    & $compiler @options /target:exe /main:DriverBrokerTests /out:build/DriverBrokerTests.exe @shared @broker (Join-Path $PSScriptRoot "tests\DriverBrokerTests.cs")
+    & $compiler @options /target:exe /main:DriverBrokerTests /out:build/DriverBrokerTests.exe @shared @broker (Join-Path $PSScriptRoot "tests\DriverBrokerTests.cs") (Join-Path $PSScriptRoot "tests\VendorStageTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Driver broker test compilation failed"}
     & .\build\DriverBrokerTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Driver broker tests failed"}
+    & (Join-Path $PSScriptRoot "tests\vendor-archive.ps1")
 }
 if ($Package) {
     New-Item -ItemType Directory -Force dist | Out-Null
@@ -36,7 +38,7 @@ if ($Package) {
     if (!$iscc) {throw "Install Inno Setup 6 to generate Setup"}
     & $iscc /Qp packaging/setup.iss
     if ($LASTEXITCODE -ne 0) {throw "Installer compilation failed"}
-    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, README.md, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
+    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
     $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/WindowsSetupManager-Setup-x64.exe, dist/WindowsSetupManager-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
     $sums | Set-Content -Encoding ASCII dist/SHA256SUMS.txt
 }

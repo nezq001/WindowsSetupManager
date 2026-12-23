@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -72,10 +73,50 @@ namespace Wsm.Tests
             string hex = new String('a',64);
             string guid = "10b226b5-234d-4e93-a222-40cf92d3f873";
             Func<string,string,bool> valid = (op,id) => (bool)validate.Invoke(null,new object[]{op,id});
-            Assert(valid("install",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2"),"Valid driver identity rejected.");
-            Assert(!valid("install",hex+" ") && !valid("rollback"," "+guid.Replace("-","")) &&
+            Assert(valid("install",hex) && valid("stage-vendor",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2"),"Valid driver identity rejected.");
+            Assert(!valid("stage-vendor",hex+" ") && !valid("stage-vendor",@"C:\driver.exe") && !valid("install",hex+" ") && !valid("rollback"," "+guid.Replace("-","")) &&
                 !valid("stage",guid+".02") && !valid("stage",guid+".2 /extra") &&
                 !valid("install",@"C:\driver.inf") && !valid("unknown",hex),"Unexpected driver identity accepted.");
+        }
+
+        private static void VendorSelection(bool english)
+        {
+            var device=new VendorDevice{Instance="GPU-A",Name="Fixture GPU A",Vendor="NVIDIA",Class="Display"};
+            var second=new VendorDevice{Instance="GPU-B",Name="Fixture GPU B",Vendor="AMD",Class="Display"};
+            string hash=new String('a',64),root=Path.Combine(Path.GetTempPath(),"WSM-ui-fixture");
+            var inf=(VendorInfCandidate)Activator.CreateInstance(typeof(VendorInfCandidate),Private,null,
+                new object[]{root,Path.Combine(root,"fixture.inf"),"NVIDIA","1.2","PCI\\VEN_10DE&DEV_1234",hash},null);
+            var inspect=(VendorInspection)Activator.CreateInstance(typeof(VendorInspection),Private,null,new object[]{"Verified fixture"},null);
+            typeof(VendorInspection).GetProperty("Candidates").SetValue(inspect,new[]{inf},null);
+            typeof(VendorInspection).GetField("Device",Private).SetValue(inspect,device);
+            typeof(Shell).GetField("vendorDevices",Private).SetValue(window,new[]{device,second});
+            typeof(Shell).GetField("vendorInstance",Private).SetValue(window,device.Instance);
+            typeof(Shell).GetField("vendorInspection",Private).SetValue(window,inspect);
+            Call("Go","drivers");
+            var panel=Field<StackPanel>("body");
+            string stage=english?"Stage INF in Driver Store":"Добавить INF в Driver Store";
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,stage)),"Missing verified vendor INF staging control.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("fixture.inf")&&t.Text.Contains(hash)),"Missing verified INF details.");
+            var vendorList=Descendants<ComboBox>(panel).First(c=>c.Items.OfType<ComboBoxItem>().Any(x=>x.Tag is VendorDevice));
+            vendorList.SelectedIndex=1;Pump();
+            Assert(Field<VendorInspection>("vendorInspection")==null,"Vendor preview leaked across device change.");
+            Assert(!Descendants<Button>(Field<StackPanel>("body")).Any(b=>Equals(b.Content,stage)),"Stale vendor staging control after device change.");
+            typeof(Shell).GetField("vendorDevices",Private).SetValue(window,null);
+            typeof(Shell).GetField("vendorInstance",Private).SetValue(window,null);
+
+            var selected=new DriverCandidate{Instance="GPU-A",Name="Selected fixture",CurrentInf="oem1.inf",Inf="oem2.inf",Hash=hash};
+            var other=new DriverCandidate{Instance="GPU-B",Name="Other fixture",CurrentInf="oem3.inf",Inf="oem4.inf",Hash=new String('b',64)};
+            var alternate=new DriverCandidate{Instance="GPU-A",Name="Wrong INF alternative",CurrentInf="oem1.inf",Inf="oem5.inf",Hash=new String('c',64)};
+            var refreshed=new[]{alternate,other,selected};
+            var key=typeof(Shell).Assembly.GetType("Wsm.DriverTicket").GetMethod("Key",BindingFlags.Public|BindingFlags.Static);
+            Func<DriverCandidate,string> ticket=c=>(string)key.Invoke(null,new object[]{c});
+            var batch=Field<HashSet<string>>("batchSelection");batch.Clear();
+            batch.Add(ticket(other));batch.Add(ticket(alternate));
+            var selectMatch=typeof(Shell).GetMethod("SelectPreparedMatch",Private);
+            Assert((bool)selectMatch.Invoke(window,new object[]{refreshed,selected.Instance,hash}),"Could not select prepared driver's digest.");
+            Assert(batch.Count==2&&batch.Contains(ticket(selected))&&batch.Contains(ticket(other)),"Prepared driver batch selection lost another device or retained a conflicting INF.");
+            Assert(!(bool)selectMatch.Invoke(window,new object[]{refreshed,selected.Instance,new String('f',64)}),"Unknown INF digest selected for batch.");
+            batch.Clear();
         }
         [STAThread]
         public static int Main()
@@ -119,12 +160,13 @@ namespace Wsm.Tests
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
                     DriverSelection(english);
+                    VendorSelection(english);
                     Call("Go", "software");
                     Assert(Field<StackPanel>("body").Children.Count >= 4, "Missing software catalog.");
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver package selection (no installation).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection (no installation).");
                 return 0;
             }
             catch (Exception ex)
