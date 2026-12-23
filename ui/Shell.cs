@@ -135,7 +135,7 @@ public partial class Shell : Window {
         if(current=="settings"){Preferences();return;}
         if(RenderConfiguration(current))return;
         Heading(Label(page),current=="home"?Environment.MachineName:null);
-        if(current=="drivers")DriverPanel();
+        if(current=="drivers"){DriverPanel();AddReadStatus();return;}
         var actions=new WrapPanel();body.Children.Add(actions);
         actions.Children.Add(Btn(T("Обновить","Refresh"),delegate{cache.Remove(CacheKey());if(current=="drivers")ResetDriverPanel();Render();},true));
         if(current=="home")foreach(var id in new[]{"drivers","profiles","recovery"}){var p=pages.First(x=>x.Id==id);actions.Children.Add(Btn(Label(p)+"  ›",delegate{Go(p.Id);},false));}

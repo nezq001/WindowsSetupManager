@@ -31,7 +31,7 @@ namespace Wsm
         }
         internal sealed class Request
         {
-            public string Vendor, Instance, Inf;
+            public string Vendor, Instance, Inf, Class;
             public Entry[] Files;
         }
 
@@ -70,19 +70,23 @@ namespace Wsm
                 throw new InvalidDataException("Invalid vendor ticket or manifest size.");
             using(var sha=SHA256.Create()) if(Hex(sha.ComputeHash(bytes))!=ticket)throw new InvalidDataException("Vendor manifest digest changed.");
             string[] lines=Utf8.GetString(bytes).Split('\n');
-            if(lines.Length<6||lines.Length>MaxFiles+5||lines[0]!="WSM-VENDOR-1"||
-                (lines[1]!="NVIDIA"&&lines[1]!="AMD")||lines[lines.Length-1]!="")
+            bool legacy=lines[0]=="WSM-VENDOR-1";
+            int firstFile=legacy?4:5;
+            if(lines.Length<firstFile+2||lines.Length>MaxFiles+firstFile+1||
+                (!legacy&&lines[0]!="WSM-VENDOR-2")||lines[lines.Length-1]!="")
                 throw new InvalidDataException("Invalid vendor manifest format.");
-            var request=new Request{Vendor=lines[1],Instance=Decode(lines[2],512),Inf=RelativePath(Decode(lines[3],512))};
-            string vendorId=request.Vendor=="NVIDIA"?"10DE":"1002";
-            if(!Regex.IsMatch(request.Instance,@"\APCI\\VEN_"+vendorId+@"&DEV_[0-9A-F]{4}(?:&|\\)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)||
+            var request=new Request{Vendor=lines[1],Instance=Decode(lines[2],512),Inf=RelativePath(Decode(lines[3],512)),
+                Class=legacy?"Display":Decode(lines[4],64)};
+            if((legacy&&request.Vendor!="NVIDIA"&&request.Vendor!="AMD")||
+                !VendorSignature.ClassAllowed(request.Vendor,request.Class)||
+                !VendorSignature.HardwareVendorMatches(request.Vendor,request.Instance)||
                 !request.Inf.EndsWith(".inf",StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Invalid vendor device or INF.");
+                throw new InvalidDataException("Invalid vendor device, class or INF.");
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var entries=new List<Entry>();
             string previous=null;
             long size=0;
-            for(int i=4;i<lines.Length-1;i++){
+            for(int i=firstFile;i<lines.Length-1;i++){
                 string[] fields=lines[i].Split(' ');
                 long length;
                 if(fields.Length!=3||!ValidTicket(fields[0])||!Int64.TryParse(fields[1],NumberStyles.None,CultureInfo.InvariantCulture,out length)||
@@ -201,16 +205,19 @@ namespace Wsm
 
         private static string LiveMatch(Request request,string inf)
         {
-            string ven=request.Vendor=="NVIDIA"?"10DE":"1002";
-            using(var query=new ManagementObjectSearcher(@"root\cimv2","SELECT DeviceID,HardwareID,PNPClass FROM Win32_PnPEntity WHERE Present=True"))
+            using(var query=new ManagementObjectSearcher(@"root\cimv2","SELECT DeviceID,HardwareID,CompatibleID,PNPClass FROM Win32_PnPEntity WHERE Present=True"))
             using(var rows=query.Get()) foreach(ManagementObject row in rows) using(row){
-                if(!String.Equals(row["DeviceID"] as string,request.Instance,StringComparison.OrdinalIgnoreCase)||
-                    !String.Equals(row["PNPClass"] as string,"Display",StringComparison.OrdinalIgnoreCase))continue;
-                foreach(string id in row["HardwareID"] as string[]??new string[0])
-                    if(Regex.IsMatch(id??"",@"\APCI\\VEN_"+ven+@"&DEV_[0-9A-F]{4}(?:&|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)&&
-                        InfModels.Supports(inf,id))return id;
+                string instance=row["DeviceID"] as string;
+                string cls=row["PNPClass"] as string;
+                var hardwareIds=row["HardwareID"] as string[]??new string[0];
+                var compatibleIds=row["CompatibleID"] as string[]??new string[0];
+                if(!String.Equals(instance,request.Instance,StringComparison.OrdinalIgnoreCase)||
+                    !String.Equals(cls,request.Class,StringComparison.OrdinalIgnoreCase)||
+                    !VendorSignature.DeviceAllowed(request.Vendor,cls,instance,hardwareIds,compatibleIds))continue;
+                string match=InfModels.MatchingId(inf,hardwareIds.Where(id=>VendorSignature.HardwareVendorMatches(request.Vendor,id)).ToArray());
+                if(match!=null)return match;
             }
-            throw new InvalidDataException("No matching present display device / Активное совместимое устройство не найдено.");
+            throw new InvalidDataException("No matching present device / Активное совместимое устройство не найдено.");
         }
 
         internal static void Run(string ticket)
@@ -229,11 +236,11 @@ namespace Wsm
             try{
                 var request=VerifySnapshot(source,work,ticket);
                 string inf=Path.Combine(work,"payload",request.Inf.Replace('/',Path.DirectorySeparatorChar));
-                if(!VendorSignature.DisplayInfMatches(inf,request.Vendor))
-                    throw new InvalidDataException("Display INF class, provider or catalog signature invalid.");
+                if(!VendorSignature.VendorInfMatches(inf,request.Vendor,request.Class))
+                    throw new InvalidDataException("INF class, provider or catalog signature invalid.");
                 string hardware=LiveMatch(request,inf);
-                DriverHost.Confirm(DriverHost.T("Подготовить подписанный видеодрайвер в Driver Store?","Stage the signed display driver in Driver Store?")+"\n\n"+
-                    request.Vendor+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
+                DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
+                    request.Vendor+" / "+request.Class+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
                     DriverHost.T("Будет добавлен только пакет. Выберите устройство и драйвер для установки отдельно после подготовки.",
                         "Only the package will be staged. Select the device and driver separately after staging."));
                 LiveMatch(request,inf);

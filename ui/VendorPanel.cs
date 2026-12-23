@@ -25,7 +25,7 @@ namespace Wsm
         }
 
         private async void InspectVendor(string title,Func<VendorInspection> inspect){
-            if(vendorBusy||busy)return;
+            if(vendorBusy||busy||driverSearchRunning)return;
             busy=true;IsEnabled=false;progress.Visibility=Visibility.Visible;
             try{
                 var result=await Task.Run(inspect);
@@ -38,6 +38,7 @@ namespace Wsm
             }finally{
                 busy=false;IsEnabled=true;progress.Visibility=Visibility.Hidden;
                 RefreshDriverPanel();
+                if(current=="drivers"&&vendorDetailsTarget!=null)vendorDetailsTarget.BringIntoView();
             }
         }
 
@@ -92,14 +93,14 @@ namespace Wsm
         }
 
         private async void VendorScan(){
-            if(vendorBusy)return;
+            if(vendorBusy||driverSearchRunning)return;
             vendorBusy=true;vendorNote=null;vendorOffer=null;DiscardVendorInspection();RefreshDriverPanel();
             try{vendorDevices=await Task.Run(()=>VendorDrivers.Devices());}
             catch(Exception e){vendorNote=e.GetBaseException().Message;}
             finally{vendorBusy=false;RefreshDriverPanel();}
         }
         private async void VendorSearch(VendorDevice device){
-            if(vendorBusy)return;
+            if(vendorBusy||driverSearchRunning)return;
             vendorBusy=true;vendorOffer=null;vendorNote=null;RefreshDriverPanel();
             try{vendorOffer=await Task.Run(()=>VendorDrivers.Search(device));}
             catch(Exception e){vendorNote=e.GetBaseException().Message;}
@@ -113,11 +114,11 @@ namespace Wsm
                 };
             }
             var panel=new StackPanel();
-            panel.Children.Add(Txt(T("Драйверы производителей","Manufacturer drivers"),17,Fg,true));
-            panel.Children.Add(Txt(T("Поиск по PCI Hardware ID и модели. NVIDIA/AMD EXE извлекаются без запуска установщика. Совместимые подписанные INF можно подготовить для отдельной установки.",
-                "Search by PCI Hardware ID and model. NVIDIA/AMD EXEs are extracted without running setup. Matching signed INFs can be staged for separate installation."),13,Muted,false));
-            var scan=Btn(T("Найти устройства NVIDIA / AMD / Intel / Realtek","Find NVIDIA / AMD / Intel / Realtek devices"),VendorScan,false);
-            scan.IsEnabled=!vendorBusy;panel.Children.Add(scan);
+            panel.Children.Add(Txt(T("Ручной выбор устройства, официальный сайт и проверка загруженного файла.","Choose a device manually, open its official website or inspect a downloaded package."),13,Muted,false));
+            panel.Children.Add(Txt(T("Совместимые подписанные INF из поддерживаемых архивов можно подготовить для отдельной установки. Установщики не запускаются.",
+                "Matching signed INFs from supported archives can be staged for separate installation. Setup programs are never run."),13,Muted,false));
+            var scan=Btn(T("Обновить список устройств","Refresh device list"),VendorScan,false);
+            scan.IsEnabled=!vendorBusy&&!driverSearchRunning;panel.Children.Add(scan);
             if(vendorBusy)panel.Children.Add(Txt(T("Проверка источника…","Checking source…"),13,Muted,false));
             if(vendorNote!=null)panel.Children.Add(Txt(vendorNote,13,Muted,false));
             if(vendorDevices!=null && vendorDevices.Length==0)panel.Children.Add(Txt(T("Подходящих PCI устройств нет.","No matching PCI devices."),13,Muted,false));
@@ -131,7 +132,7 @@ namespace Wsm
                 var initial=(VendorDevice)((ComboBoxItem)list.Items[selected]).Tag;
                 if(vendorInstance!=initial.Instance){vendorOffer=null;vendorNote=null;DiscardVendorInspection();vendorInstance=initial.Instance;}
                 list.SelectedIndex=selected;
-                list.IsEnabled=!vendorBusy;
+                list.IsEnabled=!vendorBusy&&!driverSearchRunning;
                 list.SelectionChanged+=delegate{
                     var item=(ComboBoxItem)list.SelectedItem;
                     if(item!=null){var device=(VendorDevice)item.Tag;if(vendorInstance!=device.Instance){vendorOffer=null;vendorNote=null;DiscardVendorInspection();vendorInstance=device.Instance;Dispatcher.BeginInvoke(new Action(()=>RefreshDriverPanel()));}}
@@ -139,12 +140,12 @@ namespace Wsm
                 panel.Children.Add(list);
                 var buttons=new WrapPanel();
                 Func<VendorDevice> currentDevice=()=> (VendorDevice)((ComboBoxItem)list.SelectedItem).Tag;
-                var search=Btn(T("Поиск официального пакета","Find official package"),()=>VendorSearch(currentDevice()),false);search.IsEnabled=!vendorBusy;buttons.Children.Add(search);
+                var search=Btn(T("Поиск официального пакета","Find official package"),()=>VendorSearch(currentDevice()),false);search.IsEnabled=!vendorBusy&&!driverSearchRunning;buttons.Children.Add(search);
                 buttons.Children.Add(Btn(T("Официальный сайт и лицензия","Official website and license"),()=>{
-                    var d=currentDevice();Process.Start(new ProcessStartInfo(d.Page){UseShellExecute=true});
+                    var d=currentDevice();if(vendorOffer!=null&&String.Equals(vendorOffer.Instance,d.Instance,StringComparison.OrdinalIgnoreCase))d=vendorOffer;Process.Start(new ProcessStartInfo(d.Portal??d.Page){UseShellExecute=true});
                 },false));
-                buttons.Children.Add(Btn(T("Проверить скачанный ZIP / EXE","Inspect downloaded ZIP / EXE"),()=>{
-                    var d=currentDevice();var dialog=new OpenFileDialog{Filter="Driver packages (*.zip;*.exe)|*.zip;*.exe"};
+                buttons.Children.Add(Btn(T("Проверить скачанный ZIP / CAB / EXE","Inspect downloaded ZIP / CAB / EXE"),()=>{
+                    var d=currentDevice();var dialog=new OpenFileDialog{Filter="Driver packages (*.zip;*.cab;*.exe)|*.zip;*.cab;*.exe"};
                     if(dialog.ShowDialog(this)==true){bool english=en;string file=dialog.FileName;InspectVendor(T("Проверка пакета","Package verification"),()=>VendorDrivers.InspectDetailed(d,file,english));}
                 },false));
                 buttons.Children.Add(Btn(T("Проверить папку распакованного драйвера","Inspect extracted driver folder"),()=>{
@@ -158,17 +159,14 @@ namespace Wsm
                 if(vendorOffer!=null && vendorOffer.Instance==vendorInstance){
                     var d=vendorOffer;
                     panel.Children.Add(Txt(d.Page,12,Muted,false));
+                    if(!String.IsNullOrWhiteSpace(d.PackageVersion))panel.Children.Add(Txt(T("Версия пакета: ","Package version: ")+d.PackageVersion,13,Muted,false));
+                    if(!String.IsNullOrWhiteSpace(d.SearchError))panel.Children.Add(Txt(d.SearchError,13,Muted,false));
+                    if(!String.IsNullOrWhiteSpace(d.PortalMessage))panel.Children.Add(Txt(d.PortalMessage,13,Muted,false));
                     if(d.Download==null)panel.Children.Add(Txt(T("Прямая загрузка не подтверждена. Откройте официальный сайт, скачайте пакет и проверьте его здесь.",
                         "Direct download not confirmed. Open the official website, download a package and inspect it here."),13,Accent,false));
                     else{
                         panel.Children.Add(Txt(d.Download,12,Muted,false));
-                        panel.Children.Add(Btn(T("Скачать и проверить","Download and verify"),()=>{
-                            string summary=T("Откройте официальный сайт и прочитайте лицензию. Подтвердите скачивание, если принимаете условия. Файл останется локально; EXE не запускается.",
-                                "Read the license on the official website. Confirm download if you accept its terms. File stays local; EXE is never executed.")+"\n"+d.Page+"\n"+d.Download;
-                            if(PreviewConfirm(T("Лицензия и загрузка","License and download"),summary,T("Принимаю условия, скачать","Accept terms and download"))){
-                                bool english=en;InspectVendor(T("Загрузка драйвера","Driver download"),()=>VendorDrivers.DownloadDetailed(d,english));
-                            }
-                        },true));
+                        panel.Children.Add(Btn(T("Скачать и проверить","Download and verify"),()=>ConfirmVendorDownload(d),true));
                     }
                 }
                 if(vendorInspection!=null&&vendorInspection.Candidates.Length>0){
@@ -179,13 +177,38 @@ namespace Wsm
                         var selectedInf=item;
                         panel.Children.Add(Txt(item.RelativePath+"\n"+item.Provider+" • "+item.Version+"\n"+item.HardwareId+"\nSHA256: "+item.Hash,12,Muted,false));
                         var stage=Btn(T("Добавить INF в Driver Store","Stage INF in Driver Store"),()=>StagePreparedVendor(preview,selectedInf),false);
-                        stage.IsEnabled=DriverCenter.Installed&&!vendorBusy;
+                        stage.IsEnabled=DriverCenter.Installed&&!vendorBusy&&!driverSearchRunning;
                         stage.HorizontalAlignment=HorizontalAlignment.Left;
                         panel.Children.Add(stage);
                     }
                 }
             }
-            body.Children.Add(Surface(panel));
+            var expander=new Expander{Header=Txt(T("Драйверы производителей и локальные файлы","Manufacturer packages and local files"),16,Fg,true),Content=panel,IsExpanded=vendorDetailsExpanded||vendorInspection!=null,Foreground=Fg};
+            expander.Expanded+=delegate{vendorDetailsExpanded=true;};expander.Collapsed+=delegate{vendorDetailsExpanded=false;};
+            vendorDetailsTarget=expander;
+            body.Children.Add(Surface(expander));
+        }
+
+        private void OpenUnifiedVendor(VendorDevice device){
+            if(vendorBusy||busy||driverSearchRunning)return;
+            DiscardVendorInspection();
+            vendorNote=null;vendorInstance=device.Instance;vendorOffer=device;
+            var devices=vendorDevices??new VendorDevice[0];
+            vendorDevices=devices.Where(d=>!String.Equals(d.Instance,device.Instance,StringComparison.OrdinalIgnoreCase)).Concat(new[]{device}).ToArray();
+            vendorDetailsExpanded=true;
+            RefreshDriverPanel();
+            if(vendorDetailsTarget!=null)vendorDetailsTarget.BringIntoView();
+            if(!String.IsNullOrEmpty(device.Download))ConfirmVendorDownload(device);
+            else if(!String.IsNullOrEmpty(device.Portal??device.Page))
+                Process.Start(new ProcessStartInfo(device.Portal??device.Page){UseShellExecute=true});
+        }
+        private void ConfirmVendorDownload(VendorDevice d){
+            if(vendorBusy||busy||driverSearchRunning)return;
+            string summary=T("Откройте официальный сайт и прочитайте лицензию. Подтвердите скачивание, если принимаете условия. Файл останется локально; EXE не запускается.",
+                "Read the license on the official website. Confirm download if you accept its terms. File stays local; EXE is never executed.")+"\n"+d.Page+"\n"+d.Download;
+            if(PreviewConfirm(T("Лицензия и загрузка","License and download"),summary,T("Принимаю условия, скачать","Accept terms and download"))){
+                bool english=en;InspectVendor(T("Загрузка драйвера","Driver download"),()=>VendorDrivers.DownloadDetailed(d,english));
+            }
         }
     }
 }

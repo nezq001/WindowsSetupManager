@@ -118,6 +118,51 @@ namespace Wsm.Tests
             Assert(!(bool)selectMatch.Invoke(window,new object[]{refreshed,selected.Instance,new String('f',64)}),"Unknown INF digest selected for batch.");
             batch.Clear();
         }
+        private static void UnifiedDriverSelection(bool english)
+        {
+            var older=new DriverCandidate{Instance="TEST-UPDATE",Name="Confirmed fixture",CurrentInf="oem4.inf",Inf="oem5.inf",CurrentProvider="Fixture",Provider="Fixture",CurrentVersion="1.0",Version="2.0",Rank=0x100};
+            var newest=new DriverCandidate{Instance="TEST-UPDATE",Name="Confirmed fixture",CurrentInf="oem4.inf",Inf="oem6.inf",CurrentProvider="Fixture",Provider="Fixture",CurrentVersion="1.0",Version="3.0",Rank=0x200};
+            var differentProvider=new DriverCandidate{Instance="TEST-ALTERNATE",Name="Alternative fixture",CurrentInf="oem7.inf",Inf="oem8.inf",CurrentProvider="Microsoft",Provider="Fixture",CurrentVersion="1.0",Version="99.0"};
+            var vendor=new VendorDevice{Instance="TEST-VENDOR",Name="Vendor fixture",Vendor="Intel",Class="Net",Page="https://www.intel.com/",Download="https://downloadmirror.intel.com/driver.zip"};
+            var portal=new VendorDevice{Instance="TEST-PORTAL",Name="Portal fixture",Vendor="Realtek",Class="Net",Page="https://www.realtek.com/download"};
+            var fixture=new UnifiedDriverResult{
+                DeviceCount=12,Local=new[]{older,newest,differentProvider},Vendors=new[]{vendor,portal},
+                Errors=new[]{"Offline fixture"},
+                Offers=new[]{
+                    new UnifiedDriverOffer{Title="Active candidate",Source="Driver Store",Status="update",Device=older.Name,Instance=older.Instance,Candidate=older},
+                    new UnifiedDriverOffer{Title="WU compatible",Source="Windows Update",Status="wua",Device="WU fixture",Instance="TEST-WUA",WuaKey="10b226b5-234d-4e93-a222-40cf92d3f873.2",CurrentInf="oem9.inf",CurrentVersion="1.2"},
+                    new UnifiedDriverOffer{Title="Source offer",Source="Intel",Status="vendor",Device=vendor.Name,Instance=vendor.Instance,Vendor=vendor},
+                    new UnifiedDriverOffer{Title="Portal offer",Source="Realtek",Status="portal",Device=portal.Name,Instance=portal.Instance,Vendor=portal},
+                    new UnifiedDriverOffer{Title="Missing fixture",Detail="PnP 28",Source="Windows",Status="missing",Device="Unknown device",Instance="TEST-MISSING"}
+                }
+            };
+            typeof(Shell).GetField("driverSearchResult",Private).SetValue(window,fixture);
+            typeof(Shell).GetField("driverCandidates",Private).SetValue(window,fixture.Local);
+            typeof(Shell).GetField("vendorDevices",Private).SetValue(window,fixture.Vendors);
+            Field<HashSet<string>>("batchSelection").Clear();
+            Call("Go","drivers");Pump();
+            var panel=Field<StackPanel>("body");
+            string search=english?"Search":"Поиск";
+            Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,search))==1,"Missing or duplicate unified search.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("Offline fixture")),"Missing partial-source error.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("PnP 28")),"Missing unknown-device result.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("1.2")&&t.Text.Contains("oem9.inf")),"Missing current driver version and INF.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Website verification required":"Требуется подтверждение на сайте")),"Portal status is not distinct.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Stage package":"Подготовить пакет")),"Missing WUA preparation action.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Device Manager":"Диспетчер устройств")),"Missing driver recovery route.");
+            var select=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select confirmed updates":"Выбрать проверенные обновления"));
+            select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var batch=Field<HashSet<string>>("batchSelection");
+            var key=typeof(Shell).Assembly.GetType("Wsm.DriverTicket").GetMethod("Key",BindingFlags.Public|BindingFlags.Static);
+            string expected=(string)key.Invoke(null,new object[]{newest});
+            Assert(batch.Count==1&&batch.Contains(expected),"The selector included an unconfirmed provider or duplicate device instead of the newest exact package.");
+            Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Count(c=>c.Tag is DriverCandidate&&c.IsChecked==true)==1,"Confirmed checkbox state did not appear.");
+            Call("ResetDriverPanel");
+            typeof(Shell).GetField("vendorDevices",Private).SetValue(window,null);
+            typeof(Shell).GetField("vendorInstance",Private).SetValue(window,null);
+            typeof(Shell).GetField("vendorOffer",Private).SetValue(window,null);
+        }
+
         [STAThread]
         public static int Main()
         {
@@ -161,12 +206,13 @@ namespace Wsm.Tests
                     search.Clear();
                     DriverSelection(english);
                     VendorSelection(english);
+                    UnifiedDriverSelection(english);
                     Call("Go", "software");
                     Assert(Field<StackPanel>("body").Children.Count >= 4, "Missing software catalog.");
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection (no installation).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection, unified search and confirmed-only queue (no installation).");
                 return 0;
             }
             catch (Exception ex)

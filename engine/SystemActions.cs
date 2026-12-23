@@ -116,7 +116,7 @@ namespace Wsm
             if(obj!=null && Marshal.IsComObject(obj)) Marshal.FinalReleaseComObject(obj);
         }
 
-        private static List<string> UpdateList(bool online,bool drivers,bool en,bool countOnly)
+        private static List<string> UpdateList(bool online,bool drivers,bool en,bool countOnly,List<DriverUpdateOffer> typed=null)
         {
             var lines=new List<string>();
             dynamic session=null, search=null, result=null, updates=null;
@@ -160,7 +160,9 @@ namespace Wsm
                                     string key=OfferKey((string)identity.UpdateID,(int)identity.RevisionNumber);
                                     offers[key]=Value((object)u.Title);
                                     if(IsSkipped(key)) continue;
-                                    if(match!=null && DriverTicket.CanStageClass(deviceClass)) stageable[key]=s;
+                                    bool stageAllowed=match!=null && DriverTicket.CanStageClass(deviceClass);
+                                    if(stageAllowed) stageable[key]=s;
+                                    if(typed!=null) typed.Add(new DriverUpdateOffer{Key=key,Title=Value((object)u.Title),Class=deviceClass,HardwareId=hardwareId,Manufacturer=Value((object)u.DriverManufacturer),StageAllowed=stageAllowed});
                                 } finally { Release((object)identity); }
                             }
                             lines.Add(s);

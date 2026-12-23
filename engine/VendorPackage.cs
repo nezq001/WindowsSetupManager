@@ -52,43 +52,54 @@ namespace Wsm
 
         internal static bool SupportsExtraction(VendorDevice device)
         {
-            return device!=null && (device.Vendor=="NVIDIA"||device.Vendor=="AMD")&&
-                String.Equals(device.Class,"Display",StringComparison.OrdinalIgnoreCase);
+            return device!=null && VendorSignature.DeviceAllowed(device.Vendor,device.Class,device.Instance,device.HardwareIds,device.CompatibleIds);
         }
 
         private static VendorDevice Current(VendorDevice selection)
         {
             var device=VendorDrivers.Devices().SingleOrDefault(d=>String.Equals(d.Instance,selection.Instance,StringComparison.OrdinalIgnoreCase));
-            if(!SupportsExtraction(device)||device.Vendor!=selection.Vendor)
-                throw new InvalidOperationException("Selected display device no longer matches the package request.");
+            if(!SupportsExtraction(device)||device.Vendor!=selection.Vendor||
+                !String.Equals(device.Class,selection.Class,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Selected device no longer matches the package request.");
             return device;
         }
 
         internal static VendorInspection Inspect(VendorDevice selection,string path,bool en,bool makeSnapshot)
+        { return Inspect(selection,path,Path.GetExtension(path),en,makeSnapshot); }
+
+        internal static VendorInspection Inspect(VendorDevice selection,string path,string extension,bool en,bool makeSnapshot)
         {
             if(!SupportsExtraction(selection))throw new InvalidOperationException("Vendor archive extraction is unavailable for this device.");
+            bool executable=String.Equals(extension,".exe",StringComparison.OrdinalIgnoreCase);
+            bool cabinet=String.Equals(extension,".cab",StringComparison.OrdinalIgnoreCase);
+            if(!executable&&!cabinet&&!String.Equals(extension,".zip",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("ZIP, CAB or EXE required.");
             using(var identity=WindowsIdentity.GetCurrent())
                 if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
                     throw new InvalidOperationException(en?"Open WSM without administrator rights to extract driver archives.":"Для извлечения архива откройте WSM без прав администратора.");
             var device=Current(selection);
             string root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-vendor-"+Guid.NewGuid().ToString("N"))).FullName;
-            string archive=makeSnapshot?Path.Combine(root,"package.exe"):path;
+            string archive=makeSnapshot?Path.Combine(root,"package"+extension.ToLowerInvariant()):path;
             string extracted=Directory.CreateDirectory(Path.Combine(root,"extracted")).FullName;
             try {
                 if(makeSnapshot)CopyFile(path,archive,MaxExe);
                 EnsureOrdinary(archive);
                 string publisher,hash;
-                // Deny other writers until signature checking and extraction both finish.
+                // Deny other writers until verification and extraction both finish.
                 using(var locked=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read)){
                     if(locked.Length>MaxExe)throw new InvalidDataException("Driver archive exceeds size limits.");
-                    publisher=VendorSignature.Publisher(archive,device.Vendor);
+                    publisher=executable?VendorSignature.Publisher(archive,device.Vendor):
+                        (en?"Archive package; matching INF catalog signatures are verified separately.":"Архивный пакет; отдельно проверяются подписи каталогов подходящих INF.");
                     hash=Sha(locked);
-                    VendorArchive.Extract(archive,extracted);
+                    if(executable)VendorArchive.Extract(archive,extracted);
+                    else if(cabinet)Cabinet.Extract(archive,extracted);
+                    else VendorDrivers.ExtractZip(archive,extracted);
                 }
                 var candidates=FindCandidates(device,extracted);
+                if(candidates.Length==0&&!executable&&!cabinet)candidates=InspectNestedArchive(device,extracted);
                 if(candidates.Length==0)throw new InvalidDataException(en?
-                    "The archive contains no catalog-signed Display INF matching this GPU on this Windows version.":
-                    "В архиве нет Display INF с проверенной подписью каталога для этого GPU и версии Windows.");
+                    "The archive contains no catalog-signed INF matching this device, class and Windows version.":
+                    "В архиве нет INF с проверенной подписью каталога для этого устройства, класса и версии Windows.");
                 if(makeSnapshot)File.Delete(archive);
                 return new VendorInspection(publisher+Environment.NewLine+"SHA256: "+hash+Environment.NewLine+
                     (en?"Archive extracted without running setup. Compatible signed INF files: ":"Архив извлечён без запуска установщика. Совместимые подписанные INF: ")+candidates.Length)
@@ -96,9 +107,71 @@ namespace Wsm
             } catch { CleanupWorkspace(root);throw; }
         }
 
+        internal static VendorInspection InspectFolder(VendorDevice selection,string path,bool en)
+        {
+            if(!SupportsExtraction(selection))throw new InvalidOperationException("Vendor folder inspection is unavailable for this device.");
+            using(var identity=WindowsIdentity.GetCurrent())
+                if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException(en?"Open WSM without administrator rights to inspect driver packages.":"Для проверки пакетов откройте WSM без прав администратора.");
+            var device=Current(selection);
+            // The selected folder belongs to the user. Keep a separately owned
+            // immutable snapshot and only clean that snapshot when preview ends.
+            string root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-vendor-"+Guid.NewGuid().ToString("N"))).FullName;
+            string snapshot=Directory.CreateDirectory(Path.Combine(root,"extracted")).FullName;
+            try{
+                int count=0;
+                long total=0;
+                foreach(string file in Files(path)){
+                    if(++count>30000)throw new InvalidDataException("Driver folder file count limit.");
+                    string target=Path.Combine(snapshot,Relative(path,file).Replace('/',Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    total=checked(total+CopyFile(file,target,12L*1024*1024*1024-total));
+                }
+                var candidates=FindCandidates(device,snapshot);
+                if(candidates.Length==0)candidates=InspectNestedArchive(device,snapshot);
+                if(candidates.Length==0)throw new InvalidDataException(en?"No catalog-signed matching INF in selected folder.":"В выбранной папке нет подходящего INF с проверенной подписью каталога.");
+                return new VendorInspection((en?"Local folder snapshot. Compatible signed INF files: ":"Копия выбранной папки. Совместимые подписанные INF: ")+candidates.Length)
+                    {Device=device,Workspace=root,Candidates=candidates};
+            }catch{CleanupWorkspace(root);throw;}
+        }
+
+        // Official ZIP bundles can contain another ZIP or signed SFX. Only one
+        // level is expanded, with fixed entry, size and archive count limits.
+        private static VendorInfCandidate[] InspectNestedArchive(VendorDevice device,string root)
+        {
+            var archives=Files(root).Where(file=>String.Equals(Path.GetExtension(file),".zip",StringComparison.OrdinalIgnoreCase)).Take(5).ToArray();
+            if(archives.Length>4)throw new InvalidDataException("Nested driver archive count limit.");
+            var exes=Files(root).Where(file=>String.Equals(Path.GetExtension(file),".exe",StringComparison.OrdinalIgnoreCase)).Take(5).ToArray();
+            foreach(string archive in archives){
+                string destination=Directory.CreateDirectory(Path.Combine(root,"nested-"+Guid.NewGuid().ToString("N"))).FullName;
+                VendorDrivers.ExtractZip(archive,destination);
+                var found=FindCandidates(device,root);
+                if(found.Length!=0)return found;
+            }
+            // Only an original, Authenticode-verified vendor SFX may be parsed by
+            // the non-executing extractor. Ignore unrelated unsigned helper files.
+            if(exes.Length>4)throw new InvalidDataException("Nested installer count limit.");
+            foreach(string archive in exes){
+                using(var locked=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    try{VendorSignature.Publisher(archive,device.Vendor);}
+                    catch(InvalidDataException){continue;}
+                    string destination=Directory.CreateDirectory(Path.Combine(root,"nested-"+Guid.NewGuid().ToString("N"))).FullName;
+                    VendorArchive.Extract(archive,destination);
+                }
+                var found=FindCandidates(device,root);
+                if(found.Length!=0)return found;
+            }
+            return new VendorInfCandidate[0];
+        }
+
         internal static VendorInfCandidate[] FindCandidates(VendorDevice device,string root)
         {
-            if(!SupportsExtraction(device))return new VendorInfCandidate[0];
+            if(device==null||!VendorSignature.ClassAllowed(device.Vendor,device.Class)||device.HardwareIds==null)
+                return new VendorInfCandidate[0];
+            if(String.Equals(device.Class,"System",StringComparison.OrdinalIgnoreCase)&&!SupportsExtraction(device))
+                return new VendorInfCandidate[0];
+            var approvedIds=device.HardwareIds.Where(id=>VendorSignature.HardwareVendorMatches(device.Vendor,id)).ToArray();
+            if(approvedIds.Length==0)return new VendorInfCandidate[0];
             var candidates=new List<VendorInfCandidate>();
             int files=0;long size=0;
             foreach(string file in Files(root)){
@@ -106,9 +179,9 @@ namespace Wsm
                     throw new InvalidDataException("Extracted archive exceeds limits.");
                 if(!String.Equals(Path.GetExtension(file),".inf",StringComparison.OrdinalIgnoreCase))continue;
                 string hardwareId;
-                try{hardwareId=InfModels.MatchingId(file,device.HardwareIds);}
+                try{hardwareId=InfModels.MatchingId(file,approvedIds);}
                 catch(Win32Exception){continue;}
-                if(hardwareId==null||!VendorSignature.DisplayInfMatches(file,device.Vendor))continue;
+                if(hardwareId==null||!VendorSignature.VendorInfMatches(file,device.Vendor,device.Class))continue;
                 string version=InfModels.VersionField(file,"DriverVer",2);
                 if(String.IsNullOrWhiteSpace(version))version="";
                 candidates.Add(new VendorInfCandidate(root,file,InfModels.VersionField(file,"Provider",1),version,hardwareId,Sha(file)));
@@ -124,8 +197,8 @@ namespace Wsm
                 throw new InvalidOperationException("Preview the package again.");
             VendorDevice device=Current(inspection.Device);
             if(!String.Equals(Sha(candidate.Source),candidate.Hash,StringComparison.OrdinalIgnoreCase)||
-                !VendorSignature.DisplayInfMatches(candidate.Source,device.Vendor)||
-                InfModels.MatchingId(candidate.Source,device.HardwareIds)==null)
+                !VendorSignature.VendorInfMatches(candidate.Source,device.Vendor,device.Class)||
+                InfModels.MatchingId(candidate.Source,device.HardwareIds.Where(id=>VendorSignature.HardwareVendorMatches(device.Vendor,id)).ToArray())==null)
                 throw new InvalidDataException("The selected INF or device changed. Preview the package again.");
             string sourceRoot=Path.GetDirectoryName(candidate.Source);
             string requestFolder="driver-"+Guid.NewGuid().ToString("N");
@@ -143,7 +216,7 @@ namespace Wsm
             }
             string infRelative=requestFolder+"/"+Path.GetFileName(candidate.Source);
             if(entries[infRelative].Hash!=candidate.Hash)throw new InvalidDataException("The selected INF changed during preparation.");
-            string manifest="WSM-VENDOR-1\n"+device.Vendor+"\n"+B64(device.Instance)+"\n"+B64(infRelative)+"\n"+
+            string manifest="WSM-VENDOR-2\n"+device.Vendor+"\n"+B64(device.Instance)+"\n"+B64(infRelative)+"\n"+B64(device.Class)+"\n"+
                 String.Join("\n",entries.Select(entry=>entry.Value.Hash+" "+entry.Value.Size.ToString(CultureInfo.InvariantCulture)+" "+B64(entry.Key)))+"\n";
             byte[] bytes=Utf8.GetBytes(manifest);
             if(bytes.Length>8*1024*1024)throw new InvalidDataException("Driver manifest exceeds limits.");
@@ -163,8 +236,8 @@ namespace Wsm
                 }
                 string inf=Path.Combine(payload,infRelative.Replace('/',Path.DirectorySeparatorChar));
                 if(!String.Equals(Sha(inf),candidate.Hash,StringComparison.OrdinalIgnoreCase)||
-                    !VendorSignature.DisplayInfMatches(inf,device.Vendor)||
-                    InfModels.MatchingId(inf,device.HardwareIds)==null)
+                    !VendorSignature.VendorInfMatches(inf,device.Vendor,device.Class)||
+                    InfModels.MatchingId(inf,device.HardwareIds.Where(id=>VendorSignature.HardwareVendorMatches(device.Vendor,id)).ToArray())==null)
                     throw new InvalidDataException("Copied driver package failed verification.");
                 // Publish the manifest only after the entire payload is copied and
                 // verified. Windows may keep catalog or scanner handles open, which
@@ -206,25 +279,30 @@ namespace Wsm
             if(relative.Length==0||relative.Length>512)throw new InvalidDataException("Driver file path exceeds limits.");
             foreach(string part in relative.Split('/')){
                 if(String.IsNullOrWhiteSpace(part)||part=="."||part==".."||part.EndsWith(".")||part.EndsWith(" ")||
-                    part.IndexOfAny(Path.GetInvalidFileNameChars())>=0||Regex.IsMatch(part,@"\A(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.|\z)",RegexOptions.IgnoreCase))
+                    part.IndexOfAny(Path.GetInvalidFileNameChars())>=0||part.Any(Char.IsControl)||Regex.IsMatch(part,@"\A(?:CON|NUL|PRN|AUX|COM[0-9¹²³]|LPT[0-9¹²³])(?:\.|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
                     throw new InvalidDataException("Unsafe package path.");
             }
             return relative;
         }
 
-        private static IEnumerable<string> Files(string root)
+        private static IEnumerable<string> Files(string root,bool bounded=true)
         {
             EnsureOrdinary(root);
-            foreach(string file in Directory.EnumerateFiles(root)){
-                EnsureOrdinary(file);
-                yield return file;
-            }
-            foreach(string directory in Directory.EnumerateDirectories(root)){
-                EnsureOrdinary(directory);
-                foreach(string file in Files(directory))yield return file;
+            var folders=new Stack<string>();
+            folders.Push(root);
+            int visited=0;
+            while(folders.Count!=0){
+                string folder=folders.Pop();
+                EnsureOrdinary(folder);
+                foreach(string entry in Directory.EnumerateFileSystemEntries(folder)){
+                    if(bounded&&++visited>30000)throw new InvalidDataException("Driver package entry count limit.");
+                    var attributes=File.GetAttributes(entry);
+                    if((attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Package reparse point refused.");
+                    if((attributes&FileAttributes.Directory)!=0)folders.Push(entry);
+                    else yield return entry;
+                }
             }
         }
-
         private static void EnsureOrdinary(string path)
         {
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Package reparse point refused.");
@@ -236,7 +314,7 @@ namespace Wsm
             EnsureOrdinary(root);
             // Workspaces are created by WSM. Do not recursively clean a tree
             // which was replaced with reparse points.
-            foreach(string ignored in Files(root)){}
+            foreach(string ignored in Files(root,false)){}
             Directory.Delete(root,true);
         }
 

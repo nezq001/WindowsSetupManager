@@ -21,6 +21,10 @@ internal static class VendorStageTests
     {
         return "WSM-VENDOR-1\nNVIDIA\n"+Base64(@"PCI\VEN_10DE&DEV_1234\TEST") +"\n"+Base64(path)+"\n";
     }
+    private static string Header2(string vendor,string instance,string cls,string path)
+    {
+        return "WSM-VENDOR-2\n"+vendor+"\n"+Base64(instance)+"\n"+Base64(path)+"\n"+Base64(cls)+"\n";
+    }
     private static string Row(string path,byte[] content)
     {
         return Hash(content)+" "+content.Length.ToString(CultureInfo.InvariantCulture)+" "+Base64(path)+"\n";
@@ -81,6 +85,42 @@ internal static class VendorStageTests
             Reject(()=>VendorStage.Parse(absent,Hash(absent)),"missing selected INF");
             if(VendorStage.ValidTicket(ticket+" ")||VendorStage.ValidTicket(ticket.ToUpperInvariant())||VendorStage.ValidTicket("not-a-ticket"))
                 throw new InvalidDataException("Invalid stage ticket accepted.");
+            // Manifest v2 authorizes only vendor/class pairs. The broker rechecks
+            // exact present HardwareID and chipset compatibility even with a valid digest.
+            foreach(var accepted in new[]{
+                new[]{"Intel",@"PCI\VEN_8086&DEV_1234\TEST","Net"},
+                new[]{"Intel",@"PCI\VEN_8086&DEV_5678\TEST","Display"},
+                new[]{"Intel",@"PCI\VEN_8086&DEV_1234\TEST","System"},
+                new[]{"Realtek",@"PCI\VEN_10EC&DEV_8168\TEST","Net"},
+                new[]{"Realtek",@"USB\VID_0BDA&PID_8153\TEST","Net"},
+                new[]{"Realtek",@"HDAUDIO\FUNC_01&VEN_10EC&DEV_0892\TEST","Media"},
+                new[]{"Realtek",@"INTELAUDIO\FUNC_01&VEN_10EC&DEV_0256\TEST","Media"}}){
+                byte[] data=Utf8.GetBytes(Header2(accepted[0],accepted[1],accepted[2],relative)+Row(relative,inf));
+                var parsed=VendorStage.Parse(data,Hash(data));
+                if(parsed.Vendor!=accepted[0]||parsed.Instance!=accepted[1]||parsed.Class!=accepted[2])
+                    throw new InvalidDataException("Expanded manifest identity was lost.");
+            }
+            foreach(var rejected in new[]{
+                new[]{"Intel",@"PCI\VEN_10EC&DEV_8168\TEST","Net"},
+                new[]{"Intel",@"PCI\VEN_8086&DEV_1234\TEST","SCSIAdapter"},
+                new[]{"Realtek",@"USB\VID_0BDA0&PID_8153\TEST","Net"},
+                new[]{"Realtek",@"HDAUDIO\FUNC_01&VEN_8086&DEV_0256\TEST","Media"},
+                new[]{"NVIDIA",@"PCI\VEN_10DE&DEV_1234\TEST","Net"},
+                new[]{"AMD",@"PCI\VEN_1002&DEV_1234\TEST","Firmware"}}){
+                byte[] data=Utf8.GetBytes(Header2(rejected[0],rejected[1],rejected[2],relative)+Row(relative,inf));
+                Reject(()=>VendorStage.Parse(data,Hash(data)),"unsupported vendor/class/id");
+            }
+            string intelInstance=@"PCI\VEN_8086&DEV_1234\TEST";
+            var intelIds=new[]{@"PCI\VEN_8086&DEV_1234"};
+            if(!VendorSignature.DeviceAllowed("Intel","System",intelInstance,intelIds,new[]{@"PCI\CC_0C05"})||
+                VendorSignature.DeviceAllowed("Intel","System",intelInstance,intelIds,new[]{@"PCI\CC_0106"})||
+                VendorSignature.DeviceAllowed("Intel","System",intelInstance,intelIds,null)||
+                VendorSignature.DeviceAllowed("Intel","Net",intelInstance,new[]{@"PCI\VEN_10EC&DEV_1234"},null))
+                throw new InvalidDataException("Vendor device or chipset guard failed.");
+            if(!VendorSignature.ProviderAllowed("Intel","Intel Corporation")||!VendorSignature.ProviderAllowed("Realtek","Realtek Semiconductor Corp.")||
+                VendorSignature.ProviderAllowed("Intel","Realtek")||VendorSignature.ProviderAllowed("Realtek","Realtek Corporation impostor"))
+                throw new InvalidDataException("Unexpected INF provider was accepted.");
+            Console.WriteLine("PASS vendor manifest v2: Intel and Realtek identity/class matrix, USB/audio identities, legacy manifest, exact INF provider and restricted chipset guard.");
             Console.WriteLine("PASS vendor staging: immutable snapshot, source file hashes, manifest and file binding, rejected unsafe path, duplicate, vendor mismatch and absent INF.");
         }finally{Directory.Delete(dir,true);}
     }

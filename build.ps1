@@ -14,12 +14,12 @@ $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
-$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs", "engine\VendorSignature.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
+$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs", "engine\VendorSignature.cs", "engine\Cabinet.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
 & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 & (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
-    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs")
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}

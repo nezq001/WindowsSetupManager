@@ -19,6 +19,7 @@ namespace Wsm
         private void ResetDriverPanel()
         {
             driverRevision++;
+            ResetDriverSearch();
             driverCandidates = null;
             rollbackOptions = null;
             candidateError = rollbackError = selectedTicket = null;
@@ -33,7 +34,7 @@ namespace Wsm
 
         private async void ScanDriverStore()
         {
-            if (loadingCandidates) return;
+            if (loadingCandidates||driverSearchRunning) return;
             int token = driverRevision;
             loadingCandidates = true;
             candidateError = null;
@@ -44,7 +45,7 @@ namespace Wsm
                 var candidates = await Task.Run(() => DriverNative.List()
                     .OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ThenBy(x => x.Instance, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Rank).ToArray());
-                if (token == driverRevision) driverCandidates = candidates;
+                if (token == driverRevision) { driverCandidates = candidates; batchSelection.IntersectWith(candidates.Select(DriverTicket.Key)); }
             }
             catch (Exception error) { if (token == driverRevision) candidateError = error.GetBaseException().Message; }
             finally
@@ -73,28 +74,31 @@ namespace Wsm
 
         private void DriverPanel()
         {
-            VendorPanel();
+            DriverSearchHeader();
             var panel = new StackPanel();
-            panel.Children.Add(Txt(T("Установка из Driver Store","Install from Driver Store"),16,Fg,true));
+            panel.Children.Add(Txt(T("Совместимые пакеты в Driver Store","Compatible packages in Driver Store"),17,Fg,true));
             panel.Children.Add(Txt(T("Выберите совместимый подписанный INF для конкретного устройства. Поиск проверяет пакеты, уже сохранённые Windows.",
                 "Choose a compatible signed INF for one device. The search examines packages already staged by Windows."),13,Muted,false));
             bool canChange = DriverCenter.Installed;
             if (!canChange) panel.Children.Add(Txt(DriverCenter.HostRequirement(en),13,Accent,false));
 
-            var scan = Btn(loadingCandidates ? T("Идёт поиск…","Searching…") : T("Найти локальные пакеты","Find local packages"),ScanDriverStore,false);
-            scan.Margin = new Thickness(0,9,0,7);
-            scan.HorizontalAlignment = HorizontalAlignment.Left;
-            scan.IsEnabled = !loadingCandidates;
-            panel.Children.Add(scan);
+            if(driverSearchResult==null&&!driverSearchRunning)panel.Children.Add(Txt(T("Нажмите «Поиск», чтобы получить список совместимых пакетов.","Press Search to list eligible packages."),13,Muted,false));
             if (candidateError != null) panel.Children.Add(Txt(candidateError,13,Muted,false));
             if (driverCandidates != null)
             {
                 if (driverCandidates.Length == 0) panel.Children.Add(Txt(T(
                     "Подходящих альтернатив текущим драйверам не обнаружено.",
                     "No eligible alternative to a currently active driver was found."),13,Muted,false));
-                else { AddCandidateSelector(panel,canChange); AddBatchSelector(panel,canChange); }
+                else {
+                    AddBatchSelector(panel,canChange);
+                    var packageDetails=new StackPanel();AddCandidateSelector(packageDetails,canChange);
+                    panel.Children.Add(new Expander{Header=Txt(T("Сведения об отдельном пакете","Single-package details"),14,Fg,true),Content=packageDetails,Foreground=Fg,Margin=new Thickness(0,8,0,0)});
+                }
             }
             body.Children.Add(Surface(panel));
+            ExternalDriverOffers(canChange);
+            VendorPanel();
+            DriverTools();
 
             if (rollbackOptions == null && !loadingRollbacks && rollbackError == null) FindRollbacks();
             if (rollbackError != null) body.Children.Add(Surface(Txt(T("Откат недоступен: ","Rollback unavailable: ") + rollbackError,13,Muted,false)));
@@ -128,12 +132,29 @@ namespace Wsm
             panel.Children.Add(Txt(T("Пакетная установка","Batch installation"),16,Fg,true));
             panel.Children.Add(Txt(T("Выберите по одному пакету для каждого устройства (до 20). Выполнение остановится при сбое, отмене или перезагрузке.",
                 "Select one package per device (up to 20). Processing stops on a failure, cancellation or restart."),13,Muted,false));
+            var choices=ConfirmedDriverUpdates();
+            if(choices.Length>0){
+                var choose=Btn(T("Выбрать проверенные обновления","Select confirmed updates"),()=>{
+                    batchSelection.Clear();
+                    foreach(var candidate in choices.Take(DriverBatch.Limit))batchSelection.Add(DriverTicket.Key(candidate));
+                    RefreshDriverPanel();
+                },false);
+                choose.HorizontalAlignment=HorizontalAlignment.Left;choose.Margin=new Thickness(0,8,0,4);
+                panel.Children.Add(choose);
+                if(choices.Length>DriverBatch.Limit)panel.Children.Add(Txt(T("Будут отмечены первые 20 устройств.","The first 20 devices will be checked."),12,Muted,false));
+            }
             var checkedItems=new System.Collections.Generic.List<CheckBox>();
             foreach(var item in driverCandidates) {
                 string key=DriverTicket.Key(item);
-                var check=new CheckBox { IsChecked=batchSelection.Contains(key), Content=item.Name+" · "+item.CurrentInf+" → "+item.Inf+" · "+item.Version,
+                var label=item.Name+"  •  Driver Store  •  "+DriverStatus(UnifiedDriverScan.Newer(item)?"update":"alternate")+Environment.NewLine+
+                    (String.IsNullOrWhiteSpace(item.CurrentVersion)?"":item.CurrentVersion+"  ") + item.CurrentInf+" → "+item.Inf+"  "+item.Version;
+                var check=new CheckBox { IsChecked=batchSelection.Contains(key), Content=Txt(label,13,Fg,false),
                     Tag=item,Foreground=Fg,Margin=new Thickness(0,5,0,0),ToolTip=DriverTicket.Risk(item.ClassGuid,en)};
-                check.Checked+=delegate {batchSelection.Add(key);};
+                check.Checked+=delegate {
+                    foreach(var previous in checkedItems.Where(c=>!Object.ReferenceEquals(c,check)&&c.IsChecked==true&&
+                        String.Equals(((DriverCandidate)c.Tag).Instance,item.Instance,StringComparison.OrdinalIgnoreCase)).ToArray())previous.IsChecked=false;
+                    batchSelection.Add(key);
+                };
                 check.Unchecked+=delegate {batchSelection.Remove(key);};
                 checkedItems.Add(check);panel.Children.Add(check);
             }

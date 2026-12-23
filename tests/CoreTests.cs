@@ -61,6 +61,8 @@ internal static class CoreTests
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
             Console.WriteLine("Passed "+count+" checks.");
             DriverJournalTests.Run();
+            UnifiedScanTests.Run();
+            VendorSourcesTests.Run();
             var n=VendorDrivers.Match("NVIDIA GeForce RTX 4060",@"PCI\VEN_10DE&DEV_1234","Display",new[]{@"PCI\VEN_10DE&DEV_1234"});
             var amd=VendorDrivers.Match("AMD Radeon RX 7800 XT",@"PCI\VEN_1002&DEV_1234","Display",new[]{@"PCI\VEN_1002&DEV_1234"});
             var intel=VendorDrivers.Match("Intel Ethernet Controller I226-V",@"PCI\VEN_8086&DEV_1234","Net",new[]{@"PCI\VEN_8086&DEV_1234"});

@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -53,18 +55,49 @@ namespace Wsm
         private static extern bool SetupDiGetINFClassW(string inf,out Guid id,StringBuilder name,uint capacity,out uint required);
         [DllImport("setupapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
         private static extern bool SetupVerifyInfFileW(string inf,IntPtr platform,ref Signer info);
-        internal static bool DisplayProviderAllowed(string vendor,string provider){
+        // Manufacturer package admission is narrower than the general Windows Update
+        // classes. Never authorize a device solely by its display name or provider.
+        internal static bool ClassAllowed(string vendor,string cls){
+            if(vendor=="NVIDIA"||vendor=="AMD")return String.Equals(cls,"Display",StringComparison.OrdinalIgnoreCase);
+            if(vendor=="Intel")return new[]{"Display","Net","System"}.Contains(cls,StringComparer.OrdinalIgnoreCase);
+            if(vendor=="Realtek")return new[]{"Net","Media"}.Contains(cls,StringComparer.OrdinalIgnoreCase);
+            return false;
+        }
+        internal static bool HardwareVendorMatches(string vendor,string hardwareId){
+            if(String.IsNullOrWhiteSpace(hardwareId))return false;
+            string pciVendor=vendor=="NVIDIA"?"10DE":vendor=="AMD"?"1002":vendor=="Intel"?"8086":vendor=="Realtek"?"10EC":null;
+            if(pciVendor==null)return false;
+            var options=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+            if(Regex.IsMatch(hardwareId,@"\APCI\\VEN_"+pciVendor+@"&DEV_[0-9A-F]{4}(?:&|\\|\z)",options))return true;
+            return vendor=="Realtek" &&
+                (Regex.IsMatch(hardwareId,@"\AUSB\\VID_0BDA&PID_[0-9A-F]{4}(?:&|\\|\z)",options) ||
+                 Regex.IsMatch(hardwareId,@"\A(?:HDAUDIO|INTELAUDIO)\\FUNC_01&VEN_10EC&DEV_[0-9A-F]{4}(?:&|\\|\z)",options));
+        }
+        internal static bool DeviceAllowed(string vendor,string cls,string instance,string[] hardwareIds,string[] compatibleIds){
+            if(!ClassAllowed(vendor,cls)||!HardwareVendorMatches(vendor,instance)||
+               !(hardwareIds??new string[0]).Any(id=>HardwareVendorMatches(vendor,id)))return false;
+            return !String.Equals(cls,"System",StringComparison.OrdinalIgnoreCase) ||
+                DriverTicket.IsChipset(instance,compatibleIds??new string[0]);
+        }
+        internal static bool ProviderAllowed(string vendor,string provider){
             if(String.IsNullOrWhiteSpace(provider))return false;
             string[] names=vendor=="NVIDIA"?new[]{"NVIDIA","NVIDIA Corporation"}:
-                vendor=="AMD"?new[]{"AMD","Advanced Micro Devices","Advanced Micro Devices, Inc.","Advanced Micro Devices Inc.","ATI Technologies Inc."}:new string[0];
+                vendor=="AMD"?new[]{"AMD","Advanced Micro Devices","Advanced Micro Devices, Inc.","Advanced Micro Devices Inc.","ATI Technologies Inc."}:
+                vendor=="Intel"?new[]{"Intel","Intel Corporation","Intel Corp.","Intel(R) Corporation","Intel(R)"}:
+                vendor=="Realtek"?new[]{"Realtek","Realtek Semiconductor Corp.","Realtek Semiconductor Corp","Realtek Semiconductor Corporation"}:new string[0];
             return Array.Exists(names,name=>String.Equals(name,provider.Trim(),StringComparison.OrdinalIgnoreCase));
         }
-        internal static bool DisplayInfMatches(string inf,string vendor){
+        internal static bool DisplayProviderAllowed(string vendor,string provider){return ProviderAllowed(vendor,provider);}
+        internal static bool DisplayInfMatches(string inf,string vendor){return VendorInfMatches(inf,vendor,"Display");}
+        internal static bool VendorInfMatches(string inf,string vendor,string cls){
+            if(!ClassAllowed(vendor,cls))return false;
             Guid guid;uint required;var name=new StringBuilder(256);
-            if(!SetupDiGetINFClassW(inf,out guid,name,(uint)name.Capacity,out required)||
-                guid!=new Guid("4d36e968-e325-11ce-bfc1-08002be10318")||
-                !String.Equals(name.ToString(),"Display",StringComparison.OrdinalIgnoreCase))return false;
-            return InfMatches(inf,"Display")&&DisplayProviderAllowed(vendor,InfModels.VersionField(inf,"Provider",1));
+            var signer=new Signer{Size=(uint)Marshal.SizeOf(typeof(Signer))};
+            return SetupDiGetINFClassW(inf,out guid,name,(uint)name.Capacity,out required) &&
+                String.Equals(name.ToString(),cls,StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(DriverTicket.ClassName(guid.ToString("D")),cls,StringComparison.OrdinalIgnoreCase) &&
+                SetupVerifyInfFileW(inf,IntPtr.Zero,ref signer) && !String.IsNullOrWhiteSpace(signer.Name) &&
+                ProviderAllowed(vendor,InfModels.VersionField(inf,"Provider",1));
         }
         internal static bool InfMatches(string inf,string cls){
             Guid guid; uint required;var name=new StringBuilder(256);
