@@ -108,6 +108,10 @@ internal static class CleanupPublicLab
                 !Directory.Exists(StorageCleanup.BackupDirectory),"separate-volume preview binds exact volume and remains read-only");
             var result=StorageCleanup.Apply(preview,new[]{choice},CancellationToken.None);
             var removed=result.Items.Single();
+            Console.WriteLine("Separate-volume result: selected volume={0}; matching root={1}; removed bytes={2}; archive bytes={3}; state={4}; source present={5}; archive present={6}",
+                result.UsesSeparateVolume,result.DestinationRoot==destination.Root,result.RemovedBytes,result.BackupBytes,removed.State,
+                File.Exists(file),File.Exists(removed.BackupPath));
+            if(!String.IsNullOrEmpty(removed.Message))Console.WriteLine("Separate-volume operation detail: "+removed.Message);
             Check(result.UsesSeparateVolume&&result.DestinationRoot==destination.Root&&result.RemovedBytes==expected.Length&&
                 result.BackupBytes>=expected.Length&&removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),
                 "incompressible selected file removed only after archive on separate volume");
