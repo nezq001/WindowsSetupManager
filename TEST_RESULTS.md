@@ -30,7 +30,7 @@ GitHub verification and publishing status is tracked in the [Actions workflow](h
 | --- | --- |
 | `build.ps1 -Test -Package` | Passed, including app, broker, isolated test suites, nonexecuting archive validation, installer and portable build. |
 | Service manager | 32 checks passed. Covers fixed allowlist, service identity, delayed-auto, dependencies, journal-before-write, conflict and interrupted restoration, and a real read-only native SCM query. |
-| Storage cleanup | 21 isolated fixture checks passed. Covers file age and scope, hardlinks and alternate data streams, selected-file deletion, compression savings, exact backup identity, journal, stale and busy files, corruption, no overwrite, metadata restoration, finalization, cancellation. |
+| Storage cleanup | 22 isolated fixture checks passed. Covers file age and scope, hardlinks and alternate data streams, selected-file deletion, compression savings, exact backup identity, journal, stale and busy files, corruption, no overwrite, metadata restoration, finalization, cancellation. |
 | Large file analyzer | 11 isolated metadata, ordering, threshold, bounds and cancellation checks passed. |
 | `tests/ui-smoke.ps1` | Passed 17 pages, both languages/themes, service inventory/search/filters and protected controls, cleanup selection and elevation gate, recovery navigation, existing profile and driver workflows. |
 | `tests/engine-smoke.ps1` | Passed 12 read-only report sections; three individual provider values were unavailable. |
@@ -38,3 +38,5 @@ GitHub verification and publishing status is tracked in the [Actions workflow](h
 | CI action update | Baseline run [51448003686](https://github.com/nezq001/WindowsSetupManager/actions/runs/51448003686) passed with pinned Node 24 action releases and hosted UI/engine tests. |
 
 Native SCM mutation tests are guarded to run solely on disposable GitHub-hosted Windows. The test runner compiled locally and the PowerShell fixture script parsed successfully. Actual Windows service runtime and startup configuration, user files, drivers and settings on the owner's computer have not been modified.
+
+The first hosted candidate run [51451410060](https://github.com/nezq001/WindowsSetupManager/actions/runs/51451410060) failed the storage fixture eligibility check and correctly skipped publishing. The owner check now compares the default owner in the Windows token, matching the owner assigned to newly created files while requiring ordinary rights for production mutation. The new owner assertion and entire local suite passed. The hosted retry is pending.

@@ -497,7 +497,9 @@ namespace Wsm
         {
             var security = stream.GetAccessControl();
             using (var identity = WindowsIdentity.GetCurrent())
-                if (!identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) ||
+                // A new file inherits the token's default owner. Require that same owner
+                // so restore cannot silently substitute a different security descriptor.
+                if (identity.Owner==null || !identity.Owner.Equals(security.GetOwner(typeof(SecurityIdentifier))) ||
                     security.AreAccessRulesProtected || security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count != 0)
                     throw new IOException("File ownership or explicit permissions are unsupported.");
             return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);

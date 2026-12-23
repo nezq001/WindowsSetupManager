@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using Wsm;
@@ -50,10 +51,15 @@ internal static class StorageCleanupTests
             using (var stream = new FileStream(handle, FileAccess.Write)) stream.WriteByte(1);
             Age(alternate);
             Check(CreateHardLink(link, linked, IntPtr.Zero), "hardlink fixture");
+            using(var identity=WindowsIdentity.GetCurrent())
+            {
+                var permissions=File.GetAccessControl(eligible);
+                Check(Object.Equals(identity.Owner,permissions.GetOwner(typeof(SecurityIdentifier))),"fixture uses token default owner");
+            }
             var preview = StorageCleanup.Preview(scope, CancellationToken.None);
             Check(preview.Candidates.Length == 4 && preview.TotalBytes == 3 * 16384 + random.Length &&
                 !preview.Candidates.Any(c => c.Path == linked || c.Path == recent || c.Path == protectedPath || c.Path == alternate),
-                "bounded allowlist and age, hardlink and alternate stream exclusions");
+                "bounded allowlist and age, hardlink and alternate stream exclusions ("+preview.Candidates.Length+" candidates, "+preview.SkippedCount+" skipped)");
             Check(!Directory.Exists(preview.BackupDirectory), "preview read only");
             File.WriteAllText(stale, "replacement");
             var chosen = preview.Candidates.Where(c => c.Path == eligible || c.Path == stale || c.Path == randomPath).ToArray();

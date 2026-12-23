@@ -22,4 +22,6 @@ Owner requested autonomous development through 07:00 MSK (04:00 UTC on 24 Decemb
 - Added explicit read-only large-file analysis for a selected local folder. 11 isolated metadata/bounds/cancellation checks passed.
 - Next: integrate all new test suites, review native handles and journals, verify entire UI and release pipeline, publish only after success.
 
-Alpha.11 candidate implemented and verified locally (32 service checks, 21 cleanup checks, 11 large-file checks, all 17 UI pages and 12 read-only diagnostic reports). Real screenshots and bilingual instructions are included. Hosted native service fixture and release publishing are pending the candidate commit.
+Alpha.11 candidate implemented and verified locally (32 service checks, 22 cleanup checks, 11 large-file checks, all 17 UI pages and 12 read-only diagnostic reports). Real screenshots and bilingual instructions are included. Hosted native service fixture and release publishing are pending the candidate commit.
+
+The first hosted alpha.11 candidate was held back by the storage fixture ownership check. The token default-owner handling was corrected and the local suite reverified; the next hosted run will verify this on Windows Server.
