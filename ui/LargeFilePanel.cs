@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Linq;
 
 namespace Wsm
 {
@@ -47,6 +48,10 @@ namespace Wsm
             foreach(long mb in new[]{10L,100L,1024L})threshold.Items.Add(new ComboBoxItem{Content=mb==1024?"1 GiB":mb+" MiB",Tag=mb*1048576L});
             threshold.SelectedIndex=1;AutomationProperties.SetName(threshold,T("Минимальный размер файла","Minimum file size"));row.Children.Add(threshold);
             var status=Txt(T("Готово к анализу","Ready to scan"),12,Muted,false);header.Children.Add(status);
+            var usage=new StackPanel{Margin=new Thickness(8,6,8,10)};
+            var usageSection=new Expander{Header=Txt(T("Крупнейшие папки","Largest folders"),15,Fg,true),Content=usage,
+                Foreground=Fg,IsExpanded=true,Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,0,10)};
+            DockPanel.SetDock(usageSection,Dock.Top);layout.Children.Add(usageSection);
             var output=new TextBox{IsReadOnly=true,Background=Card,Foreground=Fg,BorderBrush=Line,Padding=Pad(12,10),
                 FontSize=13,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             AutomationProperties.SetName(output,T("Результаты анализа больших файлов","Large file analysis results"));layout.Children.Add(output);
@@ -57,11 +62,27 @@ namespace Wsm
                 if(active!=null)return;
                 long minimum=(long)((ComboBoxItem)threshold.SelectedItem).Tag;
                 var operation=new CancellationTokenSource();active=operation;
-                scan.IsEnabled=false;threshold.IsEnabled=false;cancel.IsEnabled=true;output.Clear();
+                scan.IsEnabled=false;threshold.IsEnabled=false;cancel.IsEnabled=true;output.Clear();usage.Children.Clear();usageSection.Visibility=Visibility.Collapsed;
                 status.Text=T("Проверяем метаданные…","Reading metadata…");
                 try{
                     var result=await Task.Run(()=>LargeFileAnalyzer.Analyze(folder,minimum,operation.Token));
-                    if(!isClosed){output.Text=LargeFileAnalyzer.Report(result,english);status.Text=T("Анализ завершён","Scan complete");}
+                    if(!isClosed){
+                        output.Text=LargeFileAnalyzer.Report(result,english);status.Text=T("Анализ завершён","Scan complete");
+                        if(result.LargestGroups.Length>0){
+                            usage.Children.Add(Txt(T("Доля логического объёма просмотренных файлов", "Share of examined logical file size"),12,Muted,false));
+                            foreach(var group in result.LargestGroups.Take(4)){
+                                string label=group.DirectFiles?T("Файлы выбранной папки","Files in selected folder"):group.Path;
+                                string detail=CleanupSize(group.SizeBytes)+"  ·  "+group.FileCount;
+                                var line=new DockPanel{Margin=new Thickness(0,5,0,1)};
+                                var amount=Txt(detail,12,Muted,false);DockPanel.SetDock(amount,Dock.Right);line.Children.Add(amount);
+                                var name=Txt(label,12,Fg,false);name.TextWrapping=TextWrapping.NoWrap;name.TextTrimming=TextTrimming.CharacterEllipsis;name.ToolTip=label;line.Children.Add(name);usage.Children.Add(line);
+                                var bar=new ProgressBar{Minimum=0,Maximum=100,Value=result.ExaminedBytes>0?Math.Min(100,group.SizeBytes*100.0/result.ExaminedBytes):0,
+                                    Height=5,Foreground=Accent,Background=Line};
+                                AutomationProperties.SetName(bar,label+" · "+detail);usage.Children.Add(bar);
+                            }
+                            usageSection.Visibility=Visibility.Visible;
+                        }
+                    }
                 }catch(OperationCanceledException){if(!isClosed)status.Text=T("Анализ отменён","Scan cancelled");}
                 catch(Exception error){if(!isClosed){status.Text=T("Не удалось завершить анализ","Scan unavailable");output.Text=error.GetBaseException().Message;}}
                 finally{active=null;operation.Dispose();if(!isClosed){scan.IsEnabled=true;threshold.IsEnabled=true;cancel.IsEnabled=false;}}

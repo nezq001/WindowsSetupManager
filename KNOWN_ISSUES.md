@@ -5,5 +5,5 @@
 - No independent Windows 11 Home/Pro hardware laboratory has been provided. Full device binding, reboot and rollback verification remains open.
 - Some vendors use interactive download gateways, and external driver offers require exact compatible signed INF verification.
 - Policy, Windows edition and hardware capabilities can make configuration options unavailable.
-- Service writes affect startup mode only; runtime starting or stopping remains in the native Services console. External SCM tools may race with Winquora, so conflicting state retains the journal and blocks rollback.
-- Cleanup supports only old, ordinary current-user files from two local directories. Backups require space and are retained after restoration; incompressible files and unsupported metadata are skipped. Missing parent directories or changed ACLs block automatic recovery.
+- Service writes support startup mode and conservative runtime control of the allowlisted optional services. External SCM tools or service triggers may race with Winquora. An unverified target state or conflicting identity retains the runtime journal and blocks automatic reverse controls until the original state can be observed.
+- Cleanup supports only old, ordinary current-user files from two local directories. Backups require space and are retained until the user explicitly verifies and releases a redundant archive after completed restoration; unresolved copies are retained. Incompressible files and unsupported metadata are skipped. Missing parent directories or changed ACLs block automatic recovery.

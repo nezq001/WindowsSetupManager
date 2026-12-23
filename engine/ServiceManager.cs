@@ -58,7 +58,14 @@ namespace Wsm
         public string[] Dependents;
         public ServiceSnapshot Configuration;
         public ServiceBackup Backup;
+        public ServiceRuntimeObservation RuntimeObservation;
+        public ServiceRuntimeBackup RuntimeBackup;
+        public string RuntimeUnavailable;
         public bool Supported;
+        public string RuntimeBackupStatus
+        {
+            get{return ServiceRuntimeManager.RecoveryStatus(RuntimeBackup,Configuration,RuntimeObservation);}
+        }
         public string BackupStatus
         {
             get {
@@ -130,13 +137,19 @@ namespace Wsm
                 throw new InvalidDataException("Invalid service backup.");
         }
 
-        public static ServiceEntry[] List()
+        public static ServiceEntry[] List(){return List(CancellationToken.None);}
+
+        public static ServiceEntry[] List(CancellationToken cancellation)
         {
             var backend=new NativeServiceBackend();
             var store=new RegistryServiceBackups();
+            var runtimeStore=new ServiceRuntimeManager.RegistryRuntimeBackups();
             var entries=new List<ServiceEntry>();
-            foreach(var controller in ServiceController.GetServices().Concat(ServiceController.GetDevices())){
-                using(controller){
+            cancellation.ThrowIfCancellationRequested();
+            var controllers=ServiceController.GetServices().Concat(ServiceController.GetDevices()).ToArray();
+            try{
+                foreach(var controller in controllers){
+                    cancellation.ThrowIfCancellationRequested();
                     var entry=new ServiceEntry{Name=controller.ServiceName,DisplayName=controller.DisplayName};
                     try {
                         entry.State=controller.Status.ToString();
@@ -152,23 +165,39 @@ namespace Wsm
                             entry.Backup=store.Load(entry.Name);
                             if(entry.Backup!=null)ValidateBackup(entry.Backup,entry.Name);
                         } catch(Exception error){entry.Error=error.GetBaseException().Message;entry.Supported=false;entry.Backup=null;}
+                        try{entry.RuntimeBackup=runtimeStore.Load(entry.Name);}
+                        catch(Exception error){entry.Error=error.GetBaseException().Message;entry.Supported=false;}
+                        if(entry.Configuration!=null){
+                            try{
+                                using(var runtime=backend.OpenRuntime(entry.Name,false)){
+                                    entry.RuntimeObservation=runtime.Observe();
+                                    entry.State=entry.RuntimeObservation.State.ToString();
+                                    ServiceRuntimeManager.CheckReady(backend,runtime,entry.Configuration,entry.RuntimeObservation);
+                                }
+                            }catch(Exception error){entry.RuntimeUnavailable=error.GetBaseException().Message;}
+                        }
                     }
                     entries.Add(entry);
                 }
-            }
+            }finally{foreach(var controller in controllers)controller.Dispose();}
             foreach(string name in OptionalNames.Where(n=>!entries.Any(e=>String.Equals(e.Name,n,StringComparison.OrdinalIgnoreCase)))){
+                cancellation.ThrowIfCancellationRequested();
+                var entry=new ServiceEntry{Name=name,DisplayName=name,State="Missing"};
                 try {
-                    var backup=store.Load(name);
-                    if(backup!=null){
-                        ValidateBackup(backup,name);
-                        entries.Add(new ServiceEntry{Name=name,DisplayName=backup.Original.DisplayName,State="Missing",Backup=backup});
-                    }
-                } catch(Exception error){entries.Add(new ServiceEntry{Name=name,DisplayName=name,State="Missing",Error=error.GetBaseException().Message});}
+                    entry.Backup=store.Load(name);
+                    if(entry.Backup!=null)entry.DisplayName=entry.Backup.Original.DisplayName;
+                }catch(Exception error){entry.Error=error.GetBaseException().Message;}
+                try {
+                    entry.RuntimeBackup=runtimeStore.Load(name);
+                    if(entry.RuntimeBackup!=null)entry.DisplayName=entry.RuntimeBackup.Configuration.DisplayName;
+                }catch(Exception error){entry.Error=error.GetBaseException().Message;}
+                if(entry.Backup!=null||entry.RuntimeBackup!=null||entry.Error!=null)entries.Add(entry);
             }
+            cancellation.ThrowIfCancellationRequested();
             return entries.OrderBy(e=>e.DisplayName,StringComparer.CurrentCultureIgnoreCase).ThenBy(e=>e.Name).ToArray();
         }
 
-        private static T Locked<T>(Func<T> operation)
+        internal static T Locked<T>(Func<T> operation)
         {
             if(!Administrator)throw new UnauthorizedAccessException("Service configuration changes require an elevated administrator session.");
             using(var mutex=new Mutex(false,@"Global\Winquora.ServiceStartup")){
@@ -184,27 +213,38 @@ namespace Wsm
         public static string Apply(ServiceSnapshot preview,ServiceStartupMode target,bool en)
         {
             return Locked(()=>{
-                ApplyCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview,target);
+                ApplyCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview,target,ServiceRuntimeManager.HasBackup);
                 return en?"Startup mode changed and verified. The original mode is saved.":"Тип запуска изменён и проверен. Исходное значение сохранено.";
             });
         }
         public static string Restore(ServiceBackup preview,bool en)
         {
             return Locked(()=>{
-                RestoreCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview);
+                RestoreCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview,ServiceRuntimeManager.HasBackup);
                 return en?"Original startup configuration verified and backup finalized.":"Исходный тип запуска проверен. Восстановление завершено.";
             });
         }
 
-        internal static void ApplyCore(IServiceBackend backend,IServiceBackupStore store,ServiceSnapshot preview,ServiceStartupMode target)
+        internal static bool HasStartupBackup(string name){return new RegistryServiceBackups().Load(name)!=null;}
+
+        private static void RequireNoRuntimeBackup(Func<string,bool> hasRuntimeBackup,string name)
+        {
+            if(hasRuntimeBackup!=null&&hasRuntimeBackup(name))
+                throw new InvalidOperationException("Restore the service runtime backup before changing its startup mode.");
+        }
+
+        internal static void ApplyCore(IServiceBackend backend,IServiceBackupStore store,ServiceSnapshot preview,ServiceStartupMode target,
+            Func<string,bool> hasRuntimeBackup=null)
         {
             if(!Supported(preview)||!ValidMode(target)||target==preview.Mode)
                 throw new InvalidOperationException("Unsupported service or startup mode.");
+            RequireNoRuntimeBackup(hasRuntimeBackup,preview.Name);
             using(var service=backend.Open(preview.Name,true)){
                 if(store.Load(preview.Name)!=null)throw new InvalidOperationException("Restore the existing service backup first.");
                 CheckCurrent(service,preview,target,true);
                 var backup=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=preview,Target=target};
                 store.Save(backup);
+                RequireNoRuntimeBackup(hasRuntimeBackup,preview.Name);
                 CheckCurrent(service,preview,target,true);
                 service.SetMode(target);
                 if(!preview.WithMode(target).Matches(service.Read()))
@@ -220,10 +260,11 @@ namespace Wsm
                 throw new InvalidOperationException("Dependents or load-order group membership prevent a safe reversible disable operation.");
         }
 
-        internal static void RestoreCore(IServiceBackend backend,IServiceBackupStore store,ServiceBackup preview)
+        internal static void RestoreCore(IServiceBackend backend,IServiceBackupStore store,ServiceBackup preview,Func<string,bool> hasRuntimeBackup=null)
         {
             if(preview==null || preview.Original==null)throw new InvalidOperationException("Invalid service backup selection.");
             ValidateBackup(preview,preview.Original.Name);
+            RequireNoRuntimeBackup(hasRuntimeBackup,preview.Original.Name);
             var backup=store.Load(preview.Original.Name);
             ValidateBackup(backup,preview.Original.Name);
             if(backup.Id!=preview.Id || backup.Target!=preview.Target || !backup.Original.Matches(preview.Original))
@@ -233,6 +274,7 @@ namespace Wsm
                 if(!backup.Original.Matches(current)){
                     var expected=backup.Original.WithMode(backup.Target);
                     CheckCurrent(service,expected,backup.Original.Mode);
+                    RequireNoRuntimeBackup(hasRuntimeBackup,backup.Original.Name);
                     service.SetMode(backup.Original.Mode);
                 }
                 if(!backup.Original.Matches(service.Read()))
@@ -292,30 +334,41 @@ namespace Wsm
         }
     }
 
-    internal sealed class NativeServiceBackend : IServiceBackend
+    internal sealed class NativeServiceBackend : IServiceBackend,IServiceRuntimeBackend
     {
         public IServiceConfiguration Open(string name,bool writable)
         {
             if(writable && !ServiceManager.Optional(name))throw new InvalidOperationException("Unsupported service name.");
-            return new NativeServiceConfiguration(name,writable);
+            return new NativeServiceConfiguration(name,writable,false,false);
         }
 
-        private sealed class NativeServiceConfiguration : IServiceConfiguration
+        public IServiceRuntimeSession OpenRuntime(string name,bool writable)
+        {
+            if(writable&&!ServiceManager.Optional(name))throw new InvalidOperationException("Unsupported runtime service name.");
+            return new NativeServiceConfiguration(name,false,true,writable);
+        }
+
+        private sealed class NativeServiceConfiguration : IServiceConfiguration,IServiceRuntimeSession
         {
             private IntPtr handle, dependentHandle;
             private readonly string name;
-            private readonly bool writable;
+            private readonly bool writable,runtimeWritable;
 
-            internal NativeServiceConfiguration(string name,bool writable)
+            internal NativeServiceConfiguration(string name,bool writable,bool runtimeAccess,bool runtimeWritable)
             {
                 this.name=name;
                 this.writable=writable;
+                this.runtimeWritable=runtimeWritable;
                 IntPtr manager=OpenSCManager(null,null,0x1);
                 if(manager==IntPtr.Zero)throw LastError();
                 try{
-                    handle=OpenService(manager,name,0x1u|(writable?0x2u|0x8u:0));
+                    // Query config; configuration writes need change config and
+                    // dependent enumeration. Runtime writes need status, start,
+                    // stop and dependent enumeration, with no change-config access.
+                    uint access=0x1u|(writable?0x2u|0x8u:0)|(runtimeAccess?0x4u:0)|(runtimeWritable?0x8u|0x10u|0x20u:0);
+                    handle=OpenService(manager,name,access);
                     if(handle==IntPtr.Zero)throw LastError();
-                    if(!writable)dependentHandle=OpenService(manager,name,0x8u);
+                    if(!writable&&!runtimeWritable)dependentHandle=OpenService(manager,name,0x8u);
                 } finally{CloseServiceHandle(manager);}
             }
 
@@ -360,7 +413,7 @@ namespace Wsm
             }
             public string[] Dependents()
             {
-                IntPtr queryHandle=writable?handle:dependentHandle;
+                IntPtr queryHandle=writable||runtimeWritable?handle:dependentHandle;
                 if(queryHandle==IntPtr.Zero)throw new UnauthorizedAccessException("Service dependent information is unavailable.");
                 uint required,count;
                 if(EnumDependentServices(queryHandle,3,IntPtr.Zero,0,out required,out count))return new string[0];
@@ -384,6 +437,33 @@ namespace Wsm
                 if(!ChangeServiceConfig(handle,0xffffffff,(uint)mode,0xffffffff,null,null,IntPtr.Zero,null,null,null,null))
                     throw LastError();
             }
+            public ServiceRuntimeObservation Observe()
+            {
+                StatusProcess status;
+                uint needed;
+                if(!QueryServiceStatusEx(handle,0,out status,(uint)Marshal.SizeOf(typeof(StatusProcess)),out needed))
+                    throw LastError();
+                var state=(ServiceRuntimeState)status.State;
+                uint processId=state==ServiceRuntimeState.Running?status.ProcessId:0;
+                long creation=processId==0?0:ReadProcessCreation(processId);
+                return new ServiceRuntimeObservation{
+                    State=state,CanStop=(status.Controls&0x1u)!=0,ProcessId=processId,ProcessCreationFileTime=creation,
+                    Win32ExitCode=status.Win32Exit,ServiceExitCode=status.ServiceExit
+                };
+            }
+            public void Transition(ServiceRuntimeState target)
+            {
+                if(!runtimeWritable || !ServiceManager.Optional(name) || !ServiceRuntimeManager.Stable(target))
+                    throw new InvalidOperationException("Unsupported service runtime operation.");
+                if(target==ServiceRuntimeState.Running){
+                    if(!StartService(handle,0,IntPtr.Zero))throw LastError();
+                }else{
+                    Status status;
+                    // Send STOP to the individual selected service. Windows
+                    // refuses the request when another dependent service is running.
+                    if(!ControlService(handle,1,out status))throw LastError();
+                }
+            }
             public void Dispose()
             {
                 if(dependentHandle!=IntPtr.Zero){CloseServiceHandle(dependentHandle);dependentHandle=IntPtr.Zero;}
@@ -392,6 +472,15 @@ namespace Wsm
         }
 
         private static Win32Exception LastError(){return new Win32Exception(Marshal.GetLastWin32Error());}
+        private static long ReadProcessCreation(uint processId)
+        {
+            IntPtr process=OpenProcess(0x1000,false,processId); // PROCESS_QUERY_LIMITED_INFORMATION
+            if(process==IntPtr.Zero)return 0;
+            try{
+                long creation,exit,kernel,user;
+                return GetProcessTimes(process,out creation,out exit,out kernel,out user)?creation:0;
+            }finally{CloseHandle(process);}
+        }
         private static string ReadString(IntPtr pointer){return pointer==IntPtr.Zero?"":Marshal.PtrToStringUni(pointer);}
         private static string[] ReadMultiString(IntPtr pointer)
         {
@@ -419,6 +508,16 @@ namespace Wsm
             public IntPtr Name,DisplayName;
             public uint Type,State,Controls,Win32Exit,ServiceExit,Checkpoint,WaitHint;
         }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Status
+        {
+            public uint Type,State,Controls,Win32Exit,ServiceExit,Checkpoint,WaitHint;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct StatusProcess
+        {
+            public uint Type,State,Controls,Win32Exit,ServiceExit,Checkpoint,WaitHint,ProcessId,Flags;
+        }
 
         [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         private static extern IntPtr OpenSCManager(string machine,string database,uint access);
@@ -434,5 +533,17 @@ namespace Wsm
         private static extern bool EnumDependentServices(IntPtr service,uint state,IntPtr buffer,uint bytes,out uint needed,out uint count);
         [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         private static extern bool ChangeServiceConfig(IntPtr service,uint type,uint start,uint error,string path,string group,IntPtr tag,string dependencies,string account,string password,string display);
+        [DllImport("advapi32.dll",SetLastError=true)]
+        private static extern bool QueryServiceStatusEx(IntPtr service,uint level,out StatusProcess status,uint bytes,out uint needed);
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,EntryPoint="StartServiceW")]
+        private static extern bool StartService(IntPtr service,uint count,IntPtr arguments);
+        [DllImport("advapi32.dll",SetLastError=true)]
+        private static extern bool ControlService(IntPtr service,uint code,out Status status);
+        [DllImport("kernel32.dll",SetLastError=true)]
+        private static extern IntPtr OpenProcess(uint access,bool inherit,uint processId);
+        [DllImport("kernel32.dll",SetLastError=true)]
+        private static extern bool GetProcessTimes(IntPtr process,out long creation,out long exit,out long kernel,out long user);
+        [DllImport("kernel32.dll",SetLastError=true)]
+        private static extern bool CloseHandle(IntPtr handle);
     }
 }

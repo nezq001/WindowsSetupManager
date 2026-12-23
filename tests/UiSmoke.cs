@@ -316,6 +316,12 @@ namespace Wsm.Tests
             Assert(boxes.Length==3&&boxes.All(b=>b.IsChecked==false),"Missing explicit cleanup choices.");
             boxes.Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
             Assert(selected.SetEquals(new[]{first})&&review().IsEnabled==StorageCleanup.CanMutate,"Single cleanup selection or elevation gate failed.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Local volumes":"Локальные тома")),"Missing live storage volume overview.");
+            var volumesToggle=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Hide volumes":"Свернуть"));
+            volumesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(!Field<bool>("storageVolumesExpanded"),"Volume overview did not collapse.");
+            volumesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(Field<bool>("storageVolumesExpanded"),"Volume overview did not expand.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
             Assert(categoryButtons.Length==2,"Missing category selection controls.");
@@ -323,6 +329,14 @@ namespace Wsm.Tests
             Assert(selected.Count==3&&Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Selected: 3":"Выбрано: 3")),"Cleanup category selection count did not update.");
             foreach(var button in Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Clear category":"Снять выбор")).ToArray())button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(!review().IsEnabled&&selected.Count==0,"Clearing cleanup choices failed.");
+            var historyPanel=new StackPanel();
+            var restored=new StorageCleanupHistoryItem { State="Restored",Path=first.Path,BackupPath=first.Path+".gz",SizeBytes=4096,BackupBytes=64,CanReviewRelease=true };
+            var removed=new StorageCleanupHistoryItem { State="Removed",Path=second.Path,BackupPath=second.Path+".gz",SizeBytes=8192,BackupBytes=72,CanRestore=true };
+            var released=new StorageCleanupHistoryItem { State="Released",Path=third.Path,BackupPath=third.Path+".gz",SizeBytes=16384,BackupBytes=128 };
+            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released});
+            var releaseButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")).ToArray();
+            Assert(releaseButtons.Length==1&&releaseButtons[0].IsEnabled==StorageCleanup.CanMutate,"Only a finalized redundant backup should offer archive release with the correct elevation gate.");
+            Assert(Descendants<Button>(historyPanel).Count(b=>Equals(b.Content,english?"Restore…":"Восстановить…"))==1,"Only the removed fixture should offer restoration.");
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&
@@ -355,10 +369,36 @@ namespace Wsm.Tests
             Assert(!((ServiceEntry)eventLog.Tag).Supported,"Protected Windows Event Log service was marked manageable.");
             var details=(StackPanel)panel.Children[panel.Children.IndexOf(list)+1];
             Assert(Descendants<TextBlock>(details).Any(t=>t.Text.StartsWith(english?"Recommendation: ":"Рекомендация: ")),"Service recommendation missing.");
-            Assert(!Descendants<Button>(details).Any(b=>new[]{"Automatic","Automatic (delayed)","Manual","Disabled","Restore original startup mode","Автоматически","Автоматически (отложенный запуск)","Вручную","Отключена","Восстановить исходный тип запуска"}.Contains(b.Content as string)),"A protected service offered mutating controls.");
+            Assert(!Descendants<Button>(details).Any(b=>new[]{"Automatic","Automatic (delayed)","Manual","Disabled","Restore original startup mode","Автоматически","Автоматически (отложенный запуск)","Вручную","Отключена","Восстановить исходный тип запуска","Start service","Stop service","Restore original runtime state","Запустить службу","Остановить службу","Восстановить исходное состояние службы"}.Contains(b.Content as string)),"A protected service offered mutating controls.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(list.Items.OfType<ListBoxItem>().All(i=>((ServiceEntry)i.Tag).Supported),"Manageable-only service filter included protected services.");
             allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private static void RuntimeServiceSelection(bool english)
+        {
+            var config=new ServiceSnapshot{Name="MapsBroker",DisplayName="Fixture only",BinaryPath=@"C:\Windows\System32\svchost.exe",
+                Account="LocalSystem",LoadGroup="",Dependencies=new string[0],ServiceType=0x20,ErrorControl=1,Mode=ServiceStartupMode.Manual};
+            var stopped=new ServiceRuntimeObservation{State=ServiceRuntimeState.Stopped};
+            var running=new ServiceRuntimeObservation{State=ServiceRuntimeState.Running,CanStop=true,ProcessId=1,ProcessCreationFileTime=1};
+            var entry=new ServiceEntry{Name=config.Name,DisplayName=config.DisplayName,State="Stopped",Supported=true,Configuration=config,
+                Dependents=new string[0],RuntimeObservation=stopped};
+            var detail=new StackPanel();
+            Func<string,bool> button=label=>Descendants<Button>(detail).Any(b=>Equals(b.Content,label));
+            string start=english?"Start service":"Запустить службу",stop=english?"Stop service":"Остановить службу",restore=english?"Restore original runtime state":"Восстановить исходное состояние службы";
+            Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(start)&&!button(stop)&&!button(restore),"A supported stopped service should offer only the runtime start action.");
+            entry.State="Running";entry.RuntimeObservation=running;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(stop)&&!button(start),"A supported running service should offer only the runtime stop action.");
+            entry.RuntimeBackup=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=config,Original=stopped,
+                Target=ServiceRuntimeState.Running,VerifiedTarget=running};
+            detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(restore)&&!button(start)&&!button(stop)&&!button(english?"Automatic":"Автоматически"),"Pending runtime recovery must block unrelated service changes.");
+            entry.RuntimeBackup=null;entry.Backup=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=config,Target=ServiceStartupMode.Automatic};
+            detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(start)&&!button(stop)&&!button(restore),"Pending startup recovery must block runtime changes.");
+            entry.Backup=null;entry.Dependents=new[]{"FixtureDependent"};detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(start)&&!button(stop),"Dependent services should suppress runtime changes.");
         }
 
         [STAThread]
@@ -419,6 +459,7 @@ namespace Wsm.Tests
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     ServiceInventory(english);
+                    RuntimeServiceSelection(english);
                     DriverSelection(english);
                     VendorSelection(english);
                     UnifiedDriverSelection(english);

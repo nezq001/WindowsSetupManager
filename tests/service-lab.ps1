@@ -4,27 +4,48 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $runner = Join-Path $root 'build\ServiceLab.exe'
+$fixtureApp = Join-Path $root 'build\ServiceFixture.exe'
 $app = Join-Path $root 'build\WindowsSetupManager.exe'
-& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'ServiceLab.cs')
+& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe /r:System.ServiceProcess.dll "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'ServiceLab.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Native service fixture runner compilation failed' }
+& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe /r:System.ServiceProcess.dll "/out:$fixtureApp" (Join-Path $PSScriptRoot 'ServiceFixture.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Inert service fixture compilation failed' }
 
 # Use an allowlisted name only when it is completely absent. Existing services are never modified by this lab.
 $names = @('Fax','MapsBroker','RetailDemo','WMPNetworkSvc','XblAuthManager','XblGameSave','XboxNetApiSvc')
-$journal = 'HKLM:\SOFTWARE\WindowsSetupManager\ServiceTransactions'
-$backups = if (Test-Path -LiteralPath $journal) { @((Get-Item -LiteralPath $journal).GetValueNames()) } else { @() }
+$journals = @('HKLM:\SOFTWARE\WindowsSetupManager\ServiceTransactions','HKLM:\SOFTWARE\WindowsSetupManager\ServiceRuntimeTransactions')
+$backups = @(foreach ($journal in $journals) {
+    if (Test-Path -LiteralPath $journal) { (Get-Item -LiteralPath $journal).GetValueNames() }
+})
 $name = $names | Where-Object { $_ -notin $backups -and -not (Get-Service -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
 if (!$name) { Write-Output 'All fixture names already registered; no existing service will be changed.'; exit 0 }
 $marker = 'Winquora CI fixture ' + [Guid]::NewGuid().ToString('N')
-$binary = '"' + (Join-Path $env:SystemRoot 'System32\cmd.exe') + '" /c exit 0'
+$binary = '"' + $fixtureApp + '" ' + $name
 $created = New-Service -Name $name -DisplayName $marker -BinaryPathName $binary -StartupType Manual
 $created.Dispose()
 try {
-    & $runner $name $marker
+    & $runner $name $marker $fixtureApp
     if ($LASTEXITCODE -ne 0) { throw "Native service fixture test failed with exit code $LASTEXITCODE" }
 } finally {
     $fixture = Get-Service -Name $name -ErrorAction Stop
-    if ($fixture.DisplayName -cne $marker -or $fixture.Status -ne 'Stopped') { throw 'Unexpected fixture identity; refusing cleanup' }
-    $fixture.Dispose()
+    try {
+        $actual = Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'"
+        if ($fixture.DisplayName -cne $marker -or $actual.DisplayName -cne $marker -or
+            $actual.PathName -cne $binary -or @($fixture.DependentServices).Count -ne 0) {
+            throw 'Unexpected fixture identity; refusing cleanup'
+        }
+        if ($fixture.Status -eq 'Running') {
+            & (Join-Path $env:SystemRoot 'System32\sc.exe') stop $name
+            if ($LASTEXITCODE -ne 0) { throw 'Disposable fixture stop failed' }
+            $fixture.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped,[TimeSpan]::FromSeconds(25))
+        }
+        if ($fixture.Status -ne 'Stopped') { throw 'Fixture has not stopped; refusing deletion' }
+        foreach ($journal in $journals) {
+            if ((Test-Path -LiteralPath $journal) -and $name -in (Get-Item -LiteralPath $journal).GetValueNames()) {
+                throw 'Unresolved fixture backup retained for diagnosis'
+            }
+        }
+    } finally { $fixture.Dispose() }
     & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name
     if ($LASTEXITCODE -ne 0) { throw 'Disposable fixture registration cleanup failed' }
 }

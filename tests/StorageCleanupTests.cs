@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
+using System.Web.Script.Serialization;
 using Microsoft.Win32.SafeHandles;
 using Wsm;
 
@@ -18,6 +19,16 @@ internal static class StorageCleanupTests
     {
         File.SetCreationTimeUtc(path, DateTime.UtcNow.AddDays(-30));
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-30));
+    }
+    private static void RejectRelease(Action action, string label)
+    {
+        try { action(); }
+        catch (InvalidOperationException e)
+        {
+            Check(e.Message.Contains("reviewed"), label);
+            return;
+        }
+        throw new InvalidOperationException("Storage cleanup release accepted: " + label);
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string link, string existing, IntPtr reserved);
@@ -100,13 +111,106 @@ internal static class StorageCleanupTests
                 File.GetLastWriteTimeUtc(eligible).ToFileTimeUtc() == history.Identity.Modified &&
                 (uint)File.GetAttributes(eligible) == history.Identity.Attributes, "original timestamps and attributes restored");
             Check(StorageCleanup.History(scope).Single().State == "Restored", "restoration reconciliation");
+            var reviewed = StorageCleanup.History(scope).Single();
+            Check(reviewed.CanReviewRelease && !reviewed.CanReleaseBackup && reviewed.ArchivePresent, "finalized backup offered for explicit review");
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, reviewed);
+            Check(reviewed.CanReleaseBackup && File.Exists(eligible) && File.Exists(reviewed.BackupPath) &&
+                !File.Exists(Path.ChangeExtension(reviewed.BackupPath, ".release-intent")),
+                "explicit read-only review verified backup and original without release intent");
+            using (var locked = new FileStream(eligible, FileMode.Open, FileAccess.Read, FileShare.None))
+                RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "locked restored original blocks release");
+            File.WriteAllText(eligible, new string('y', 16384));
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "modified restored original blocks release");
+            Check(File.Exists(history.BackupPath), "backup retained after original changed");
+            File.WriteAllText(eligible, new string('x', 16384));
+            File.SetCreationTimeUtc(eligible, DateTime.FromFileTimeUtc(history.Identity.Created));
+            File.SetLastWriteTimeUtc(eligible, DateTime.FromFileTimeUtc(history.Identity.Modified));
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single());
+            Check(reviewed.CanReleaseBackup, "restored source can be reviewed after revalidation");
+            File.WriteAllBytes(history.BackupPath, damaged);
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "corrupt restored backup blocks release");
+            var corrupt = StorageCleanup.History(scope).Single();
+            Check(corrupt.CanReviewRelease && !corrupt.CanReleaseBackup && File.Exists(history.BackupPath) &&
+                StorageCleanup.ReviewRestoredBackup(scope, corrupt).State == "BackupUnavailable", "explicit review detects corrupt retained archive");
+            File.WriteAllBytes(history.BackupPath, archive);
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single());
+            File.SetLastWriteTimeUtc(history.BackupPath, DateTime.UtcNow.AddMinutes(-1));
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "archive changed since review blocks release");
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single());
+            string previousArchive = reviewed.BackupPath + ".fixture-old";
+            File.Move(reviewed.BackupPath, previousArchive);
+            File.WriteAllBytes(reviewed.BackupPath, archive);
+            File.SetCreationTimeUtc(reviewed.BackupPath, DateTime.FromFileTimeUtc(reviewed.Review.Archive.Created));
+            File.SetLastWriteTimeUtc(reviewed.BackupPath, DateTime.FromFileTimeUtc(reviewed.Review.Archive.Modified));
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "identical archive replacement has a different identity");
+            File.Delete(reviewed.BackupPath);
+            File.Move(previousArchive, reviewed.BackupPath);
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single());
+            string previousOriginal = eligible + ".fixture-old";
+            File.Move(eligible, previousOriginal);
+            File.WriteAllText(eligible, new string('x', 16384));
+            File.SetCreationTimeUtc(eligible, DateTime.FromFileTimeUtc(history.Identity.Created));
+            File.SetLastWriteTimeUtc(eligible, DateTime.FromFileTimeUtc(history.Identity.Modified));
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "identical original replacement has a different identity");
             File.Delete(eligible);
+            File.Move(previousOriginal, eligible);
+            reviewed = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single());
+            File.Delete(eligible);
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "missing restored original blocks release");
+            Check(File.Exists(history.BackupPath), "backup retained after original missing");
             Check(!StorageCleanup.History(scope).Single().CanRestore && StorageCleanup.Restore(scope,history).State=="Restored" && !File.Exists(eligible),"finalized rollback cannot recreate an externally deleted file");
             using (var locked = new FileStream(sibling, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 var skipped = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == sibling), CancellationToken.None);
                 Check(skipped.Items.Single().State == "Skipped", "busy file refused");
             }
+            var second = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == sibling), CancellationToken.None).Items.Single();
+            Check(second.State == "Removed", "second isolated backup created");
+            RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, second), "unrestored backup cannot be released");
+            var secondReview = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            var secondRestored = StorageCleanup.Restore(scope, secondReview);
+            Check(secondRestored.State == "Restored", "second isolated backup restored: " + secondRestored.Message);
+            secondReview = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single(i => i.Path == sibling));
+            string intent = Path.ChangeExtension(secondReview.BackupPath, ".release-intent");
+            File.WriteAllText(intent, new JavaScriptSerializer().Serialize(secondReview.Review));
+            secondReview = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(secondReview.State == "ReleasePending" && secondReview.CanReviewRelease && !secondReview.CanReleaseBackup && File.Exists(secondReview.BackupPath),
+                "interrupted intent retains archive and requires review");
+            secondReview = StorageCleanup.ReviewRestoredBackup(scope, secondReview);
+            var released = StorageCleanup.ReleaseRestoredBackup(scope, secondReview);
+            Check(released.State == "Released" && released.ArchiveReleasedBytes == secondReview.BackupBytes &&
+                !released.ArchivePresent && !released.CanRestore && !released.CanReleaseBackup &&
+                !File.Exists(secondReview.BackupPath) && File.ReadAllText(sibling) == new string('x', 16384),
+                "explicit release removes only the verified redundant archive: " + released.Message);
+            Check(File.Exists(Path.ChangeExtension(secondReview.BackupPath, ".json")) &&
+                File.Exists(Path.ChangeExtension(secondReview.BackupPath, ".restored")) &&
+                File.Exists(intent), "release preserves journal and restoration evidence");
+            var repeated = StorageCleanup.ReleaseRestoredBackup(scope, secondReview);
+            Check(repeated.State == "Released" && repeated.ArchiveReleasedBytes == 0, "release is idempotent");
+            File.Delete(Path.ChangeExtension(secondReview.BackupPath, ".released"));
+            var recoveredRelease = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(recoveredRelease.State == "Released" && recoveredRelease.ArchiveReleasedBytes == 0,
+                "release interruption reconciled without claiming freed bytes");
+            Check(File.Exists(history.BackupPath), "unrelated unresolved archive retained");
+            string third = Path.Combine(shader, "third.bin");
+            File.WriteAllText(third, new string('z', 32768));
+            Age(third);
+            var thirdPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var thirdRemoved = StorageCleanup.Apply(scope, thirdPreview, thirdPreview.Candidates.Where(c => c.Path == third),
+                CancellationToken.None).Items.Single();
+            Check(thirdRemoved.State == "Removed", "independent release fixture removed");
+            var thirdHistory = StorageCleanup.History(scope).Single(i => i.Path == third);
+            var thirdRestored = StorageCleanup.Restore(scope, thirdHistory);
+            Check(thirdRestored.State == "Restored", "independent release fixture restored: " + thirdRestored.Message);
+            thirdHistory = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single(i => i.Path == third));
+            var thirdReleased = StorageCleanup.ReleaseRestoredBackup(scope, thirdHistory);
+            Check(thirdReleased.State == "Released" && thirdReleased.ArchiveReleasedBytes == thirdHistory.BackupBytes &&
+                thirdReleased.FreeBytesBefore >= 0 && thirdReleased.FreeBytesAfter >= 0 &&
+                File.Exists(Path.ChangeExtension(thirdHistory.BackupPath, ".release-intent")) &&
+                File.Exists(Path.ChangeExtension(thirdHistory.BackupPath, ".released")), "uninterrupted release records intent and measured free bytes");
+            File.WriteAllText(thirdHistory.BackupPath, "unexpected external replacement");
+            Check(StorageCleanup.History(scope).Single(i => i.Path == third).State == "BackupUnavailable" &&
+                File.Exists(thirdHistory.BackupPath), "new archive at a released path is not released");
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

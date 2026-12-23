@@ -32,10 +32,16 @@ internal static class LargeFileAnalyzerTests
             var result = LargeFileAnalyzer.Analyze(fixture,32,CancellationToken.None);
             Check(result.ExaminedFiles==3 && result.ExaminedBytes==197 && result.MatchingFiles==2,"nested metadata counts and exact logical bytes");
             Check(result.LargestFiles.Select(f=>f.SizeBytes).SequenceEqual(new long[]{128,64}),"threshold and descending order");
+            Check(result.GroupCount==2&&result.LargestGroups.Length==2&&result.LargestGroups[0].Path==nested&&
+                result.LargestGroups[0].SizeBytes==128&&result.LargestGroups[0].FileCount==1&&
+                result.LargestGroups[1].DirectFiles&&result.LargestGroups[1].SizeBytes==69&&result.LargestGroups[1].FileCount==2,
+                "folder groups include all examined files independently of threshold");
+            Check(result.LargestGroups.Sum(g=>g.SizeBytes)==result.ExaminedBytes,"group totals match examined logical bytes");
             Check(result.ExcludedEntries==0 && result.UnavailableEntries==0 && !result.LimitReached,"complete fixture assessment");
             Check(LargeFileAnalyzer.Analyze(fixture,32,CancellationToken.None,100,1).LargestFiles.Single().SizeBytes==128,"result bound preserves largest file");
             var limited = LargeFileAnalyzer.Analyze(fixture,1,CancellationToken.None,1,100);
             Check(limited.LimitReached && limited.ExaminedFiles<=1,"entry bound marks partial results");
+            Check(limited.LargestGroups.Sum(g=>g.FileCount)==limited.ExaminedFiles,"partial folder groups contain only examined entries");
             Check(LargeFileAnalyzer.Report(result,true).Contains("Logical size") && LargeFileAnalyzer.Report(result,false).Contains("Проверено файлов"),"localized report");
             Reject<ArgumentException>(()=>LargeFileAnalyzer.Analyze(@"\\server\share",32,CancellationToken.None),"network root rejected before enumeration");
             Reject<ArgumentException>(()=>LargeFileAnalyzer.Analyze("relative",32,CancellationToken.None),"relative root rejected");

@@ -67,7 +67,9 @@ internal static class CoreTests
             StartupManagerTests.Run();
             OptionalAppTests.Run();
             ServiceManagerTests.Run();
+            ServiceRuntimeTests.Run();
             StorageCleanupTests.Run();
+            StorageVolumeTests.Run();
             LargeFileAnalyzerTests.Run();
             DriverJournalTests.Run();
             UnifiedScanTests.Run();

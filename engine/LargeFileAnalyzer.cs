@@ -14,6 +14,14 @@ namespace Wsm
         public DateTime LastWriteUtc { get; internal set; }
     }
 
+    public sealed class LargeFileGroup
+    {
+        public string Path { get; internal set; }
+        public bool DirectFiles { get; internal set; }
+        public int FileCount { get; internal set; }
+        public long SizeBytes { get; internal set; }
+    }
+
     public sealed class LargeFileAssessment
     {
         public string Folder { get; internal set; }
@@ -24,6 +32,8 @@ namespace Wsm
         public int ExcludedEntries { get; internal set; }
         public int UnavailableEntries { get; internal set; }
         public bool LimitReached { get; internal set; }
+        public int GroupCount { get; internal set; }
+        public LargeFileGroup[] LargestGroups { get; internal set; }
         public LargeFileEntry[] LargestFiles { get; internal set; }
     }
 
@@ -31,6 +41,7 @@ namespace Wsm
     {
         private const int EntryLimit = 100000;
         private const int ResultLimit = 200;
+        private const int GroupLimit = 50;
         private const int DepthLimit = 64;
         private const FileAttributes ExcludedAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device;
 
@@ -49,8 +60,9 @@ namespace Wsm
                 int comparison = a.SizeBytes.CompareTo(b.SizeBytes);
                 return comparison == 0 ? StringComparer.Ordinal.Compare(a.Path, b.Path) : comparison;
             }));
-            var directories = new Stack<Tuple<string,int>>();
-            directories.Push(Tuple.Create(root,0));
+            var groups = new Dictionary<string,LargeFileGroup>(StringComparer.OrdinalIgnoreCase);
+            var directories = new Stack<Tuple<string,int,string>>();
+            directories.Push(Tuple.Create(root,0,root));
             int visited = 0;
             while (directories.Count > 0 && !result.LimitReached)
             {
@@ -70,7 +82,7 @@ namespace Wsm
                             if ((attributes & ExcludedAttributes) != 0) { result.ExcludedEntries++; continue; }
                             if ((attributes & FileAttributes.Directory) != 0)
                             {
-                                if (directory.Item2 < DepthLimit) directories.Push(Tuple.Create(path,directory.Item2+1));
+                                if (directory.Item2 < DepthLimit) directories.Push(Tuple.Create(path,directory.Item2+1,directory.Item2==0?path:directory.Item3));
                                 else result.ExcludedEntries++;
                                 continue;
                             }
@@ -78,7 +90,12 @@ namespace Wsm
                             long length = file.Length;
                             if ((file.Attributes & ExcludedAttributes) != 0) { result.ExcludedEntries++; continue; }
                             result.ExaminedFiles++;
-                            result.ExaminedBytes = length > Int64.MaxValue - result.ExaminedBytes ? Int64.MaxValue : result.ExaminedBytes + length;
+                            result.ExaminedBytes = AddSize(result.ExaminedBytes,length);
+                            LargeFileGroup group;
+                            if(!groups.TryGetValue(directory.Item3,out group)){
+                                group=new LargeFileGroup{Path=directory.Item3,DirectFiles=directory.Item2==0};groups.Add(directory.Item3,group);
+                            }
+                            group.FileCount++;group.SizeBytes=AddSize(group.SizeBytes,length);
                             if (length < minimumBytes) continue;
                             result.MatchingFiles++;
                             largest.Add(new LargeFileEntry { Path = path, SizeBytes = length, LastWriteUtc = file.LastWriteTimeUtc });
@@ -92,6 +109,8 @@ namespace Wsm
                 catch (UnauthorizedAccessException) { result.UnavailableEntries++; }
             }
             cancellation.ThrowIfCancellationRequested();
+            result.GroupCount=groups.Count;
+            result.LargestGroups=groups.Values.OrderByDescending(g=>g.SizeBytes).ThenBy(g=>g.Path,StringComparer.OrdinalIgnoreCase).Take(GroupLimit).ToArray();
             result.LargestFiles = largest.Reverse().ToArray();
             return result;
         }
@@ -125,6 +144,12 @@ namespace Wsm
             if (result.LimitReached) text.AppendLine(english ? "Scan limit reached. Results cover the examined subset." : "Достигнут лимит проверки. Результаты относятся к просмотренной части.");
             text.AppendLine(english ? "Logical sizes may differ from allocated disk space. No file contents were read." : "Логический размер может отличаться от занимаемого места. Содержимое файлов не читалось.");
             text.AppendLine();
+            text.AppendLine((english?"Largest folder groups (examined logical size): ":"Крупнейшие группы папок (просмотренный логический объём): ")+result.LargestGroups.Length+" / "+result.GroupCount);
+            foreach(var group in result.LargestGroups){
+                text.AppendLine(Size(group.SizeBytes)+"   •   "+group.FileCount+"   "+(english?"files":"файлов"));
+                text.AppendLine(group.DirectFiles?(english?"Files directly in selected folder":"Файлы непосредственно в выбранной папке"):group.Path);
+            }
+            text.AppendLine();
             text.AppendLine((english ? "Largest matching files: " : "Самые большие файлы из найденных: ") + result.LargestFiles.Length);
             foreach (var file in result.LargestFiles)
             {
@@ -137,6 +162,11 @@ namespace Wsm
         private static string Size(long bytes)
         {
             return bytes >= 1073741824L ? (bytes/1073741824.0).ToString("F2") + " GiB" : (bytes/1048576.0).ToString("F2") + " MiB";
+        }
+
+        private static long AddSize(long current,long length)
+        {
+            return length>Int64.MaxValue-current?Int64.MaxValue:current+length;
         }
     }
 }

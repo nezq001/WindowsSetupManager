@@ -48,3 +48,20 @@ The first hosted candidate run [51451410060](https://github.com/nezq001/WindowsS
 - [Published prerelease v0.1.0-alpha.11](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.11) was downloaded and both assets matched the published SHA-256 manifest.
 - Setup `3cc4c5aeb9a30b26ee0790c2ccf9172bbbd5f8a95d79b0e474b015b552f14ca6`.
 - Portable `6abca47016b0f80668121555bf2e81568a6e58af13c155cc7774816a5be9e173`.
+
+## 0.1.0-alpha.12 — local candidate verification
+
+| Check | Observed result |
+| --- | --- |
+| `build.ps1 -Test -Package` | Passed, including complete previous engine, broker and archive suites, installer and portable packaging. |
+| Service startup manager | 32 checks passed, including rollback and real read-only SCM queries. |
+| Service runtime manager | 92 checks passed, including dependency checks, exact-state verification, durable intent, startup/runtime interlock, changed process identity, timeout, interrupted and unverified targets. |
+| Storage cleanup and redundant archive review | 48 isolated checks passed, including current-token ownership, verified cleanup/restoration, explicit selected-item review, archive release, interrupted release reconciliation, stale and changed original/backup identity, retention of unresolved copies. |
+| Storage volumes | 7 checks passed, including actual read-only local capacity, invalid values, cancellation and available versus free byte counts. |
+| Large file and folder analysis | 14 isolated checks passed, including group aggregation independent of file threshold, ordering, bounds and partial results. |
+| `tests/ui-smoke.ps1` | Passed all 17 pages, both themes/languages, service runtime eligibility and protection, storage volume expand/collapse, selected cleanup and archive review controls without invoking a mutation. |
+| `tests/engine-smoke.ps1` | Passed all 12 read-only sections; three individual provider fields unavailable. |
+| Hosted fixture preparation | Compiled ServiceLab, ServiceFixture and CleanupPublicLab; PowerShell scripts parsed. They were not executed on the owner PC. |
+| Screenshots | Actual UI captures inspected; storage preview uses isolated example files and volume details are collapsed. |
+
+The release candidate adds two guarded hosted-only scenarios: actual startup-mode and runtime round trips on a uniquely identified disposable service, and public cleanup, restoration, archive review and release under a distinct temporary standard-user profile. These scenarios must pass in the hosted workflow before publishing.

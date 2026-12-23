@@ -38,6 +38,7 @@ namespace Wsm
     }
     public sealed class StorageCleanupHistoryItem
     {
+        public StorageCleanupHistoryItem() { FreeBytesBefore = -1; FreeBytesAfter = -1; }
         public string SessionId { get; set; }
         public string ItemId { get; set; }
         public string Path { get; set; }
@@ -49,8 +50,32 @@ namespace Wsm
         public long BackupBytes { get; set; }
         public DateTime CreatedUtc { get; set; }
         public bool CanRestore { get; set; }
+        public bool CanReviewRelease { get; set; }
+        public bool CanReleaseBackup { get; set; }
+        public bool ArchivePresent { get; set; }
+        public long ArchiveReleasedBytes { get; set; }
+        public long FreeBytesBefore { get; set; }
+        public long FreeBytesAfter { get; set; }
         public string Hash { get; set; }
+        public string BackupHash { get; set; }
         public CleanupFileIdentity Identity { get; set; }
+        internal ReleaseEvidence Review;
+    }
+    internal sealed class ReleaseEvidence
+    {
+        public string ItemId { get; set; }
+        public string SessionId { get; set; }
+        public string Path { get; set; }
+        public string ArchiveHash { get; set; }
+        public CleanupFileIdentity Original { get; set; }
+        public CleanupFileIdentity Archive { get; set; }
+        internal bool Matches(ReleaseEvidence other)
+        {
+            return other != null && ItemId == other.ItemId && SessionId == other.SessionId && Path == other.Path &&
+                ArchiveHash == other.ArchiveHash && Original != null && Original.Matches(other.Original) &&
+                Original.SecurityDescriptor == other.Original.SecurityDescriptor &&
+                Archive != null && Archive.Matches(other.Archive) && Archive.SecurityDescriptor == other.Archive.SecurityDescriptor;
+        }
     }
     public sealed class StorageCleanupResult
     {
@@ -101,6 +126,10 @@ namespace Wsm
         { RequireNormalUser(); return Apply(LocalDirectory, preview, selected, cancel); }
         public static StorageCleanupHistoryItem[] History() { return History(LocalDirectory); }
         public static StorageCleanupHistoryItem Restore(StorageCleanupHistoryItem item) { RequireNormalUser(); return Restore(LocalDirectory, item); }
+        public static StorageCleanupHistoryItem ReleaseRestoredBackup(StorageCleanupHistoryItem reviewed)
+        { RequireNormalUser(); return ReleaseRestoredBackup(LocalDirectory, reviewed); }
+        public static StorageCleanupHistoryItem ReviewRestoredBackup(StorageCleanupHistoryItem reviewed)
+        { RequireNormalUser(); return ReviewRestoredBackup(LocalDirectory, reviewed); }
 
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel)
         {
@@ -227,6 +256,9 @@ namespace Wsm
                                 using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
                                     if (HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
                                         throw new IOException("Backup verification failed.");
+                                archive.Position = 0;
+                                item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
+                                PrivateFileSecurity(archive);
                                 if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                     throw new IOException("File changed after preview.");
                                 item.State = "BackupReady";
@@ -234,6 +266,7 @@ namespace Wsm
                                 using (var journal = WriteJournal(scope, item))
                                 {
                                     ready = true;
+                                    item.ArchivePresent = true;
                                     cancel.ThrowIfCancellationRequested();
                                     if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                         throw new IOException("File changed after backup.");
@@ -293,6 +326,7 @@ namespace Wsm
                             var info = Inspect(handle, archive);
                             items.Add(new StorageCleanupHistoryItem { ItemId = id, Path = archive, BackupPath = archive,
                                 BackupBytes = info.Size, CreatedUtc = DateTime.FromFileTimeUtc(info.Created), State = "Uncertain",
+                                ArchivePresent = true,
                                 Message = "Archive has no readable completed journal. Original path cannot be verified." });
                         }
                     }
@@ -310,8 +344,7 @@ namespace Wsm
             {
                 VerifyPrivateBackup(scope);
                 var item = ReadJournal(scope, JournalPath(scope, requested));
-                if (item.SessionId != requested.SessionId || item.Path != requested.Path || item.Category != requested.Category ||
-                    item.BackupPath != requested.BackupPath || item.Hash != requested.Hash || item.SizeBytes != requested.SizeBytes)
+                if (!ReviewedJournalMatches(item, requested))
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
                 Reconcile(scope, item);
                 if (!item.CanRestore) return item;
@@ -343,6 +376,7 @@ namespace Wsm
                                         throw new IOException("Restored content did not match the backup.");
                                     SetOriginalMetadata(handle, item.Identity);
                                     Rename(handle, item.Path);
+                                    VerifyPath(handle, item.Path);
                                 }
                                 catch { MarkDelete(handle); throw; }
                             }
@@ -352,6 +386,7 @@ namespace Wsm
                     item.State = "Restored";
                     item.CanRestore = false;
                     WriteMarker(scope, item, "restored");
+                    Reconcile(scope, item);
                 }
                 catch (Exception e)
                 {
@@ -366,9 +401,14 @@ namespace Wsm
         private static void Reconcile(string scope, StorageCleanupHistoryItem item)
         {
             item.CanRestore = false;
+            item.CanReviewRelease = false;
+            item.CanReleaseBackup = false;
+            item.ArchiveReleasedBytes = 0;
+            item.Review = null;
             try
             {
-                if (MarkerExists(scope, item, "restored")) { item.State = "Restored"; return; }
+                item.ArchivePresent = PathPresent(item.BackupPath);
+                if (MarkerExists(scope, item, "restored")) { ReconcileRestored(scope, item); return; }
                 using (var archive = OpenArchive(item))
                     if (archive.Length != item.BackupBytes) throw new IOException("Backup size changed.");
                 using (var guard = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
@@ -395,6 +435,275 @@ namespace Wsm
                 item.State = "Conflict"; item.Message = e.Message;
             }
         }
+        private static bool ReviewedJournalMatches(StorageCleanupHistoryItem item, StorageCleanupHistoryItem reviewed)
+        {
+            return item.SessionId == reviewed.SessionId && item.Path == reviewed.Path &&
+                item.Category == reviewed.Category && item.BackupPath == reviewed.BackupPath &&
+                item.Hash == reviewed.Hash && item.BackupHash == reviewed.BackupHash && item.SizeBytes == reviewed.SizeBytes &&
+                item.BackupBytes == reviewed.BackupBytes && item.Identity.Matches(reviewed.Identity) &&
+                item.Identity.SecurityDescriptor == reviewed.Identity.SecurityDescriptor;
+        }
+        private static void ReconcileRestored(string scope, StorageCleanupHistoryItem item)
+        {
+            item.State = "Restored";
+            ReleaseEvidence intent = null;
+            try
+            {
+                if (PathPresent(ReleaseIntentPath(scope, item))) item.State = "ReleasePending";
+                intent = ReadReleaseIntent(scope, item);
+                bool releasedMarker = MarkerExists(scope, item, "released");
+                if (!item.ArchivePresent)
+                {
+                    item.State = intent != null ? "Released" : "BackupUnavailable";
+                    item.Message = intent != null ? "Release intent recorded and archive absent." : "Backup archive is missing.";
+                    return;
+                }
+                if (releasedMarker)
+                {
+                    item.State = "BackupUnavailable";
+                    item.Message = "A different entry occupies the archive path after release. It will be retained.";
+                    return;
+                }
+                item.State = "BackupUnavailable";
+                using (var archiveHandle = OpenOrdinary(item.BackupPath, Read, ShareRead))
+                using (var archive = new FileStream(archiveHandle, FileAccess.Read))
+                {
+                    var archiveIdentity = ReleaseArchiveIdentity(item, archiveHandle, archive);
+                    item.State = intent != null ? "ReleasePending" : "Restored";
+                    using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
+                    using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
+                    using (var original = new FileStream(originalHandle, FileAccess.Read))
+                    {
+                        var originalIdentity = RestoredOriginalIdentity(item, originalHandle, original);
+                        if (intent != null && (!intent.Original.Matches(originalIdentity) ||
+                            intent.Original.SecurityDescriptor != originalIdentity.SecurityDescriptor ||
+                            !intent.Archive.Matches(archiveIdentity) || intent.Archive.SecurityDescriptor != archiveIdentity.SecurityDescriptor))
+                            throw new IOException("Files differ from the interrupted release intent.");
+                        item.CanReviewRelease = true;
+                        item.Message = "";
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                if (!Expected(e)) throw;
+                item.Message = e.Message;
+                if (!item.ArchivePresent) item.State = "BackupUnavailable";
+            }
+        }
+        internal static StorageCleanupHistoryItem ReviewRestoredBackup(string scope, StorageCleanupHistoryItem reviewed)
+        {
+            if (reviewed == null || !ValidId(reviewed.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
+            lock (MutationLock)
+            using (var processLock = new ProcessGuard())
+            using (var backups = new DirectoryGuard(BackupRoot(scope)))
+            {
+                VerifyPrivateBackup(scope);
+                var item = ReadJournal(scope, JournalPath(scope, reviewed));
+                if (!ReviewedJournalMatches(item, reviewed))
+                    throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
+                Reconcile(scope, item);
+                if (!item.CanReviewRelease) return item;
+                try
+                {
+                    var intent = ReadReleaseIntent(scope, item);
+                    using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
+                    using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
+                    using (var original = new FileStream(originalHandle, FileAccess.Read))
+                    using (var archiveHandle = OpenOrdinary(item.BackupPath, Read, ShareRead))
+                    using (var archive = new FileStream(archiveHandle, FileAccess.Read))
+                    {
+                        var originalIdentity = VerifyRestoredOriginal(item, originalHandle, original);
+                        string archiveHash;
+                        CleanupFileIdentity archiveIdentity;
+                        try { archiveIdentity = VerifyReleaseArchive(item, archiveHandle, archive, out archiveHash); }
+                        catch (Exception e)
+                        {
+                            if (!Expected(e)) throw;
+                            item.State = "BackupUnavailable"; item.Message = e.Message;
+                            return item;
+                        }
+                        var evidence = new ReleaseEvidence { ItemId = item.ItemId, SessionId = item.SessionId, Path = item.Path,
+                            Original = originalIdentity, Archive = archiveIdentity, ArchiveHash = archiveHash };
+                        if (intent != null && !intent.Matches(evidence))
+                            throw new IOException("Files differ from the interrupted release intent.");
+                        item.Review = evidence;
+                        item.CanReleaseBackup = true;
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (!Expected(e)) throw;
+                    item.Message = e.Message;
+                }
+                return item;
+            }
+        }
+        internal static StorageCleanupHistoryItem ReleaseRestoredBackup(string scope, StorageCleanupHistoryItem reviewed)
+        {
+            if (reviewed == null || !ValidId(reviewed.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
+            lock (MutationLock)
+            using (var processLock = new ProcessGuard())
+            using (var backups = new DirectoryGuard(BackupRoot(scope)))
+            {
+                VerifyPrivateBackup(scope);
+                var item = ReadJournal(scope, JournalPath(scope, reviewed));
+                if (!ReviewedJournalMatches(item, reviewed))
+                    throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
+                Reconcile(scope, item);
+                item.FreeBytesBefore = FreeBytes(scope);
+                if (item.State == "Released") { item.FreeBytesAfter = FreeBytes(scope); return item; }
+                if (!MarkerExists(scope, item, "restored") || !reviewed.CanReleaseBackup ||
+                    !item.CanReviewRelease || reviewed.Review == null)
+                    throw new InvalidOperationException("The reviewed restored file or backup has changed or is unavailable. Refresh the history.");
+                bool removed = false;
+                bool intentStarted = false;
+                string failure = null;
+                try
+                {
+                    using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
+                    using (var originalHandle = OpenOrdinary(item.Path, Read, 0))
+                    using (var original = new FileStream(originalHandle, FileAccess.Read))
+                    using (var archiveHandle = OpenOrdinary(item.BackupPath, Read | Delete, 0))
+                    using (var archive = new FileStream(archiveHandle, FileAccess.Read))
+                    {
+                        string archiveHash;
+                        var evidence = new ReleaseEvidence { ItemId = item.ItemId, SessionId = item.SessionId, Path = item.Path,
+                            Original = VerifyRestoredOriginal(item, originalHandle, original),
+                            Archive = VerifyReleaseArchive(item, archiveHandle, archive, out archiveHash), ArchiveHash = archiveHash };
+                        if (!reviewed.Review.Matches(evidence))
+                            throw new IOException("The reviewed restored file or archive has changed.");
+                        using (var intent = OpenReleaseIntent(scope, item, evidence))
+                        {
+                            intentStarted = true;
+                            original.Position = 0;
+                            var finalOriginal = VerifyRestoredOriginal(item, originalHandle, original);
+                            if (!evidence.Original.Matches(finalOriginal) ||
+                                finalOriginal.SecurityDescriptor != evidence.Original.SecurityDescriptor ||
+                                !evidence.Archive.Matches(Inspect(archiveHandle, item.BackupPath)) ||
+                                PrivateFileSecurity(archive) != evidence.Archive.SecurityDescriptor ||
+                                !MarkerExists(scope, item, "restored"))
+                                throw new IOException("The restored file or backup changed during release.");
+                            MarkDelete(archiveHandle);
+                            archive.Dispose();
+                            if (PathPresent(item.BackupPath)) throw new IOException("Archive removal could not be confirmed.");
+                            removed = true;
+                        }
+                        WriteMarker(scope, item, "released");
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (!Expected(e)) throw;
+                    if (!intentStarted) throw new InvalidOperationException("The reviewed restored file or backup could not be verified. " + e.Message, e);
+                    failure = e.Message;
+                }
+                Reconcile(scope, item);
+                if (item.State != "Released" && !String.IsNullOrEmpty(failure)) item.Message = failure;
+                item.ArchiveReleasedBytes = removed ? item.BackupBytes : 0;
+                item.FreeBytesAfter = FreeBytes(scope);
+                return item;
+            }
+        }
+        private static CleanupFileIdentity VerifyRestoredOriginal(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream stream)
+        {
+            var identity = RestoredOriginalIdentity(item, handle, stream);
+            if (HashStream(stream, item.SizeBytes, CancellationToken.None) != item.Hash ||
+                !identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(stream) != identity.SecurityDescriptor)
+                throw new IOException("The restored original differs from the verified backup.");
+            return identity;
+        }
+        private static CleanupFileIdentity RestoredOriginalIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream stream)
+        {
+            var identity = Inspect(handle, item.Path);
+            identity.SecurityDescriptor = SourceSecurity(stream);
+            if (identity.Size != item.SizeBytes || identity.Created != item.Identity.Created ||
+                identity.Modified != item.Identity.Modified || identity.Attributes != item.Identity.Attributes ||
+                identity.SecurityDescriptor != item.Identity.SecurityDescriptor)
+                throw new IOException("The restored original differs from the verified backup.");
+            return identity;
+        }
+        private static CleanupFileIdentity VerifyReleaseArchive(StorageCleanupHistoryItem item, SafeFileHandle handle,
+            FileStream archive, out string hash)
+        {
+            var identity = ReleaseArchiveIdentity(item, handle, archive);
+            hash = HashStream(archive, item.BackupBytes, CancellationToken.None);
+            if (item.BackupHash != null && hash != item.BackupHash) throw new IOException("Compressed backup hash changed.");
+            archive.Position = 0;
+            using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
+                if (HashStream(gzip, item.SizeBytes, CancellationToken.None) != item.Hash)
+                    throw new IOException("Backup verification failed.");
+            if (!identity.Matches(Inspect(handle, item.BackupPath)) || PrivateFileSecurity(archive) != identity.SecurityDescriptor)
+                throw new IOException("Backup archive changed during verification.");
+            return identity;
+        }
+        private static CleanupFileIdentity ReleaseArchiveIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream archive)
+        {
+            var identity = Inspect(handle, item.BackupPath);
+            identity.SecurityDescriptor = PrivateFileSecurity(archive);
+            if (identity.Size != item.BackupBytes) throw new IOException("Backup size changed.");
+            return identity;
+        }
+        private static string ReleaseIntentPath(string scope, StorageCleanupHistoryItem item)
+        { return MarkerPath(scope, item, "release-intent"); }
+        private static ReleaseEvidence ReadReleaseIntent(string scope, StorageCleanupHistoryItem item)
+        {
+            string path = ReleaseIntentPath(scope, item);
+            if (!PathPresent(path)) return null;
+            using (var handle = OpenOrdinary(path, Read, ShareRead))
+            using (var stream = new FileStream(handle, FileAccess.Read))
+                return ReadReleaseIntent(item, path, handle, stream);
+        }
+        private static ReleaseEvidence ReadReleaseIntent(StorageCleanupHistoryItem item, string path, SafeFileHandle handle, FileStream stream)
+        {
+            long size = Inspect(handle, path).Size;
+            PrivateFileSecurity(stream);
+            if (size <= 0 || size > 32768) throw new IOException("Invalid backup release intent.");
+            ReleaseEvidence evidence;
+            using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
+                evidence = new JavaScriptSerializer().Deserialize<ReleaseEvidence>(reader.ReadToEnd());
+            if (evidence == null || evidence.ItemId != item.ItemId || evidence.SessionId != item.SessionId ||
+                evidence.Path != item.Path || evidence.Original == null || evidence.Archive == null ||
+                evidence.Archive.Size != item.BackupBytes || evidence.Original.Size != item.SizeBytes ||
+                evidence.Original.Created != item.Identity.Created || evidence.Original.Modified != item.Identity.Modified ||
+                evidence.Original.Attributes != item.Identity.Attributes ||
+                evidence.Original.SecurityDescriptor != item.Identity.SecurityDescriptor ||
+                String.IsNullOrEmpty(evidence.Archive.SecurityDescriptor) || !ValidHash(evidence.ArchiveHash) ||
+                (item.BackupHash != null && evidence.ArchiveHash != item.BackupHash))
+                throw new IOException("Invalid backup release intent.");
+            return evidence;
+        }
+        private static FileStream OpenReleaseIntent(string scope, StorageCleanupHistoryItem item, ReleaseEvidence evidence)
+        {
+            string path = ReleaseIntentPath(scope, item);
+            if (PathPresent(path))
+            {
+                var existingHandle = OpenOrdinary(path, Read, 0);
+                var existing = new FileStream(existingHandle, FileAccess.Read);
+                try
+                {
+                    if (!evidence.Matches(ReadReleaseIntent(item, path, existingHandle, existing)))
+                        throw new IOException("Files differ from the interrupted release intent.");
+                    return existing;
+                }
+                catch { existing.Dispose(); throw; }
+            }
+            var bytes = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(evidence));
+            var handle = OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
+            var stream = new FileStream(handle, FileAccess.ReadWrite);
+            try
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(true);
+                stream.Position = 0;
+                if (!evidence.Matches(ReadReleaseIntent(item, path, handle, stream)))
+                    throw new IOException("Backup release intent verification failed.");
+                return stream;
+            }
+            catch { try { MarkDelete(handle); } finally { stream.Dispose(); } throw; }
+        }
+        private static bool ValidHash(string hash)
+        { return hash != null && hash.Length == 64 && hash.All(c => c >= '0' && c <= '9' || c >= 'A' && c <= 'F'); }
         private static bool OriginalMatches(StorageCleanupHistoryItem item)
         {
             try
@@ -511,10 +820,40 @@ namespace Wsm
             {
                 if (!identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) || !security.AreAccessRulesProtected)
                     throw new IOException("Backup directory must have private permissions.");
+                bool ownerAllowed = false;
                 foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+                {
                     if (!identity.User.Equals(rule.IdentityReference))
                         throw new IOException("Backup directory must have private permissions.");
+                    if (rule.AccessControlType == AccessControlType.Allow &&
+                        (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl &&
+                        (rule.InheritanceFlags & (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) ==
+                        (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) && rule.PropagationFlags == PropagationFlags.None)
+                        ownerAllowed = true;
+                }
+                if (!ownerAllowed) throw new IOException("Backup directory must have private permissions.");
             }
+        }
+        private static string PrivateFileSecurity(FileStream stream)
+        {
+            var security = stream.GetAccessControl();
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var owner = security.GetOwner(typeof(SecurityIdentifier));
+                if (!identity.User.Equals(owner) && !identity.Owner.Equals(owner))
+                    throw new IOException("Backup file ownership could not be verified.");
+                bool ownerAllowed = false;
+                foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+                {
+                    if (!identity.User.Equals(rule.IdentityReference))
+                        throw new IOException("Backup file permissions are not private.");
+                    if (rule.AccessControlType == AccessControlType.Allow &&
+                        (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl)
+                        ownerAllowed = true;
+                }
+                if (!ownerAllowed) throw new IOException("Backup file permissions are not private.");
+            }
+            return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
         private static bool ValidId(string id) { Guid parsed; return Guid.TryParseExact(id, "N", out parsed) && parsed != Guid.Empty; }
         private static string ArchivePath(string scope, StorageCleanupHistoryItem item) { return Path.Combine(BackupRoot(scope), item.ItemId + ".gz"); }
@@ -530,6 +869,7 @@ namespace Wsm
                 file.Write(json, 0, json.Length);
                 file.Flush(true);
                 Inspect(handle, JournalPath(scope, item));
+                PrivateFileSecurity(file);
                 return file;
             }
             catch { try { MarkDelete(handle); } finally { file.Dispose(); } throw; }
@@ -541,13 +881,14 @@ namespace Wsm
             using (var stream = new FileStream(handle, FileAccess.Read))
             {
                 if (Inspect(handle, path).Size > 32768) throw new IOException("Invalid cleanup journal.");
+                PrivateFileSecurity(stream);
                 using (var reader = new StreamReader(stream, Encoding.UTF8)) json = reader.ReadToEnd();
             }
             var item = new JavaScriptSerializer().Deserialize<StorageCleanupHistoryItem>(json);
             if (item == null || !ValidId(item.ItemId) || !ValidId(item.SessionId) ||
                 !String.Equals(path, JournalPath(scope, item), StringComparison.OrdinalIgnoreCase) ||
                 item.Identity == null || String.IsNullOrEmpty(item.Identity.SecurityDescriptor) || item.SizeBytes <= 0 || item.SizeBytes > MaxFileBytes ||
-                item.Identity.Size != item.SizeBytes || item.Hash == null || item.Hash.Length != 64 ||
+                item.Identity.Size != item.SizeBytes || !ValidHash(item.Hash) || (item.BackupHash != null && !ValidHash(item.BackupHash)) ||
                 item.BackupBytes <= 0 || item.State != "BackupReady")
                 throw new IOException("Invalid cleanup journal.");
             EnsureAllowed(scope, item.Path, item.Category);
@@ -569,7 +910,11 @@ namespace Wsm
                 using (var h = OpenOrdinary(path, Read, ShareRead))
                 {
                     if (Inspect(h, path).Size != 1) return false;
-                    using (var stream = new FileStream(h, FileAccess.Read)) return stream.ReadByte() == 1;
+                    using (var stream = new FileStream(h, FileAccess.Read))
+                    {
+                        PrivateFileSecurity(stream);
+                        return stream.ReadByte() == 1;
+                    }
                 }
             }
             catch (Exception e) { if (!Expected(e)) throw; return false; }
@@ -695,14 +1040,16 @@ namespace Wsm
         {
             byte[] name = Encoding.Unicode.GetBytes(destination);
             int rootOffset = IntPtr.Size == 8 ? 8 : 4, sizeOffset = rootOffset + IntPtr.Size, nameOffset = sizeOffset + 4;
-            IntPtr buffer = Marshal.AllocHGlobal(nameOffset + name.Length);
+            int size = nameOffset + name.Length + sizeof(char);
+            IntPtr buffer = Marshal.AllocHGlobal(size);
             try
             {
                 Marshal.WriteInt32(buffer, 0, 0);
                 Marshal.WriteIntPtr(buffer, rootOffset, IntPtr.Zero);
                 Marshal.WriteInt32(buffer, sizeOffset, name.Length);
                 Marshal.Copy(name, 0, IntPtr.Add(buffer, nameOffset), name.Length);
-                if (!SetFileInformationByHandle(handle, 3, buffer, (uint)(nameOffset + name.Length)))
+                Marshal.WriteInt16(buffer, nameOffset + name.Length, 0);
+                if (!SetFileInformationByHandle(handle, 3, buffer, (uint)size))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
             }
             finally { Marshal.FreeHGlobal(buffer); }

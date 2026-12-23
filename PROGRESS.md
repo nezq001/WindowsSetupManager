@@ -31,3 +31,5 @@ Alpha.11 was published successfully after the hosted retry. Both release assets 
 ## 0.1.0-alpha.12 — in development
 
 Continuing the owner-directed session with bounded service runtime start/stop and recoverable state journal, verified release of redundant archives only after finalized restoration, storage volume overview and folder-level metadata aggregation. Source work remains isolated from actual owner-PC system operations. Next checkpoint will record integrated tests and release status.
+
+Alpha.12 candidate integration verified locally. New runtime journal and start/stop operations, selected archive release after restoration, volume overview and folder aggregation are implemented. The five maintenance-related test groups produced 193 PASS checks; all 17 UI pages, 12 engine report sections and installer/portable packaging passed. The next CI run will verify the actual disposable service and isolated standard-user public cleanup path.

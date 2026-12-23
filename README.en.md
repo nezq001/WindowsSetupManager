@@ -24,8 +24,8 @@ Download an alpha installer or portable ZIP from [GitHub Releases](https://githu
 - Gaming, Work, Developer and Balanced profiles with 20 reversible settings, existing power plans, named custom profiles, tweak search and favorites.
 - Local computer assessment, display and HDR diagnostics, security, storage, network and developer environment reports.
 - User startup registration management with conflict-aware restoration, 17 optional current-user AppX entries with exact identity and dependency checks, software selection through WinGet and guided Windows maintenance.
-- Windows services inventory with reversible startup-mode changes for a fixed optional-service catalog. [Service management](docs/SERVICE_MANAGER.md).
-- Storage cleanup with explicit file selection, verified compressed backups and conflict-aware restoration; read-only large-file analysis, disk reports and TRIM diagnostic entry points. [Storage cleanup](docs/STORAGE_CLEANUP.md).
+- Windows services inventory with reversible startup-mode and restricted runtime start/stop operations for a fixed optional-service catalog. [Service management](docs/SERVICE_MANAGER.md).
+- Storage cleanup with explicit file selection, verified compressed backups, conflict-aware restoration and separately confirmed release of redundant restored archives. Includes live volume overview, read-only large-file and folder analysis, disk reports and TRIM diagnostics. [Storage cleanup](docs/STORAGE_CLEANUP.md).
 
 ## Safety, privacy and development
 

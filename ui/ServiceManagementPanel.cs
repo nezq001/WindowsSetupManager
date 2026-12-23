@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -14,6 +15,7 @@ namespace Wsm
         private int serviceFilter;
         private string selectedService="";
         private Task<ServiceEntry[]> serviceRead;
+        private CancellationTokenSource serviceReadCancellation;
 
         private string ServiceMode(ServiceSnapshot snapshot)
         {
@@ -72,7 +74,7 @@ namespace Wsm
 
         private async void RenderServiceManagementPanel()
         {
-            Heading(T("Службы Windows","Windows services"),T("Инвентаризация служб и безопасное изменение типа запуска отдельных дополнительных служб.","Inventory services and manage startup modes for selected optional services."));
+            Heading(T("Службы Windows","Windows services"),T("Инвентаризация служб, изменение типа запуска, запуск и остановка отдельных дополнительных служб.","Inventory services and manage startup modes and runtime state for selected optional services."));
             var tools=new WrapPanel();
             body.Children.Add(tools);
             tools.Children.Add(Btn(T("Обновить список","Refresh list"),Render,true));
@@ -82,26 +84,41 @@ namespace Wsm
             },false));
             bool elevated=ServiceManager.Administrator;
             body.Children.Add(Surface(Txt(
-                elevated?T("Доступ администратора. Изменения сохраняют исходный тип запуска и вступают в силу при последующих запусках службы. Остановка и запуск работающих служб выполняются в оснастке Windows.",
-                           "Administrator access. Changes preserve the previous startup mode and affect subsequent service starts. Use the Windows Services console to start or stop running services."):
-                         T("Доступ только для чтения. Для изменений запустите установленную копию Winquora от имени администратора. Запуск и остановка служб доступны в оснастке Windows.",
-                           "Read-only access. To make changes, launch the installed Winquora as administrator. Start and stop services in the Windows Services console."),
+                elevated?T("Доступ администратора. Winquora сохраняет исходный тип запуска или состояние перед изменением. Запуск и остановка доступны, когда проверены зависимости и возможность восстановления.",
+                           "Administrator access. Winquora saves the original startup mode or runtime state before changing it. Start and stop are available when dependencies and recovery conditions have been checked."):
+                         T("Доступ только для чтения. Для изменений запустите установленную копию Winquora от имени администратора.",
+                           "Read-only access. To make changes, launch the installed Winquora as administrator."),
                 13,Muted,false)));
             var loading=Txt(T("Чтение служб Windows…","Reading Windows services…"),14,Muted,false);
             body.Children.Add(loading);
             int token=revision;
-            if(serviceRead==null || serviceRead.IsCompleted)
-                serviceRead=Task.Run(()=>ServiceManager.List());
+            if(serviceRead==null){
+                serviceReadCancellation=new CancellationTokenSource();
+                var source=serviceReadCancellation;
+                serviceRead=Task.Run(()=>ServiceManager.List(source.Token),source.Token);
+            }
             var pendingRead=serviceRead;
+            UpdateStatus();
+            var cancellation=serviceReadCancellation;
+            var cancel=Btn(T("Отмена чтения","Cancel scan"),delegate{
+                if(!pendingRead.IsCompleted)cancellation.Cancel();
+            },false);
+            tools.Children.Add(cancel);
             try{
                 var entries=await pendingRead;
                 if(token!=revision||closed)return;
                 body.Children.Remove(loading);
                 ShowServiceInventory(entries,elevated);
+            }catch(OperationCanceledException){
+                if(token==revision&&!closed)loading.Text=T("Чтение отменено. Обновите список для повторного чтения.","Scan canceled. Refresh the list to read services again.");
             }catch(Exception error){
                 if(token==revision&&!closed)loading.Text=error.GetBaseException().Message;
             }finally{
-                if(serviceRead==pendingRead)serviceRead=null;
+                tools.Children.Remove(cancel);
+                if(serviceRead==pendingRead){
+                    serviceRead=null;serviceReadCancellation=null;cancellation.Dispose();
+                }
+                if(!closed)UpdateStatus();
             }
         }
 
@@ -150,10 +167,10 @@ namespace Wsm
                     if(serviceFilter==1&&!entry.Supported)continue;
                     if(serviceFilter==2&&entry.State!="Running")continue;
                     if(serviceFilter==3&&(entry.Configuration==null||entry.Configuration.Mode!=ServiceStartupMode.Disabled))continue;
-                    if(serviceFilter==4&&entry.Backup==null)continue;
+                    if(serviceFilter==4&&entry.Backup==null&&entry.RuntimeBackup==null)continue;
                     var row=new StackPanel{Margin=new Thickness(5,3,5,3)};
                     row.Children.Add(Txt(entry.DisplayName+"  ("+entry.Name+")",13,Fg,true));
-                    row.Children.Add(Txt(ServiceState(entry.State)+"  ·  "+ServiceMode(entry.Configuration)+(entry.Backup==null?"":"  ·  "+T("Копия","Backup")),12,Muted,false));
+                    row.Children.Add(Txt(ServiceState(entry.State)+"  ·  "+ServiceMode(entry.Configuration)+(entry.Backup==null&&entry.RuntimeBackup==null?"":"  ·  "+T("Копия","Backup")),12,Muted,false));
                     var item=new ListBoxItem{Content=row,Tag=entry};
                     AutomationProperties.SetName(item,entry.Name+" — "+entry.DisplayName);
                     list.Items.Add(item);
@@ -192,7 +209,7 @@ namespace Wsm
                 panel.Children.Add(Txt(state=="Conflict"?T("Конфликт: настройки отличаются от резервной копии. Откат заблокирован.","Conflict: configuration differs from the backup. Rollback is blocked."):
                     state=="Original"?T("Исходная конфигурация уже присутствует. Можно завершить восстановление.","Original configuration is already present. Recovery can be finalized."):
                     T("Изменение соответствует сохранённой копии. Доступен откат.","Change matches the saved backup. Rollback is available."),13,Muted,false));
-                if(entry.Supported&&elevated&&state!="Conflict"){
+                if(entry.Supported&&elevated&&state!="Conflict"&&entry.RuntimeBackup==null){
                     var rollback=Btn(T("Восстановить исходный тип запуска","Restore original startup mode"),delegate{
                         string title=T("Восстановить тип запуска?","Restore startup mode?");
                         string summary=entry.Name+"\n"+ServiceMode(config)+" → "+ServiceMode(backup.Original)+"\n\n"+
@@ -200,7 +217,7 @@ namespace Wsm
                         if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceManager.Restore(backup,english));}
                     },true);rollback.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(rollback);
                 }
-            }else if(entry.Supported&&elevated){
+            }else if(entry.Supported&&elevated&&entry.RuntimeBackup==null){
                 var actions=new WrapPanel();
                 foreach(var mode in new[]{ServiceStartupMode.Automatic,ServiceStartupMode.Manual,ServiceStartupMode.Disabled}){
                     var target=mode;
@@ -223,7 +240,78 @@ namespace Wsm
                 if(entry.Dependents!=null&&(entry.Dependents.Length!=0||!String.IsNullOrEmpty(config.LoadGroup)))
                     panel.Children.Add(Txt(T("Обратимое отключение заблокировано из-за зависимых служб или участия в группе загрузки.","Reversible disabling is blocked by dependent services or load-order group membership."),13,Muted,false));
             }else if(!entry.Supported)panel.Children.Add(Txt(T("Инвентаризация: изменение этой службы в Winquora недоступно.","Inventory only. Changes to this service are unavailable in Winquora."),13,Muted,false));
+            if(entry.RuntimeBackup!=null)panel.Children.Add(Txt(T("Изменение типа запуска недоступно, пока не завершено восстановление состояния службы.","Startup-mode changes are blocked until runtime recovery is finalized."),13,Muted,false));
+            ShowServiceRuntimeControls(panel,entry,elevated,impact);
             detail.Children.Add(Surface(panel));
+        }
+
+        private bool ServiceRuntimeReady(ServiceEntry entry)
+        {
+            var configuration=entry.Configuration;
+            var observation=entry.RuntimeObservation;
+            return entry.Supported&&configuration!=null&&configuration.Mode!=ServiceStartupMode.Disabled&&
+                String.IsNullOrEmpty(configuration.LoadGroup)&&entry.Dependents!=null&&entry.Dependents.Length==0&&
+                entry.RuntimeUnavailable==null&&observation!=null&&
+                (observation.State==ServiceRuntimeState.Stopped||
+                    (observation.State==ServiceRuntimeState.Running&&observation.CanStop&&observation.HasRunningIdentity));
+        }
+
+        private string ServiceRuntimePreview(ServiceEntry entry,ServiceRuntimeState target,string impact)
+        {
+            return entry.DisplayName+"  ("+entry.Name+")\n"+
+                ServiceState(entry.RuntimeObservation==null?entry.State:entry.RuntimeObservation.State.ToString())+" → "+ServiceState(target.ToString())+"\n"+
+                T("Тип запуска: ","Startup mode: ")+ServiceMode(entry.Configuration)+"\n"+
+                T("Зависимости: ","Dependencies: ")+ServiceListText(entry.Configuration.Dependencies)+"\n"+
+                T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents)+"\n\n"+
+                (target==ServiceRuntimeState.Stopped&&impact!=null?impact+"\n\n":"")+
+                T("Winquora проверит конфигурацию и состояние службы. Для запуска и остановки требуются уже работающие зависимости и отсутствие зависимых служб. Службы могут самостоятельно изменить состояние, а приложения — потерять незавершённые операции. Восстановление возвращает состояние запуска службы, но не её прежний процесс или данные приложения.",
+                  "Winquora checks the service configuration and state. Start and stop require dependencies to be already running and no dependent services. Services may change state on their own, and apps may lose unfinished operations. Recovery restores the running or stopped state, not the former process or application data.");
+        }
+
+        private void ShowServiceRuntimeControls(StackPanel panel,ServiceEntry entry,bool elevated,string impact)
+        {
+            if(entry.RuntimeBackup==null&&!entry.Supported)return;
+            panel.Children.Add(Txt(T("Состояние службы","Runtime state"),15,Fg,true));
+            if(entry.Backup!=null){
+                panel.Children.Add(Txt(T("Запуск и остановка недоступны, пока сохранена резервная копия типа запуска.","Start and stop are blocked while a startup-mode backup is pending."),13,Muted,false));
+                return;
+            }
+            if(entry.RuntimeBackup!=null){
+                var backup=entry.RuntimeBackup;
+                string state=entry.RuntimeBackupStatus;
+                panel.Children.Add(Txt(T("Исходное состояние: ","Saved original state: ")+ServiceState(backup.Original.State.ToString()),13,Fg,true));
+                string message=state=="Original"?T("Исходное состояние уже присутствует. Восстановление можно завершить.","Original state is already present. Recovery can be finalized."):
+                    state=="Pending"?T("Служба переходит в другое состояние. Обновите список после завершения перехода.","Service state is changing. Refresh the list after the transition."):
+                    state=="Unverified"?T("Целевое состояние не было зафиксировано в резервной копии. Восстановите исходное состояние в оснастке Windows и обновите список.","The target observation was not recorded in the backup. Restore the original state in Windows Services and refresh the list."):
+                    state=="Changed"?T("Состояние соответствует ожидаемому изменению. Можно проверить возможность восстановления.","The state matches the expected change. Recovery conditions can be checked."):
+                    T("Конфликт конфигурации, процесса или состояния. Резервная копия сохранена.","Configuration, process or state conflict. Recovery backup retained.");
+                panel.Children.Add(Txt(message,13,Muted,false));
+                if(entry.Supported&&elevated&&(state=="Original"||(state=="Changed"&&ServiceRuntimeReady(entry)))){
+                    var rollback=Btn(T("Восстановить исходное состояние службы","Restore original runtime state"),delegate{
+                        string title=T("Восстановить состояние службы?","Restore runtime state?");
+                        string summary=state=="Original"?entry.DisplayName+"  ("+entry.Name+")\n"+
+                            ServiceState(backup.Original.State.ToString())+"\n\n"+
+                            T("Winquora проверит исходную конфигурацию и состояние, затем завершит восстановление.","Winquora will verify the original configuration and state, then finalize recovery."):
+                            ServiceRuntimePreview(entry,backup.Original.State,impact);
+                        if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceRuntimeManager.Restore(backup,english));}
+                    },true);
+                    rollback.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(rollback);
+                }else if(state=="Changed"&&!String.IsNullOrEmpty(entry.RuntimeUnavailable))
+                    panel.Children.Add(Txt(entry.RuntimeUnavailable,13,Muted,false));
+                return;
+            }
+            if(ServiceRuntimeReady(entry)){
+                if(!elevated)return;
+                var target=ServiceRuntimeManager.Opposite(entry.RuntimeObservation.State);
+                string action=target==ServiceRuntimeState.Running?T("Запустить службу","Start service"):T("Остановить службу","Stop service");
+                var button=Btn(action,delegate{
+                    string title=target==ServiceRuntimeState.Running?T("Запустить службу?","Start service?"):T("Остановить службу?","Stop service?");
+                    string summary=ServiceRuntimePreview(entry,target,impact)+"\n\n"+
+                        T("Перед запросом управления службой будет сохранено её исходное состояние.","The original runtime state will be saved before sending the service control request.");
+                    if(PreviewConfirm(title,summary,action)){bool english=en;RunAction(title,()=>ServiceRuntimeManager.Apply(entry.Configuration,entry.RuntimeObservation,target,english));}
+                },false);button.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(button);
+            }else if(!String.IsNullOrEmpty(entry.RuntimeUnavailable))
+                panel.Children.Add(Txt(T("Запуск и остановка недоступны: ","Start and stop unavailable: ")+entry.RuntimeUnavailable,13,Muted,false));
         }
     }
 }

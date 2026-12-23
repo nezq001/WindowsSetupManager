@@ -1,0 +1,51 @@
+# Run the public cleanup API only in a freshly created, disposable standard-user profile on a hosted Windows runner.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required' }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$id = [Guid]::NewGuid().ToString('N')
+$name = 'wsmci' + $id.Substring(0,12)
+$folder = Join-Path $env:RUNNER_TEMP ('winquora-cleanup-lab-' + $id)
+New-Item -ItemType Directory -Path $folder | Out-Null
+$app = Join-Path $folder 'WindowsSetupManager.exe'
+Copy-Item -LiteralPath (Join-Path $root 'build\WindowsSetupManager.exe') -Destination $app
+$runner = Join-Path $folder 'CleanupPublicLab.exe'
+& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupPublicLab.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Public cleanup fixture runner compilation failed' }
+if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { throw 'Fixture account already exists' }
+$password = ConvertTo-SecureString ('aA9!' + [Guid]::NewGuid().ToString('N') + '!') -AsPlainText -Force
+$account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winquora standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)
+try {
+    $users = Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]'S-1-5-32-545')
+    if (-not (Get-LocalGroupMember -Group $users | Where-Object { $_.SID -eq $account.SID })) { Add-LocalGroupMember -Group $users -Member $account }
+    $administrators = Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+    if (Get-LocalGroupMember -Group $administrators | Where-Object { $_.SID -eq $account.SID }) { throw 'Fixture unexpectedly belongs to Administrators' }
+    $acl = Get-Acl -LiteralPath $folder
+    $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $rights = [System.Security.AccessControl.FileSystemAccessRule]::new($account.SID,[System.Security.AccessControl.FileSystemRights]::ReadAndExecute,$inherit,
+        [System.Security.AccessControl.PropagationFlags]::None,[System.Security.AccessControl.AccessControlType]::Allow)
+    $acl.AddAccessRule($rights)
+    Set-Acl -LiteralPath $folder -AclObject $acl
+    foreach ($file in @($app,$runner)) {
+        $fileAcl = Get-Acl -LiteralPath $file
+        $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($account.SID,[System.Security.AccessControl.FileSystemRights]::ReadAndExecute,[System.Security.AccessControl.AccessControlType]::Allow))
+        Set-Acl -LiteralPath $file -AclObject $fileAcl
+    }
+    $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name",$password)
+    $stdout = Join-Path $folder 'result.log'
+    $stderr = Join-Path $folder 'errors.log'
+    $process = Start-Process -FilePath $runner -Credential $credential -LoadUserProfile -ArgumentList @($name,$id) `
+        -WorkingDirectory $folder -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    try {
+        if (!$process.WaitForExit(120000)) { $process.Kill(); $process.WaitForExit(); throw 'Standard-user cleanup lab timed out' }
+        if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
+        if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr }
+        if ($process.ExitCode -ne 0) { throw "Standard-user cleanup lab failed with exit code $($process.ExitCode)" }
+        if (-not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS hosted standard-user cleanup: release journal reconciles after fresh history read' -Quiet)) {
+            throw 'Standard-user cleanup lab did not emit its final verification result'
+        }
+    } finally { $process.Dispose() }
+} finally {
+    Remove-LocalUser -SID $account.SID
+    $password.Dispose()
+}
