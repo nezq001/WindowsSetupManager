@@ -61,6 +61,27 @@ internal static class CoreTests
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
             Console.WriteLine("Passed "+count+" checks.");
             DriverJournalTests.Run();
+            var first=new DriverCandidate{Instance="PCI\\TEST-A",Inf="oem1.inf",CurrentInf="oem2.inf"};
+            var second=new DriverCandidate{Instance="PCI\\TEST-B",Inf="oem3.inf",CurrentInf="oem4.inf"};
+            string a=DriverTicket.Key(first), b=DriverTicket.Key(second);
+            var plan=DriverBatch.Resolve(a+","+b,new[]{second,first});
+            Check(plan.SequenceEqual(new[]{first,second}),"batch preserves selected order");
+            Check(!DriverBatch.Valid(a+","+a) && !DriverBatch.Valid(a+",x") && !DriverBatch.Valid(String.Join(",",Enumerable.Repeat(a,21))),"batch rejects malformed duplicate and oversized request");
+            var alternate=new DriverCandidate{Instance=first.Instance,Inf="oem5.inf"};
+            Reject<InvalidOperationException>(()=>DriverBatch.Resolve(a+","+DriverTicket.Key(alternate),new[]{first,alternate}),"batch rejects two packages for same instance");
+            Reject<InvalidOperationException>(()=>DriverBatch.Resolve(a+","+b,new[]{first}),"batch rejects expired selection");
+            foreach(int stop in new[]{1,1223,3010}) {
+                int executed=0;
+                Check(DriverBatch.Execute(plan,c=>{executed++;return stop;})==stop && executed==1,"batch stops on "+stop);
+            }
+            int completed=0;
+            Check(DriverBatch.Execute(plan,c=>{completed++;return 0;})==0 && completed==2,"batch completes in order");
+            Check(DriverTicket.CanStageClass("Display") && DriverTicket.CanStageClass("Net") && DriverTicket.CanStageClass("System") &&
+                !DriverTicket.CanStageClass("Firmware") && !DriverTicket.CanStageClass("SCSIAdapter"),"expanded class allowlist");
+            Check(DriverTicket.IsChipset(@"PCI\VEN_8086&DEV_1234",new[]{@"PCI\CC_0C0500"}) &&
+                DriverTicket.IsChipset(@"PCI\VEN_1022&DEV_1234",new[]{@"PCI\CC_0780"}) &&
+                !DriverTicket.IsChipset(@"PCI\VEN_8086&DEV_1234",new[]{@"PCI\CC_060400"}) &&
+                !DriverTicket.IsChipset(@"ACPI\PNP0A08",new[]{@"PCI\CC_0C05"}),"chipset limits exclude bridges and ACPI");
         } finally {
             Registry.CurrentUser.DeleteSubKeyTree(branch,false);
             Directory.Delete(ProfileEngine.Data,true);

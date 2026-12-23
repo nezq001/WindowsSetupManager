@@ -59,6 +59,8 @@ namespace Wsm.Tests
             var panel = Field<StackPanel>("body");
             var list = Descendants<ComboBox>(panel).Single();
             Assert(list.Items.Count == 2, "Missing local package choices.");
+            Assert(Descendants<CheckBox>(panel).Count(c=>c.Tag is DriverCandidate)==2, "Missing batch checkboxes.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Install checked drivers":"Установить выбранные драйверы")), "Missing batch action.");
             list.SelectedIndex = 1;
             Assert(Descendants<TextBlock>(panel).Any(t => t.Text.Contains("TEST-B") && t.Text.Contains("oem3.inf → oem4.inf")), "Selected device or INF is wrong.");
             Assert(Descendants<Button>(panel).Any(b => Equals(b.Content,english ? "Install selected package" : "Установить выбранный пакет")), "Missing installation preview entry point.");

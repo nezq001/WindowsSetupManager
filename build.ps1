@@ -14,7 +14,7 @@ $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
-$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
+$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
 & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 if ($Test) {

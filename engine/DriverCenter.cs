@@ -43,6 +43,7 @@ namespace Wsm
 
         internal static bool ValidCommand(string command, string identity)
         {
+            if(command=="batch") return DriverBatch.Valid(identity);
             if (String.IsNullOrEmpty(identity) || identity.Length > 64) return false;
             if (command == "install") return Regex.IsMatch(identity, @"\A[0-9a-f]{64}\z");
             Guid id;
@@ -86,6 +87,9 @@ namespace Wsm
             if (command == "stage") return en
                 ? "The package is staged. Search the local Driver Store, then select the device and INF you want to install."
                 : "Пакет добавлен в хранилище. Выполните поиск в локальном Driver Store и выберите устройство и INF для установки.";
+            if(command=="batch") return code==3010
+                ? (en?"Queue paused for Windows restart. Review the journal and rescan after reboot.":"Очередь остановлена для перезагрузки. После неё проверьте журнал и повторите поиск.")
+                : (en?"All selected operations verified. Rollback is available per device in the journal.":"Все выбранные операции проверены. Откат каждого устройства доступен в журнале.");
             string result = code == 3010
                 ? (en ? "Windows requests a restart. Restart when ready, then reopen WSM." : "Windows запрашивает перезагрузку. Перезагрузите компьютер в удобное время и снова откройте WSM.")
                 : (en ? "Windows completed the driver operation." : "Windows завершила операцию с драйвером.");

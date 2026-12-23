@@ -14,6 +14,7 @@ namespace Wsm
         private bool loadingCandidates, loadingRollbacks;
         private string candidateError, rollbackError, selectedTicket;
         private int driverRevision;
+        private readonly System.Collections.Generic.HashSet<string> batchSelection=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
 
         private void ResetDriverPanel()
         {
@@ -21,6 +22,7 @@ namespace Wsm
             driverCandidates = null;
             rollbackOptions = null;
             candidateError = rollbackError = selectedTicket = null;
+            batchSelection.Clear();
             loadingCandidates = loadingRollbacks = false;
         }
 
@@ -89,7 +91,7 @@ namespace Wsm
                 if (driverCandidates.Length == 0) panel.Children.Add(Txt(T(
                     "Подходящих альтернатив текущим драйверам не обнаружено.",
                     "No eligible alternative to a currently active driver was found."),13,Muted,false));
-                else AddCandidateSelector(panel,canChange);
+                else { AddCandidateSelector(panel,canChange); AddBatchSelector(panel,canChange); }
             }
             body.Children.Add(Surface(panel));
 
@@ -120,6 +122,36 @@ namespace Wsm
             body.Children.Add(Surface(rollback));
         }
 
+        private void AddBatchSelector(StackPanel panel,bool canChange)
+        {
+            panel.Children.Add(Txt(T("Пакетная установка","Batch installation"),16,Fg,true));
+            panel.Children.Add(Txt(T("Выберите по одному пакету для каждого устройства (до 20). Выполнение остановится при сбое, отмене или перезагрузке.",
+                "Select one package per device (up to 20). Processing stops on a failure, cancellation or restart."),13,Muted,false));
+            var checkedItems=new System.Collections.Generic.List<CheckBox>();
+            foreach(var item in driverCandidates) {
+                string key=DriverTicket.Key(item);
+                var check=new CheckBox { IsChecked=batchSelection.Contains(key), Content=item.Name+" · "+item.CurrentInf+" → "+item.Inf+" · "+item.Version,
+                    Tag=item,Foreground=Fg,Margin=new Thickness(0,5,0,0),ToolTip=DriverTicket.Risk(item.ClassGuid,en)};
+                check.Checked+=delegate {batchSelection.Add(key);};
+                check.Unchecked+=delegate {batchSelection.Remove(key);};
+                checkedItems.Add(check);panel.Children.Add(check);
+            }
+            var start=Btn(T("Установить выбранные драйверы","Install checked drivers"),delegate {
+                var selected=checkedItems.Where(c=>c.IsChecked==true).Select(c=>(DriverCandidate)c.Tag).ToArray();
+                if(selected.Length==0 || selected.Length>DriverBatch.Limit ||
+                    selected.Select(c=>c.Instance).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=selected.Length){
+                    MessageBox.Show(T("Выберите от 1 до 20 пакетов, максимум один на устройство.","Select 1 to 20 packages, one per device."));return;
+                }
+                string summary=String.Join(Environment.NewLine+Environment.NewLine,selected.Select(c=>c.Name+" • "+c.Instance+Environment.NewLine+
+                    c.CurrentInf+" → "+c.Inf+" • "+c.Version+" • "+c.Signer+Environment.NewLine+DriverTicket.Risk(c.ClassGuid,en)));
+                var title=T("Пакетная установка драйверов","Batch driver installation");
+                if(!PreviewConfirm(title,summary,T("Начать установку","Start installation")))return;
+                string tickets=String.Join(",",selected.Select(DriverTicket.Key));bool english=en;
+                ResetDriverPanel();RunAction(title,()=>DriverCenter.Run("batch",tickets,english));
+            },true);
+            start.IsEnabled=canChange;panel.Children.Add(start);
+        }
+
         private void AddCandidateSelector(StackPanel panel,bool canChange)
         {
             var select = new ComboBox { Margin = new Thickness(0,5,0,8), MinHeight = 32 };
@@ -138,7 +170,7 @@ namespace Wsm
                 selectedTicket = DriverTicket.Key(item);
                 details.Text = item.Instance + Environment.NewLine + item.CurrentInf + " → " + item.Inf + Environment.NewLine +
                     T("Поставщик","Provider") + "  " + item.Provider + "   ·   " + T("Версия","Version") + "  " + item.Version +
-                    Environment.NewLine + T("Подписант","Signer") + "  " + item.Signer + "   ·   " + T("Ранг Windows","Windows rank") + "  0x" + item.Rank.ToString("X8");
+                    Environment.NewLine + T("Подписант","Signer") + "  " + item.Signer + "   ·   " + T("Ранг Windows","Windows rank") + "  0x" + item.Rank.ToString("X8")+Environment.NewLine+DriverTicket.Risk(item.ClassGuid,en);
             };
             select.SelectedIndex = selectedIndex;
             panel.Children.Add(select);

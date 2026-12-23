@@ -23,12 +23,6 @@ namespace Wsm
     // Neither a network location nor a caller-provided INF path is accepted by the installation API.
     public static class DriverNative
     {
-        private static readonly Guid[] AllowedClasses = {
-            new Guid("4d36e96e-e325-11ce-bfc1-08002be10318"), // Monitor
-            new Guid("4d36e96c-e325-11ce-bfc1-08002be10318"), // Media
-            new Guid("6bdd1fc6-810f-11d0-bec7-08002be2092f"), // Image
-            new Guid("ca3e7ab9-b4c3-4ae6-8251-579ef933890f")  // Camera
-        };
         private const int Compatible = 2, EndOfList = 259, InsufficientBuffer = 122;
         private static readonly Guid DeviceProperties = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0");
         private static readonly Guid DriverProperties = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6");
@@ -180,6 +174,14 @@ namespace Wsm
                 CurrentVersion=current.Version,CurrentProvider=current.Provider,ProblemCode=current.ProblemCode,
                 Inf=inf,Section=info.Section,Provider=driver.Provider,Version=version.ToString(),Hash=hash,Signer=signer.Signer,Rank=parameters.Rank} };
         }
+        [DllImport("setupapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+        private static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr set,ref Device device,uint property,out uint type,byte[] buffer,uint size,out uint required);
+        private static string[] CompatibleIds(IntPtr set,ref Device device) {
+            var buffer=new byte[16384]; uint type,required;
+            if(!SetupDiGetDeviceRegistryPropertyW(set,ref device,2,out type,buffer,(uint)buffer.Length,out required) ||
+                type!=7 || required>buffer.Length || required%2!=0) return new string[0];
+            return Encoding.Unicode.GetString(buffer,0,(int)required).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries);
+        }
         private delegate void Visitor(IntPtr set, ref Device device, string instance);
         private static void Visit(string sought, Visitor visitor) {
             if(IntPtr.Size!=8) throw new PlatformNotSupportedException("Windows x64 required.");
@@ -192,9 +194,10 @@ namespace Wsm
                         if(Marshal.GetLastWin32Error()!=EndOfList) throw new Win32Exception();
                         break;
                     }
-                    if(!AllowedClasses.Contains(device.Class)) continue;
+                    if(String.IsNullOrEmpty(DriverTicket.ClassName(device.Class.ToString("D")))) continue;
                     string id=InstanceId(set,ref device);
                     if(sought!=null && !Equal(id,sought)) continue;
+                    if(DriverTicket.ClassName(device.Class.ToString("D"))=="System" && !DriverTicket.IsChipset(id,CompatibleIds(set,ref device))) continue;
                     visitor(set,ref device,id);
                     if(sought!=null) return;
                 }

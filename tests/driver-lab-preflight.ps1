@@ -9,7 +9,7 @@ if ($candidates.Count -eq 0) {
     Write-Output 'No eligible alternatives on this machine. Package-selection preflight not exercised.'
     return
 }
-$candidate = $candidates[0]
+foreach ($candidate in $candidates) {
 $active = [Wsm.DriverNative]::GetActive($candidate.Instance)
 if ($active.Hash -ne $candidate.CurrentHash -or $active.Inf -ne $candidate.CurrentInf -or $active.ProblemCode -ne 0) {
     throw 'Active device or package changed since enumeration.'
@@ -26,4 +26,6 @@ function Assert-Rejected([bool]$reverse) {
 Assert-Rejected $true
 $candidate.Hash = '0' * 64
 Assert-Rejected $false
-Write-Output 'PASS: matched live active INF and hash, revalidated candidate, rejected premature rollback and substituted hash.'
+}
+$candidates | Group-Object ClassGuid | ForEach-Object { Write-Output ("Class " + $_.Name + ": " + $_.Count) }
+Write-Output 'PASS: all candidates matched live active INF and hash; premature rollback and substituted hash rejected.'

@@ -25,10 +25,12 @@ namespace Wsm
 
         private static bool Present(string hardwareId,string deviceClass)
         {
-            using(var query=new ManagementObjectSearcher(@"root\cimv2","SELECT HardwareID,CompatibleID,PNPClass FROM Win32_PnPEntity WHERE Present=True"))
+            using(var query=new ManagementObjectSearcher(@"root\cimv2","SELECT DeviceID,HardwareID,CompatibleID,PNPClass FROM Win32_PnPEntity WHERE Present=True"))
             using(var devices=query.Get())
                 foreach(ManagementObject device in devices) using(device) {
                     if(!String.Equals(device["PNPClass"] as string,deviceClass,StringComparison.OrdinalIgnoreCase)) continue;
+                    if(String.Equals(deviceClass,"System",StringComparison.OrdinalIgnoreCase) &&
+                       !DriverTicket.IsChipset(device["DeviceID"] as string??"",device["CompatibleID"] as string[]??new string[0])) continue;
                     foreach(var property in new[]{"HardwareID","CompatibleID"})
                         if(((device[property] as string[])??new string[0]).Contains(hardwareId,StringComparer.OrdinalIgnoreCase)) return true;
                 }
@@ -110,8 +112,7 @@ namespace Wsm
         }
         private static bool AllowedClassId(Guid g)
         {
-            return new[]{"4d36e96e-e325-11ce-bfc1-08002be10318","4d36e96c-e325-11ce-bfc1-08002be10318",
-                "ca3e7ab9-b4c3-4ae6-8251-579ef933890f","6bdd1fc6-810f-11d0-bec7-08002be2092f"}.Contains(g.ToString("D"));
+            return DriverTicket.CanStageClass(DriverTicket.ClassName(g.ToString("D")));
         }
         [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
         private struct Signer {

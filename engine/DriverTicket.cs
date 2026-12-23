@@ -7,12 +7,33 @@ namespace Wsm
 {
     internal static class DriverTicket
     {
-        public static bool CanStageClass(string name)
-        {
-            return String.Equals(name,"Monitor",StringComparison.OrdinalIgnoreCase)
-                || String.Equals(name,"Media",StringComparison.OrdinalIgnoreCase)
-                || String.Equals(name,"Camera",StringComparison.OrdinalIgnoreCase)
-                || String.Equals(name,"Image",StringComparison.OrdinalIgnoreCase);
+        private static readonly string[] Classes = {"Monitor","Media","Image","Camera","Display","Net","System"};
+        private static readonly string[] Guids = {
+            "4d36e96e-e325-11ce-bfc1-08002be10318","4d36e96c-e325-11ce-bfc1-08002be10318",
+            "6bdd1fc6-810f-11d0-bec7-08002be2092f","ca3e7ab9-b4c3-4ae6-8251-579ef933890f",
+            "4d36e968-e325-11ce-bfc1-08002be10318","4d36e972-e325-11ce-bfc1-08002be10318",
+            "4d36e97d-e325-11ce-bfc1-08002be10318"};
+        public static string ClassName(string guid) {
+            int index=Array.FindIndex(Guids,x=>String.Equals(x,guid,StringComparison.OrdinalIgnoreCase));
+            return index<0?"":Classes[index];
+        }
+        public static bool CanStageClass(string name) {
+            return Array.Exists(Classes,x=>String.Equals(x,name,StringComparison.OrdinalIgnoreCase));
+        }
+        internal static bool IsChipset(string instance,string[] compatibleIds) {
+            return instance.StartsWith("PCI\\",StringComparison.OrdinalIgnoreCase) && Array.Exists(compatibleIds,
+                x=>System.Text.RegularExpressions.Regex.IsMatch(x,@"\APCI\\CC_(?:0C05|0780)(?:[0-9A-F]{2})?\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        }
+        internal static bool HighRisk(string guid) {
+            string name=ClassName(guid); return name=="Display" || name=="Net" || name=="System";
+        }
+        internal static string Risk(string guid,bool en) {
+            switch(ClassName(guid)) {
+                case "Display": return en?"Display may go black; save work and have local recovery access.":"Экран может погаснуть. Сохраните работу и обеспечьте локальный доступ к восстановлению.";
+                case "Net": return en?"Network may disconnect; use a local session and have the original driver available.":"Сеть может отключиться. Используйте локальный сеанс и сохраните исходный драйвер.";
+                case "System": return en?"Chipset device can affect system stability. Have recovery access and a backup.":"Устройство чипсета может повлиять на стабильность системы. Подготовьте резервную копию и доступ к восстановлению.";
+                default:return en?"Device may temporarily disconnect.":"Устройство может временно отключиться.";
+            }
         }
 
         // A digest identifies the exact preview; it grants no authority.
