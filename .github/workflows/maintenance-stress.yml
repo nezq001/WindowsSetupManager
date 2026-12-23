@@ -1,0 +1,35 @@
+name: Hosted maintenance regression campaign
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Number of consecutive isolated suites
+        type: choice
+        default: '10'
+        options:
+          - '5'
+          - '10'
+          - '20'
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and execute isolated tests
+        run: ./build.ps1 -Test
+      - name: Repeat isolated engine and maintenance suites
+        shell: pwsh
+        env:
+          WINQUORA_STRESS_ITERATIONS: ${{ inputs.iterations }}
+        run: ./tests/maintenance-stress.ps1 -Iterations ([int]$env:WINQUORA_STRESS_ITERATIONS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Winquora-maintenance-regression-logs
+          path: build/stress/
+          if-no-files-found: warn
