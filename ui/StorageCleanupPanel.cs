@@ -15,6 +15,8 @@ namespace Wsm
         private StorageCleanupPreview cleanupPreview;
         private readonly HashSet<StorageCleanupCandidate> cleanupSelected = new HashSet<StorageCleanupCandidate>();
         private CancellationTokenSource cleanupScan;
+        private StorageCleanupScanProgress cleanupLatestProgress;
+        private TextBlock cleanupScanProgressText;
         private string cleanupReleaseReviewPath;
         private string cleanupScanNote;
         private DateTime cleanupScannedAt;
@@ -33,6 +35,7 @@ namespace Wsm
         {
             if (category == "Temp") return T("Временные файлы пользователя", "User temporary files");
             if (category == "Shader") return T("Кэш шейдеров DirectX", "DirectX shader cache");
+            if (category == "Thumbnail") return T("Кэш эскизов Проводника", "Explorer thumbnail cache");
             return category;
         }
 
@@ -63,8 +66,10 @@ namespace Wsm
             var card = new StackPanel();
             card.Children.Add(Txt(T("Очистка с резервной копией", "Cleanup with backup"), 18, Fg, true));
             card.Children.Add(Txt(T(
-                "Проверяются временные файлы и кэш шейдеров DirectX текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
-                "The scan checks the current user's temporary files and DirectX shader cache, at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
+                "Проверяются временные файлы, кэш шейдеров DirectX и кэш эскизов Проводника текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
+                "The scan checks the current user's temporary files, DirectX shader cache and Explorer thumbnail cache, at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
+            card.Children.Add(Txt(T(@"Для эскизов проверяются только файлы thumbcache_*.db непосредственно в %LOCALAPPDATA%\Microsoft\Windows\Explorer. Заблокированные файлы пропускаются, Проводник продолжает работу.",
+                @"Thumbnail cleanup checks only thumbcache_*.db files directly in %LOCALAPPDATA%\Microsoft\Windows\Explorer. Locked files are skipped and Explorer keeps running."), 13, Muted, false));
             var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") + @"%LOCALAPPDATA%\WindowsSetupManager\CleanupBackups", 12, Muted, false);
             backup.Margin = new Thickness(0, 8, 0, 4);
             card.Children.Add(backup);
@@ -73,6 +78,8 @@ namespace Wsm
                 "Backups occupy disk space. Removed file size does not guarantee an increase in available disk space."), 13, Muted, false));
             card.Children.Add(Txt(T("Файл останется на месте, если сжатая копия с журналом не позволит сэкономить место.",
                 "A file is retained if the compressed copy and journal would not save space."), 13, Muted, false));
+            card.Children.Add(Txt(T("Перед созданием каждой копии проверяется свободное место на томе резервных копий. При недостатке места или невозможности его проверить файл пропускается.",
+                "Available space on the backup volume is checked before creating each backup. Files are skipped when space is insufficient or cannot be verified."), 13, Muted, false));
             var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             card.Children.Add(tools);
             var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
@@ -87,9 +94,15 @@ namespace Wsm
                 stop.IsEnabled = !cleanupScan.IsCancellationRequested;
                 tools.Children.Add(stop);
                 card.Children.Add(Txt(T("Чтение файлов…", "Scanning files…"), 13, Accent, true));
+                cleanupScanProgressText = Txt(CleanupProgressText(cleanupLatestProgress), 13, Muted, false);
+                card.Children.Add(cleanupScanProgressText);
                 if (BrandDesign.Motion) card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, Foreground = Accent });
             }
-            else if (!String.IsNullOrEmpty(cleanupScanNote)) card.Children.Add(Txt(cleanupScanNote, 13, Muted, false));
+            else
+            {
+                cleanupScanProgressText = null;
+                if (!String.IsNullOrEmpty(cleanupScanNote)) card.Children.Add(Txt(cleanupScanNote, 13, Muted, false));
+            }
             if (cleanupReleaseReviewPath != null)
             {
                 card.Children.Add(Txt(T("Проверка архива восстановления…", "Reviewing restored backup…"), 13, Accent, true));
@@ -134,10 +147,18 @@ namespace Wsm
             cleanupPreview = null;
             cleanupSelected.Clear();
             cleanupScanNote = null;
+            cleanupLatestProgress = null;
             Render();
             try
             {
-                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token));
+                var observer = new Progress<StorageCleanupScanProgress>(state =>
+                {
+                    if (closed || cleanupScan != source) return;
+                    cleanupLatestProgress = state;
+                    if (current == "storage" && String.IsNullOrWhiteSpace(search.Text) && cleanupScanProgressText != null)
+                        cleanupScanProgressText.Text = CleanupProgressText(state);
+                });
+                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer));
                 source.Token.ThrowIfCancellationRequested();
                 cleanupPreview = preview;
                 cleanupScannedAt = DateTime.Now;
@@ -154,10 +175,24 @@ namespace Wsm
             {
                 Closed -= cancelOnClose;
                 cleanupScan = null;
+                cleanupLatestProgress = null;
+                cleanupScanProgressText = null;
                 source.Dispose();
                 if (!closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text)) Render();
                 else if (!closed) UpdateStatus();
             }
+        }
+
+        private string CleanupProgressText(StorageCleanupScanProgress state)
+        {
+            if (state == null) return T("Подготовка проверки…", "Preparing scan…");
+            string category = state.IsComplete ? T("Проверка завершена", "Scan complete") :
+                String.IsNullOrEmpty(state.Category) ? T("Проверка файлов", "Scanning files") : CleanupCategory(state.Category);
+            string totals = String.Format(T("Проверено: {0} · Пропущено: {1} · Найдено: {2} ({3})",
+                "Examined: {0} · Skipped: {1} · Found: {2} ({3})"),
+                state.ExaminedCount, state.SkippedCount, state.CandidateCount, CleanupSize(state.TotalBytes));
+            return category + Environment.NewLine + totals + (state.IsLimited ? Environment.NewLine +
+                T("Достигнут предел проверки.", "Scan limit reached.") : String.Empty);
         }
 
         private void RenderCleanupCandidates()
@@ -170,6 +205,8 @@ namespace Wsm
             summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
             summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
+            summary.Children.Add(Txt(T("Доступно на томе резервных копий при сканировании: ", "Available on backup volume at scan: ") +
+                CleanupSize(preview.FreeBytes), 13, Muted, false));
             if (preview.IsLimited) summary.Children.Add(Txt(T("Достигнут предел сканирования. Список неполный.", "The scan reached a limit. Results are partial."), 13, Accent, true));
             summary.Children.Add(Txt(T("Выберите файлы вручную. Перед очисткой их состояние будет проверено повторно.",
                 "Select files manually. Their state will be checked again before cleanup."), 13, Muted, false));
@@ -177,6 +214,10 @@ namespace Wsm
             var selectedText = Txt("", 15, Accent, true);
             selectedText.Margin = new Thickness(0, 10, 0, 7);
             summary.Children.Add(selectedText);
+            var workspaceText = Txt("", 13, Muted, false);
+            summary.Children.Add(workspaceText);
+            var spaceWarning = Txt("", 13, Accent, true);
+            summary.Children.Add(spaceWarning);
             var review = Btn(T("Просмотр и очистка…", "Review and clean…"), ConfirmCleanup, true);
             review.HorizontalAlignment = HorizontalAlignment.Left;
             summary.Children.Add(review);
@@ -184,6 +225,11 @@ namespace Wsm
             {
                 selectedText.Text = String.Format(T("Выбрано: {0} · {1}", "Selected: {0} · {1}"), cleanupSelected.Count,
                     CleanupSize(cleanupSelected.Sum(item => item.SizeBytes)));
+                long required = StorageCleanup.EstimateWorkspaceBytes(cleanupSelected);
+                workspaceText.Text = T("Оценка необходимого места для наибольшей временной копии и резерва: ",
+                    "Estimated space required for largest temporary backup and reserve: ") + CleanupSize(required);
+                spaceWarning.Text = required > 0 ? CleanupWorkspaceWarning(preview.FreeBytes, required) : String.Empty;
+                spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 review.IsEnabled = cleanupSelected.Count > 0 && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
             };
             body.Children.Add(Surface(summary));
@@ -203,6 +249,8 @@ namespace Wsm
             var panel = new StackPanel();
             panel.Children.Add(Txt(CleanupCategory(category), 17, Fg, true));
             panel.Children.Add(Txt(String.Format(T("{0} файлов · {1}", "{0} files · {1}"), rows.Length, CleanupSize(rows.Sum(item => item.SizeBytes))), 13, Muted, false));
+            if (category == "Thumbnail") panel.Children.Add(Txt(T("Windows может создать эскизы снова. Заблокированные файлы будут пропущены.",
+                "Windows may regenerate thumbnails. Locked files will be skipped."), 13, Muted, false));
             var selectedText = Txt("", 13, Accent, false);
             panel.Children.Add(selectedText);
             var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -261,6 +309,15 @@ namespace Wsm
             body.Children.Add(Surface(panel));
         }
 
+        private string CleanupWorkspaceWarning(long available, long required)
+        {
+            if (available < 0) return T("Свободное место не удалось измерить при сканировании. Во время очистки будет выполнена повторная проверка.",
+                "Available space could not be measured at scan time. Cleanup checks it again.");
+            if (available < required) return T("При сканировании доступного места было меньше оценки. Файлы с недостаточным местом для копии будут пропущены.",
+                "Available space at scan time was below the estimate. Files without sufficient backup space will be skipped.");
+            return String.Empty;
+        }
+
         private void ConfirmCleanup()
         {
             var preview = cleanupPreview;
@@ -275,6 +332,14 @@ namespace Wsm
             detail.AppendLine(T("Резервные копии хранятся в этой папке и занимают место на накопителе. Фактическое изменение свободного места может отличаться от объёма удалённых файлов.",
                 "Backups are retained in this folder and occupy storage space. Actual free-space change can differ from the removed file size."));
             detail.AppendLine(preview.BackupDirectory);
+            long required = StorageCleanup.EstimateWorkspaceBytes(selected);
+            detail.AppendLine(T("Доступно на томе копий при сканировании: ", "Available on backup volume at scan: ") + CleanupSize(preview.FreeBytes));
+            detail.AppendLine(T("Оценка необходимого временного свободного места (наибольший файл и резерв): ",
+                "Estimated temporary free space required (largest file and reserve): ") + CleanupSize(required));
+            detail.AppendLine(T("Место проверяется до создания каждой резервной копии. При недостаточном или недоступном для проверки объёме файл будет пропущен.",
+                "Space is checked before each backup is created. Files are skipped when sufficient available space cannot be verified."));
+            string warning = CleanupWorkspaceWarning(preview.FreeBytes, required);
+            if (!String.IsNullOrEmpty(warning)) detail.AppendLine(warning);
             detail.AppendLine();
             foreach (var item in selected) detail.AppendLine(CleanupSize(item.SizeBytes) + "  ·  " + item.Path);
             string title = T("Подтвердить очистку файлов", "Confirm file cleanup");

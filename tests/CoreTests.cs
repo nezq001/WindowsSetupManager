@@ -18,11 +18,14 @@ internal static class CoreTests
         string branch=@"Software\WSM-Tests\"+id;
         ProfileEngine.TestPrefix=branch+"\\";
         ProfileEngine.Data=Path.Combine(Path.GetTempPath(),"WSM-tests-"+id);
-        Directory.CreateDirectory(ProfileEngine.Data);
         var keys=new[]{"extensions","hidden"};
         var file=Path.Combine(ProfileEngine.Data,"profile.config");
         var keyPath=ProfileEngine.TestPrefix+@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         try {
+            Check(ProfileEngine.History(true)=="No changes recorded."&&ProfileEngine.UndoableKeys().Length==0&&!Directory.Exists(ProfileEngine.Data),"empty recovery history does not create a data directory");
+            Directory.CreateDirectory(ProfileEngine.Data);
+            string historyLock=Path.Combine(ProfileEngine.Data,"operations.lock");
+            Check(ProfileEngine.History(true)=="No changes recorded."&&ProfileEngine.UndoableKeys().Length==0&&!File.Exists(historyLock),"empty existing recovery folder does not create a lock");
             foreach(var preset in new[]{"Balanced","Gaming","Work","Developer"})
                 Check(ProfileEngine.Preset(preset).Except(ProfileEngine.Keys).Count()==0,preset+" catalog");
             ProfileEngine.Export(file,keys); Check(ProfileEngine.Import(file).SequenceEqual(keys),"profile roundtrip");
@@ -35,6 +38,8 @@ internal static class CoreTests
             Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"stale preview");
             ProfileEngine.Preview(keys,true); ProfileEngine.Apply(keys,true);
             Check(ProfileEngine.Current("extensions",true)=="0" && ProfileEngine.Current("hidden",true)=="1","apply and readback");
+            File.Delete(historyLock);
+            Check(ProfileEngine.UndoableKeys().Length==2&&ProfileEngine.History(true).Contains("applied")&&!File.Exists(historyLock),"legacy journal reads do not create a lock");
             ProfileEngine.Preview(keys,true); ProfileEngine.Apply(keys,true);
             Check(Directory.GetFiles(ProfileEngine.Data,"*.json").Length==1,"repeat apply is a no-op");
             using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden",3);
@@ -71,6 +76,7 @@ internal static class CoreTests
             StorageCleanupTests.Run();
             StorageVolumeTests.Run();
             LargeFileAnalyzerTests.Run();
+            RecoveryOverviewTests.Run();
             DriverJournalTests.Run();
             UnifiedScanTests.Run();
             MixedDriverTests.Run();
@@ -145,7 +151,7 @@ internal static class CoreTests
                 !DriverTicket.IsChipset(@"ACPI\PNP0A08",new[]{@"PCI\CC_0C05"}),"chipset limits exclude bridges and ACPI");
         } finally {
             Registry.CurrentUser.DeleteSubKeyTree(branch,false);
-            Directory.Delete(ProfileEngine.Data,true);
+            if(Directory.Exists(ProfileEngine.Data))Directory.Delete(ProfileEngine.Data,true);
         }
     }
 }

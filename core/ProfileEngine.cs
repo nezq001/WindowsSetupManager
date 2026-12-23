@@ -219,6 +219,15 @@ namespace Wsm
             Directory.CreateDirectory(Data);
             return new FileStream(Path.Combine(Data,"operations.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         }
+        private static FileStream AcquireExisting()
+        {
+            // A read-only overview must not initialize the journal. Legacy records
+            // without a lock are read as an observational snapshot; writes still
+            // take the existing exclusive lock and revalidate state.
+            try{return new FileStream(Path.Combine(Data,"operations.lock"),FileMode.Open,FileAccess.Read,FileShare.None);}
+            catch(FileNotFoundException){return null;}
+            catch(DirectoryNotFoundException){return null;}
+        }
         private static void Save(string file,Batch batch)
         {
             string tmp=Path.Combine(Data,Guid.NewGuid().ToString("N")+".tmp");
@@ -257,7 +266,10 @@ namespace Wsm
             return b;
         }
         private static IEnumerable<string> Logs()
-        { return Directory.GetFiles(Data,"*.json").OrderByDescending(p=>p,StringComparer.Ordinal); }
+        {
+            try{return Directory.GetFiles(Data,"*.json").OrderByDescending(p=>p,StringComparer.Ordinal);}
+            catch(DirectoryNotFoundException){return Enumerable.Empty<string>();}
+        }
         public static string Apply(string[] keys,bool en)
         {
             lock(Gate) using(Acquire()) {
@@ -284,7 +296,7 @@ namespace Wsm
         }
         public static string[] UndoableKeys()
         {
-            lock(Gate) using(Acquire()) {
+            lock(Gate) using(AcquireExisting()) {
                 var b=Logs().Select(Load).FirstOrDefault(x=>x.State!="undone");
                 return b==null?new string[0]:b.Changes.Where(e=>!e.Restored).Select(e=>e.Id).ToArray();
             }
@@ -323,7 +335,7 @@ namespace Wsm
         }
         public static string History(bool en)
         {
-            lock(Gate) using(Acquire()) {
+            lock(Gate) using(AcquireExisting()) {
                 var lines=Logs().Select(file=>{
                     var b=Load(file);
                     string state=b.State;

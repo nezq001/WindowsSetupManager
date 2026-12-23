@@ -51,13 +51,7 @@ public partial class Shell {
     }
     private void Recovery(){
         Heading(T("Восстановление","Recovery"),T("Откат изменений, сохранённых в журналах Winquora.","Restore changes recorded in Winquora's journals."));
-        var modules=new StackPanel();modules.Children.Add(Txt(T("Журналы других модулей","Other recovery journals"),16,Fg,true));
-        var links=new WrapPanel{Margin=new Thickness(0,8,0,0)};modules.Children.Add(links);
-        links.Children.Add(Btn(T("Драйверы","Drivers"),()=>Go("drivers"),false));
-        links.Children.Add(Btn(T("Автозагрузка","Startup"),()=>Go("startup"),false));
-        links.Children.Add(Btn(T("Службы","Services"),()=>Go("services"),false));
-        links.Children.Add(Btn(T("Очистка накопителей","Storage cleanup"),()=>Go("storage"),false));
-        body.Children.Add(Surface(modules));
+        RenderRecoveryOverview();
         var row=new WrapPanel();body.Children.Add(row);bool english=en;
         row.Children.Add(Btn(T("Откатить последний профиль","Undo latest profile transaction"),delegate{
             string title=T("Откат последней операции","Undo latest transaction");

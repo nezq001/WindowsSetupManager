@@ -39,3 +39,5 @@ Alpha.12 published successfully after verifying the standard-user fixture launch
 ## 0.1.0-alpha.13 — in development
 
 Working on actual cleanup progress and low-headroom safeguards, narrow Explorer thumbnail cache support, reparse fixture coverage, consolidated read-only recovery overview and explicit local reports. The profile journal read-only operations now avoid creating history directories or lock files. Extending the hosted acceptance lab with the elevated cleanup denial, standard-user thumbnail restoration and isolated real HKCU Run restoration. All user-PC system operations remain disabled during testing.
+
+Alpha.13 candidate locally verified: 228 maintenance assertions, three noncreating profile-history checks, all 17 UI sections and 12 diagnostic reports. Two symlink creation cases require elevated CI and were explicitly skipped locally. Integration includes progress/headroom/thumbnail cleanup, recovery overview with privacy-preserving local report export, and expanded guarded standard-user acceptance. The hosted release pipeline must verify remaining lab cases and screenshot.

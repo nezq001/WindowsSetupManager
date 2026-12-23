@@ -7,6 +7,8 @@ using System.Reflection;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace Wsm.Tests
@@ -36,6 +38,22 @@ namespace Wsm.Tests
         private static void Assert(bool condition, string message)
         {
             if (!condition) throw new InvalidOperationException(message);
+        }
+
+        private static void CaptureHostedRecovery()
+        {
+            string requested=Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_RECOVERY");
+            if(String.IsNullOrEmpty(requested))return;
+            if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
+                throw new InvalidOperationException("Recovery capture requires a disposable hosted runner.");
+            string folder=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")).TrimEnd('\\')+"\\";
+            string path=Path.GetFullPath(requested);
+            if(!path.StartsWith(folder,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Recovery capture must stay in the runner temp directory.");
+            window.UpdateLayout();Pump();var visual=(FrameworkElement)window.Content;
+            var bitmap=new RenderTargetBitmap((int)Math.Ceiling(visual.ActualWidth),(int)Math.Ceiling(visual.ActualHeight),96,96,PixelFormats.Pbgra32);
+            bitmap.Render(visual);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using(var stream=File.Create(path))encoder.Save(stream);
+            Console.WriteLine("PASS: actual hosted recovery overview captured.");
         }
 
         private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
@@ -303,9 +321,11 @@ namespace Wsm.Tests
             var first=CleanupFixture("winquora-ui-fixture-a.tmp","Temp",4096);
             var second=CleanupFixture("winquora-ui-fixture-b.tmp","Temp",8192);
             var third=CleanupFixture("winquora-ui-fixture-c.cache","Shader",16384);
+            var fourth=CleanupFixture("winquora-ui-fixture-d.db","Thumbnail",32768);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
-                new object[]{new[]{first,second,third}},null);
-            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,28672L,null);
+                new object[]{new[]{first,second,third,fourth}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,61440L,null);
+            typeof(StorageCleanupPreview).GetProperty("FreeBytes").SetValue(preview,1073741824L,null);
             typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-ui-fixture-backup"),null);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
@@ -313,9 +333,16 @@ namespace Wsm.Tests
             Func<Button> review=()=>Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…"));
             Assert(!review().IsEnabled&&selected.Count==0,"Cleanup must begin with no selected files.");
             var boxes=Descendants<CheckBox>(panel).Where(c=>System.Windows.Automation.AutomationProperties.GetName(c).Contains("winquora-ui-fixture-")).ToArray();
-            Assert(boxes.Length==3&&boxes.All(b=>b.IsChecked==false),"Missing explicit cleanup choices.");
+            Assert(boxes.Length==4&&boxes.All(b=>b.IsChecked==false),"Missing explicit cleanup choices.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Explorer thumbnail cache":"Кэш эскизов Проводника")),"Thumbnail cleanup category missing.");
             boxes.Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
             Assert(selected.SetEquals(new[]{first})&&review().IsEnabled==StorageCleanup.CanMutate,"Single cleanup selection or elevation gate failed.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Estimated space required for largest temporary backup and reserve: ":"Оценка необходимого места для наибольшей временной копии и резерва: ")),"Cleanup workspace estimate missing.");
+            var progressSnapshot=new StorageCleanupScanProgress();
+            foreach(var value in new Dictionary<string,object>{{"Category","Thumbnail"},{"ExaminedCount",9},{"SkippedCount",5},{"CandidateCount",4},{"TotalBytes",61440L}})
+                typeof(StorageCleanupScanProgress).GetProperty(value.Key).SetValue(progressSnapshot,value.Value,null);
+            string progressText=(string)typeof(Shell).GetMethod("CleanupProgressText",Private).Invoke(window,new object[]{progressSnapshot});
+            Assert(progressText.Contains(english?"Explorer thumbnail cache":"Кэш эскизов Проводника")&&progressText.Contains("9")&&progressText.Contains("5")&&progressText.Contains("4"),"Actual cleanup scan progress is missing counts or category.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Local volumes":"Локальные тома")),"Missing live storage volume overview.");
             var volumesToggle=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Hide volumes":"Свернуть"));
             volumesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -324,9 +351,9 @@ namespace Wsm.Tests
             Assert(Field<bool>("storageVolumesExpanded"),"Volume overview did not expand.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
-            Assert(categoryButtons.Length==2,"Missing category selection controls.");
+            Assert(categoryButtons.Length==3,"Missing category selection controls.");
             foreach(var button in categoryButtons)button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert(selected.Count==3&&Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Selected: 3":"Выбрано: 3")),"Cleanup category selection count did not update.");
+            Assert(selected.Count==4&&Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Selected: 4":"Выбрано: 4")),"Cleanup category selection count did not update.");
             foreach(var button in Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Clear category":"Снять выбор")).ToArray())button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(!review().IsEnabled&&selected.Count==0,"Clearing cleanup choices failed.");
             var historyPanel=new StackPanel();
@@ -341,6 +368,14 @@ namespace Wsm.Tests
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&
                 Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Services":"Службы")),"Missing recovery navigation for new modules.");
+            var paths=Descendants<CheckBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Include recorded local file paths":"Включить сохранённые локальные пути"));
+            Assert(paths.IsChecked==false,"Recovery report should exclude recorded local paths by default.");
+            var save=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Save recovery status report…":"Сохранить отчёт восстановления…"));
+            var clock=Stopwatch.StartNew();while(!save.IsEnabled&&clock.Elapsed.TotalSeconds<90){Pump();Thread.Sleep(30);}
+            Assert(save.IsEnabled,"Recovery journal overview did not finish.");
+            foreach(RecoveryModule module in Enum.GetValues(typeof(RecoveryModule)))
+                Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==RecoveryOverview.ModuleLabel(module,english)),"Missing recovery overview source: "+module);
+            if(english)CaptureHostedRecovery();
         }
 
         private static void ServiceInventory(bool english)
@@ -405,11 +440,15 @@ namespace Wsm.Tests
         public static int Main()
         {
             string profileData=Path.Combine(Path.GetTempPath(),"WSM-ui-profiles-"+Guid.NewGuid().ToString("N"));
+            string historyData=Path.Combine(profileData,"test-history");
             var library=typeof(ProfileLibrary).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic);
             object originalData=library.GetValue(null);
+            var historyStore=typeof(ProfileEngine).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic);
+            object originalHistory=historyStore.GetValue(null);
             try
             {
                 library.SetValue(null,profileData);
+                historyStore.SetValue(null,historyData);
                 ProfileLibrary.Save("UI fixture",new[]{"extensions","hidden"});
                 DriverCommandIdentities();
                 var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -466,6 +505,7 @@ namespace Wsm.Tests
                     Call("Go", "software");
                     Assert(Field<StackPanel>("body").Children.Count >= 4, "Missing software catalog.");
                 }
+                Assert(!Directory.Exists(historyData),"Read-only UI initialization created a profile history directory.");
                 window.Close();
                 application.Shutdown();
                 Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, service inventory/protection, cleanup and category selection, recovery navigation, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
@@ -478,6 +518,7 @@ namespace Wsm.Tests
             }
             finally{
                 library.SetValue(null,originalData);
+                historyStore.SetValue(null,originalHistory);
                 if(Directory.Exists(profileData))Directory.Delete(profileData,true);
             }
         }

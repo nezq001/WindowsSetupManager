@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -34,6 +36,27 @@ internal static class StorageCleanupTests
     private static extern bool CreateHardLink(string link, string existing, IntPtr reserved);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool CreateSymbolicLink(string path, string target, uint flags);
+    private static bool TrySymbolicLink(string path, string target, bool directory)
+    {
+        uint flags = directory ? 1U : 0U;
+        if (CreateSymbolicLink(path, target, flags | 2U) || CreateSymbolicLink(path, target, flags)) return true;
+        int error = Marshal.GetLastWin32Error();
+        if (error != 5 && error != 1314) throw new Win32Exception(error);
+        using (var identity = WindowsIdentity.GetCurrent())
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+                throw new Win32Exception(error);
+        Console.WriteLine("SKIP storage cleanup: symbolic link fixture requires local privilege (" + error + ")");
+        return false;
+    }
+    private sealed class ScanRecorder : IProgress<StorageCleanupScanProgress>
+    {
+        internal readonly List<StorageCleanupScanProgress> Reports = new List<StorageCleanupScanProgress>();
+        public void Report(StorageCleanupScanProgress report) { Reports.Add(report); }
+    }
     internal static void Run()
     {
         string scope = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cleanup-fixture-" + Guid.NewGuid().ToString("N"));
@@ -45,6 +68,10 @@ internal static class StorageCleanupTests
         string linked = Path.Combine(temp, "hardlinked.bin"), link = Path.Combine(scope, "linked-copy.bin");
         string protectedPath = Path.Combine(scope, "protected.bin");
         string randomPath = Path.Combine(temp, "random.bin"), alternate = Path.Combine(temp, "alternate.bin");
+        string outside = Path.Combine(scope, "outside"), sentinel = Path.Combine(outside, "sentinel.bin");
+        string fileLink = Path.Combine(temp, "file-link.bin"), directoryLink = Path.Combine(temp, "directory-link");
+        bool fileLinkCreated = false, directoryLinkCreated = false;
+        string thumbnails = Path.Combine(scope, "Microsoft", "Windows", "Explorer"), thumbnailNested = Path.Combine(thumbnails, "nested");
         try
         {
             foreach (string path in new[] { eligible, sibling, stale, linked, protectedPath })
@@ -61,17 +88,57 @@ internal static class StorageCleanupTests
             using (var handle = CreateFile(alternate + ":hidden", 0x40000000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero))
             using (var stream = new FileStream(handle, FileAccess.Write)) stream.WriteByte(1);
             Age(alternate);
+            Directory.CreateDirectory(outside);
+            File.WriteAllText(sentinel, new string('s', 16384));
+            Age(sentinel);
+            fileLinkCreated = TrySymbolicLink(fileLink, sentinel, false);
+            directoryLinkCreated = TrySymbolicLink(directoryLink, outside, true);
             Check(CreateHardLink(link, linked, IntPtr.Zero), "hardlink fixture");
             using(var identity=WindowsIdentity.GetCurrent())
             {
                 var permissions=File.GetAccessControl(eligible);
                 Check(Object.Equals(identity.Owner,permissions.GetOwner(typeof(SecurityIdentifier))),"fixture uses token default owner");
             }
-            var preview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var progress = new ScanRecorder();
+            var preview = StorageCleanup.Preview(scope, CancellationToken.None, progress);
             Check(preview.Candidates.Length == 4 && preview.TotalBytes == 3 * 16384 + random.Length &&
                 !preview.Candidates.Any(c => c.Path == linked || c.Path == recent || c.Path == protectedPath || c.Path == alternate),
                 "bounded allowlist and age, hardlink and alternate stream exclusions ("+preview.Candidates.Length+" candidates, "+preview.SkippedCount+" skipped)");
             Check(!Directory.Exists(preview.BackupDirectory), "preview read only");
+            if (fileLinkCreated || directoryLinkCreated)
+            {
+                Check(!preview.Candidates.Any(c => c.Path == fileLink || c.Path.StartsWith(directoryLink + "\\", StringComparison.OrdinalIgnoreCase)) &&
+                    preview.ExaminedCount == 7 + (fileLinkCreated ? 1 : 0) + (directoryLinkCreated ? 1 : 0),
+                    "reparse file and directory links excluded without traversing their target");
+            }
+            var finalProgress = progress.Reports.Last();
+            Check(progress.Reports.Count <= 124 && progress.Reports.First().ExaminedCount == 0 &&
+                progress.Reports.Select(p => p.Category).Distinct().SequenceEqual(new[] { "Temp", "Shader", "Thumbnail" }) &&
+                progress.Reports.Zip(progress.Reports.Skip(1), (a, b) => a.ExaminedCount <= b.ExaminedCount &&
+                    a.SkippedCount <= b.SkippedCount && a.CandidateCount <= b.CandidateCount && a.TotalBytes <= b.TotalBytes).All(x => x) &&
+                finalProgress.IsComplete && finalProgress.ExaminedCount == preview.ExaminedCount &&
+                finalProgress.SkippedCount == preview.SkippedCount && finalProgress.CandidateCount == preview.Candidates.Length &&
+                finalProgress.TotalBytes == preview.TotalBytes && finalProgress.IsLimited == preview.IsLimited &&
+                preview.FreeBytes >= 0, "bounded observed scan progress and free-space snapshot");
+            long required = StorageCleanup.WorkspaceBytes(random.Length);
+            const long maximumCandidate = 128L * 1024 * 1024;
+            long maximumRequired = StorageCleanup.WorkspaceBytes(maximumCandidate);
+            Check(required == random.Length + (random.Length + 99) / 100 + 33L * 1024 * 1024 &&
+                StorageCleanup.EstimateWorkspaceBytes(preview.Candidates) == required &&
+                StorageCleanup.EstimateWorkspaceBytes(new StorageCleanupCandidate[0]) == 0 &&
+                StorageCleanup.HasWorkspace(required, random.Length) &&
+                !StorageCleanup.HasWorkspace(required - 1, random.Length) && !StorageCleanup.HasWorkspace(-1, random.Length) &&
+                maximumRequired == maximumCandidate + (maximumCandidate + 99) / 100 + 33L * 1024 * 1024 &&
+                StorageCleanup.HasWorkspace(maximumRequired, maximumCandidate) && !StorageCleanup.HasWorkspace(maximumRequired - 1, maximumCandidate),
+                "per-file headroom calculation and selection maximum");
+            var insufficient = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == eligible),
+                CancellationToken.None, path => 0);
+            var unknownSpace = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == eligible),
+                CancellationToken.None, path => -1);
+            Check(insufficient.Items.Single().State == "Skipped" && unknownSpace.Items.Single().State == "Skipped" &&
+                insufficient.Items.Single().Message.Contains("Required workspace") && File.Exists(eligible) &&
+                !Directory.EnumerateFileSystemEntries(preview.BackupDirectory).Any(),
+                "insufficient or unknown headroom skips before creating archive or journal");
             File.WriteAllText(stale, "replacement");
             var chosen = preview.Candidates.Where(c => c.Path == eligible || c.Path == stale || c.Path == randomPath).ToArray();
             var result = StorageCleanup.Apply(scope, preview, chosen, CancellationToken.None);
@@ -81,7 +148,8 @@ internal static class StorageCleanupTests
             Check(result.Items.Single(i => i.Path == randomPath).State == "Skipped" &&
                 File.ReadAllBytes(randomPath).SequenceEqual(random), "incompressible file retained");
             Check(!File.Exists(eligible) && File.Exists(sibling) && File.Exists(protectedPath) &&
-                File.Exists(link) && File.Exists(recent), "only chosen original removed");
+                File.Exists(link) && File.Exists(recent) && File.ReadAllText(sentinel) == new string('s', 16384),
+                "only chosen original removed; reparse target untouched");
             Check(result.RemovedBytes == 16384 && result.BackupBytes > 0 && result.BackupBytes < 16384, "compressed backup accounted");
             var history = StorageCleanup.History(scope).Single();
             Check(history.State == "Removed" && history.CanRestore && File.Exists(history.BackupPath), "durable history");
@@ -211,6 +279,43 @@ internal static class StorageCleanupTests
             File.WriteAllText(thirdHistory.BackupPath, "unexpected external replacement");
             Check(StorageCleanup.History(scope).Single(i => i.Path == third).State == "BackupUnavailable" &&
                 File.Exists(thirdHistory.BackupPath), "new archive at a released path is not released");
+            Directory.CreateDirectory(thumbnailNested);
+            string thumbnail = Path.Combine(thumbnails, "thumbcache_256.db"),
+                caseThumbnail = Path.Combine(thumbnails, "THUMBCACHE_96.DB"),
+                nestedThumbnail = Path.Combine(thumbnailNested, "thumbcache_128.db"),
+                icon = Path.Combine(thumbnails, "iconcache_256.db"),
+                backupThumbnail = Path.Combine(thumbnails, "thumbcache_256.db.bak"),
+                recentThumbnail = Path.Combine(thumbnails, "thumbcache_512.db"),
+                systemThumbnail = Path.Combine(thumbnails, "thumbcache_system.db"),
+                lockedThumbnail = Path.Combine(thumbnails, "thumbcache_locked.db");
+            var thumbnailFiles = new[] { thumbnail, caseThumbnail, nestedThumbnail, icon, backupThumbnail, recentThumbnail,
+                systemThumbnail, lockedThumbnail };
+            foreach (string path in thumbnailFiles)
+            {
+                File.WriteAllText(path, new string('t', 16384));
+                if (path != recentThumbnail) Age(path);
+            }
+            File.SetAttributes(systemThumbnail, FileAttributes.System);
+            StorageCleanupPreview thumbnailPreview;
+            using (var locked = new FileStream(lockedThumbnail, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                thumbnailPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+                var thumbRows = thumbnailPreview.Candidates.Where(c => c.Category == "Thumbnail").Select(c => c.Path).ToArray();
+                Check(thumbRows.Length == 2 && thumbRows.Contains(thumbnail) && thumbRows.Contains(caseThumbnail),
+                    "thumbnail allowlist is direct matching old regular unlocked databases only");
+            }
+            var thumbnailCleanup = StorageCleanup.Apply(scope, thumbnailPreview,
+                thumbnailPreview.Candidates.Where(c => c.Category == "Thumbnail" && c.Path == thumbnail),
+                CancellationToken.None).Items.Single();
+            Check(thumbnailCleanup.State == "Removed" && !File.Exists(thumbnail) &&
+                thumbnailFiles.Where(p => p != thumbnail).All(File.Exists), "only reviewed thumbnail database removed");
+            var thumbnailHistory = StorageCleanup.History(scope).Single(i => i.Path == thumbnail);
+            Check(thumbnailHistory.Category == "Thumbnail" && thumbnailHistory.CanRestore &&
+                StorageCleanup.Restore(scope, thumbnailHistory).State == "Restored" &&
+                File.ReadAllText(thumbnail) == new string('t', 16384) &&
+                File.GetLastWriteTimeUtc(thumbnail).ToFileTimeUtc() == thumbnailHistory.Identity.Modified,
+                "selected thumbnail database restored with original content and metadata");
+            Check(File.ReadAllText(sentinel) == new string('s', 16384), "outside reparse target remains intact");
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();
@@ -222,13 +327,25 @@ internal static class StorageCleanupTests
         }
         finally
         {
-            // Every location belongs to this unique fixture, with no links to directories.
-            foreach (string directory in new[] { temp, shader, Path.Combine(scope, "WindowsSetupManager", "CleanupBackups") })
+            // Every location belongs to this unique fixture. Remove the reparse links
+            // themselves before enumerating and deleting the ordinary fixture files.
+            if (directoryLinkCreated) Directory.Delete(directoryLink, false);
+            if (fileLinkCreated) File.Delete(fileLink);
+            foreach (string directory in new[] { temp, shader, thumbnailNested, thumbnails, outside,
+                Path.Combine(scope, "WindowsSetupManager", "CleanupBackups") })
                 if (Directory.Exists(directory))
                 {
-                    foreach (string file in Directory.EnumerateFiles(directory)) File.Delete(file);
+                    foreach (string file in Directory.EnumerateFiles(directory))
+                    {
+                        File.SetAttributes(file, FileAttributes.Normal);
+                        File.Delete(file);
+                    }
                     Directory.Delete(directory);
                 }
+            string windows = Path.Combine(scope, "Microsoft", "Windows");
+            string microsoft = Path.Combine(scope, "Microsoft");
+            if (Directory.Exists(windows)) Directory.Delete(windows);
+            if (Directory.Exists(microsoft)) Directory.Delete(microsoft);
             string app = Path.Combine(scope, "WindowsSetupManager");
             if (Directory.Exists(app)) Directory.Delete(app);
             File.Delete(link);

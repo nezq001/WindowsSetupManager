@@ -12,6 +12,8 @@ Copy-Item -LiteralPath (Join-Path $root 'build\WindowsSetupManager.exe') -Destin
 $runner = Join-Path $folder 'CleanupPublicLab.exe'
 & (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupPublicLab.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Public cleanup fixture runner compilation failed' }
+& $runner --assert-elevated-guard
+if ($LASTEXITCODE -ne 0) { throw 'Elevated cleanup permission gate test failed' }
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { throw 'Fixture account already exists' }
 $password = ConvertTo-SecureString ('aA9!' + [Guid]::NewGuid().ToString('N') + '!') -AsPlainText -Force
 $account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winquora standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)

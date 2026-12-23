@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -32,9 +33,20 @@ namespace Wsm
         public int ExaminedCount { get; internal set; }
         public bool IsLimited { get; internal set; }
         public long TotalBytes { get; internal set; }
+        public long FreeBytes { get; internal set; }
         public string BackupDirectory { get; internal set; }
         internal string Scope;
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows) { candidates = rows; }
+    }
+    public sealed class StorageCleanupScanProgress
+    {
+        public string Category { get; internal set; }
+        public int ExaminedCount { get; internal set; }
+        public int SkippedCount { get; internal set; }
+        public int CandidateCount { get; internal set; }
+        public long TotalBytes { get; internal set; }
+        public bool IsLimited { get; internal set; }
+        public bool IsComplete { get; internal set; }
     }
     public sealed class StorageCleanupHistoryItem
     {
@@ -107,6 +119,7 @@ namespace Wsm
     {
         private const int AgeDays = 14, MaxFiles = 2000, MaxVisited = 20000;
         private const long MaxFileBytes = 128L * 1024 * 1024, MaxBytes = 1024L * 1024 * 1024;
+        private const long WorkspaceReserve = 32L * 1024 * 1024, WorkspaceFixedOverhead = 1024L * 1024;
         private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000;
         private const uint Attributes = 0x80, ShareRead = 1, ShareWrite = 2;
         private const uint OpenExisting = 3, CreateNew = 1, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
@@ -122,6 +135,8 @@ namespace Wsm
         private static void RequireNormalUser() { if (!CanMutate) throw new InvalidOperationException("Cleanup requires a non-elevated process."); }
         private static string BackupRoot(string scope) { return Path.Combine(scope, "WindowsSetupManager", "CleanupBackups"); }
         public static StorageCleanupPreview Preview(CancellationToken cancel) { return Preview(LocalDirectory, cancel); }
+        public static StorageCleanupPreview Preview(CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress)
+        { return Preview(LocalDirectory, cancel, progress); }
         public static StorageCleanupResult Apply(StorageCleanupPreview preview, IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel)
         { RequireNormalUser(); return Apply(LocalDirectory, preview, selected, cancel); }
         public static StorageCleanupHistoryItem[] History() { return History(LocalDirectory); }
@@ -132,14 +147,37 @@ namespace Wsm
         { RequireNormalUser(); return ReviewRestoredBackup(LocalDirectory, reviewed); }
 
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel)
+        { return Preview(scope, cancel, null); }
+        internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress)
         {
             var rows = new List<StorageCleanupCandidate>();
             int visited = 0, skipped = 0;
             long total = 0;
             bool limited = false;
             DateTime cutoff = DateTime.UtcNow.AddDays(-AgeDays);
-            foreach (string category in new[] { "Temp", "Shader" })
+            var clock = Stopwatch.StartNew();
+            long lastReport = 0;
+            int intermediateReports = 0;
+            Action<string, bool, bool> report = (category, force, complete) =>
             {
+                if (progress == null) return;
+                if (!force)
+                {
+                    // Cap queued UI updates and rate-limit them even on fast volumes.
+                    if (intermediateReports >= 120 || clock.ElapsedMilliseconds - lastReport < 250) return;
+                    intermediateReports++;
+                }
+                lastReport = clock.ElapsedMilliseconds;
+                progress.Report(new StorageCleanupScanProgress { Category = category, ExaminedCount = visited,
+                    SkippedCount = skipped, CandidateCount = rows.Count, TotalBytes = total, IsLimited = limited, IsComplete = complete });
+            };
+            string lastCategory = null;
+            foreach (string category in new[] { "Temp", "Shader", "Thumbnail" })
+            {
+                if (limited) break;
+                cancel.ThrowIfCancellationRequested();
+                lastCategory = category;
+                report(category, true, false);
                 var pending = new Stack<string>();
                 pending.Push(CategoryRoot(scope, category));
                 while (pending.Count > 0 && !limited)
@@ -153,13 +191,21 @@ namespace Wsm
                         foreach (string path in Directory.EnumerateFileSystemEntries(folder))
                         {
                             cancel.ThrowIfCancellationRequested();
-                            if (++visited > MaxVisited || rows.Count >= MaxFiles || total >= MaxBytes)
+                            if (visited >= MaxVisited || rows.Count >= MaxFiles || total >= MaxBytes)
                             { limited = true; break; }
+                            visited++;
                             try
                             {
+                                // Explorer's thumbnail category covers only matching direct files.
+                                if (category == "Thumbnail" && !IsThumbnailName(path)) { skipped++; continue; }
                                 FileAttributes a = File.GetAttributes(path);
                                 if ((a & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
-                                if ((a & FileAttributes.Directory) != 0) { pending.Push(path); continue; }
+                                if ((a & FileAttributes.Directory) != 0)
+                                {
+                                    if (category == "Thumbnail") skipped++;
+                                    else pending.Push(path);
+                                    continue;
+                                }
                                 using (SafeFileHandle handle = OpenOrdinary(path, Read, ShareRead))
                                 {
                                     CleanupFileIdentity identity = Inspect(handle, path);
@@ -179,16 +225,42 @@ namespace Wsm
                                 }
                             }
                             catch (Exception e) { if (!Expected(e)) throw; skipped++; }
+                            finally { report(category, false, false); }
                         }
                     }
                     catch (Exception e) { if (!Expected(e)) throw; skipped++; }
                 }
             }
+            cancel.ThrowIfCancellationRequested();
+            report(lastCategory, true, true);
             return new StorageCleanupPreview(rows.ToArray()) { Scope = scope, BackupDirectory = BackupRoot(scope),
-                IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = Math.Min(visited, MaxVisited) };
+                IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = visited, FreeBytes = FreeBytes(scope) };
+        }
+        // Items are backed up one at a time. Include conservative gzip growth,
+        // filesystem/journal bookkeeping and a reserve for other disk users.
+        internal static long WorkspaceBytes(long sourceBytes)
+        {
+            if (sourceBytes <= 0 || sourceBytes > MaxFileBytes) throw new ArgumentOutOfRangeException("sourceBytes");
+            return sourceBytes + (sourceBytes + 99) / 100 + WorkspaceFixedOverhead + WorkspaceReserve;
+        }
+        internal static bool HasWorkspace(long freeBytes, long sourceBytes)
+        { return freeBytes >= WorkspaceBytes(sourceBytes); }
+        public static long EstimateWorkspaceBytes(IEnumerable<StorageCleanupCandidate> selected)
+        {
+            if (selected == null) throw new ArgumentNullException("selected");
+            long maximum = 0;
+            foreach (var item in selected)
+            {
+                if (item == null) throw new ArgumentException("Unknown cleanup selection.", "selected");
+                maximum = Math.Max(maximum, WorkspaceBytes(item.SizeBytes));
+            }
+            return maximum;
         }
         internal static StorageCleanupResult Apply(string scope, StorageCleanupPreview preview,
             IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel)
+        { return Apply(scope, preview, selected, cancel, FreeBytes); }
+        internal static StorageCleanupResult Apply(string scope, StorageCleanupPreview preview,
+            IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel, Func<string, long> availableSpace)
         {
             if (preview == null || selected == null || !String.Equals(scope, preview.Scope, StringComparison.Ordinal))
                 throw new InvalidOperationException("A current cleanup preview is required.");
@@ -211,7 +283,7 @@ namespace Wsm
                             Path = candidate.Path, Category = candidate.Category, SizeBytes = candidate.SizeBytes, CreatedUtc = DateTime.UtcNow,
                             Identity = candidate.Identity, Hash = candidate.Hash, State = "Skipped" };
                         item.BackupPath = ArchivePath(scope, item);
-                        RemoveOne(scope, item, cancel);
+                        RemoveOne(scope, item, cancel, availableSpace);
                         items.Add(item);
                     }
                 }
@@ -224,7 +296,7 @@ namespace Wsm
             result.SelectedCount = selection.Length;
             return result;
         }
-        private static void RemoveOne(string scope, StorageCleanupHistoryItem item, CancellationToken cancel)
+        private static void RemoveOne(string scope, StorageCleanupHistoryItem item, CancellationToken cancel, Func<string, long> availableSpace)
         {
             bool ready = false;
             try
@@ -239,6 +311,10 @@ namespace Wsm
                         if (HashStream(source, item.SizeBytes, cancel) != item.Hash)
                             throw new IOException("File content changed after preview.");
                         source.Position = 0;
+                        if (!HasWorkspace(availableSpace(BackupRoot(scope)), item.SizeBytes))
+                            throw new IOException("Insufficient or unavailable backup-volume free space. Required workspace: " +
+                                WorkspaceBytes(item.SizeBytes).ToString() + " bytes.");
+                        cancel.ThrowIfCancellationRequested();
                         using (var archiveHandle = OpenNative(item.BackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
                         using (var archive = new FileStream(archiveHandle, FileAccess.ReadWrite))
                         {
@@ -771,15 +847,24 @@ namespace Wsm
         {
             if (category == "Temp") return Path.Combine(scope, "Temp");
             if (category == "Shader") return Path.Combine(scope, "D3DSCache");
+            if (category == "Thumbnail") return Path.Combine(scope, "Microsoft", "Windows", "Explorer");
             throw new ArgumentException("Unknown cleanup category.");
+        }
+        private static bool IsThumbnailName(string path)
+        {
+            string name = Path.GetFileName(path);
+            return name.Length > "thumbcache_.db".Length && name.StartsWith("thumbcache_", StringComparison.OrdinalIgnoreCase) &&
+                name.EndsWith(".db", StringComparison.OrdinalIgnoreCase);
         }
         private static void EnsureAllowed(string scope, string path, string category)
         {
-            string root = CategoryRoot(scope, category) + Path.DirectorySeparatorChar;
+            string categoryRoot = CategoryRoot(scope, category), root = categoryRoot + Path.DirectorySeparatorChar;
             if (!String.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase) ||
                 !path.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
                 path.Substring(root.Length).IndexOf(':') >= 0)
                 throw new IOException("Path is outside the cleanup allowlist.");
+            if (category == "Thumbnail" && (!String.Equals(Path.GetDirectoryName(path), categoryRoot, StringComparison.OrdinalIgnoreCase) ||
+                !IsThumbnailName(path))) throw new IOException("Path is outside the thumbnail cache allowlist.");
         }
         private static void EnsureBackupRoot(string scope)
         {

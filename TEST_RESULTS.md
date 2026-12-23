@@ -75,3 +75,10 @@ First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupM
 - [Published prerelease v0.1.0-alpha.12](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.12) was downloaded and both assets matched the published SHA-256 manifest.
 - Setup `c8f7ca946dce5f551d773f05a4bb50590b6f37396cebaae1ea10ed09535422e0`.
 - Portable `8a35a6aa1802adbac586bdbfdddd457b34f9cc3a597771685fe98f2db5e91bbc`.
+
+## 0.1.0-alpha.13 — local candidate verification
+
+- Complete app/broker build, isolated suites, installer/portable packaging and the 17-page two-language UI smoke passed. The read-only engine smoke passed all 12 sections, with three provider fields unavailable.
+- Maintenance suites: 32 service startup, 92 service runtime, 55 storage cleanup, 7 storage volume, 14 large-file analysis, and 28 recovery overview checks. Three new profile checks verify that an absent directory, empty existing directory, and legacy journal without a lock remain read-only. Two local symbolic-link fixture cases were explicitly skipped on Win32 privilege error 1314; the hosted runner must exercise them.
+- Recovery overview tests verify independent provider failures, privacy-preserving default report, optional local paths, status and candidate distinctions, and cancellation. UI smoke verifies all five journal sections and report paths are excluded by default, plus actual progress text, three cleanup categories, workspace estimate and volume overview.
+- The expanded guarded standard-user acceptance program compiled and its PowerShell script parsed; actual elevated denial, thumbnail round trip and HKCU Run fixture will be executed only on a disposable hosted runner. Hosted CI also captures a genuine recovery UI screenshot from its isolated environment.

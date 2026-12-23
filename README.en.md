@@ -25,7 +25,8 @@ Download an alpha installer or portable ZIP from [GitHub Releases](https://githu
 - Local computer assessment, display and HDR diagnostics, security, storage, network and developer environment reports.
 - User startup registration management with conflict-aware restoration, 17 optional current-user AppX entries with exact identity and dependency checks, software selection through WinGet and guided Windows maintenance.
 - Windows services inventory with reversible startup-mode and restricted runtime start/stop operations for a fixed optional-service catalog. [Service management](docs/SERVICE_MANAGER.md).
-- Storage cleanup with explicit file selection, verified compressed backups, conflict-aware restoration and separately confirmed release of redundant restored archives. Includes live volume overview, read-only large-file and folder analysis, disk reports and TRIM diagnostics. [Storage cleanup](docs/STORAGE_CLEANUP.md).
+- Storage cleanup of old temporary files, shader cache and narrowly matched Explorer thumbnail cache files with actual scan progress, explicit file selection, backup-space checks, verified compressed backups, conflict-aware restoration and separately confirmed release of redundant restored archives. Includes live volume overview, read-only large-file and folder analysis, disk reports and TRIM diagnostics. [Storage cleanup](docs/STORAGE_CLEANUP.md).
+- Unified recovery overview for recorded profile, driver, startup, service and cleanup operations, with explicit local report export and navigation to the individual restoration tools. [Recovery center](docs/RECOVERY_CENTER.md).
 
 ## Safety, privacy and development
 
