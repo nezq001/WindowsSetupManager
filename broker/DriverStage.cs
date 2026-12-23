@@ -73,17 +73,7 @@ namespace Wsm
                 offer.CopyFromCache(work,false);
                 string[] cabs=Directory.GetFiles(work,"*.cab",SearchOption.TopDirectoryOnly);
                 foreach(string cab in cabs) Cabinet.Extract(cab,Directory.CreateDirectory(Path.Combine(work,Guid.NewGuid().ToString("N"))).FullName);
-                string[] infs=Directory.GetFiles(work,"*.inf",SearchOption.AllDirectories);
-                if(infs.Length!=1) throw new InvalidDataException("Требуется один INF / expected one INF in this driver package.");
-                string inf=infs[0];
-                var className=new StringBuilder(256);
-                Guid classId; uint size;
-                if(!SetupDiGetINFClassW(inf,out classId,className,(uint)className.Capacity,out size) ||
-                   !String.Equals(className.ToString(),cls,StringComparison.OrdinalIgnoreCase) || !AllowedClassId(classId))
-                    throw new InvalidDataException("INF class differs from the approved offer.");
-                var signer=new Signer(); signer.Size=Marshal.SizeOf(typeof(Signer));
-                if(!SetupVerifyInfFileW(inf,IntPtr.Zero,ref signer) || String.IsNullOrWhiteSpace(signer.SignerName))
-                    throw new InvalidDataException("Windows could not verify the INF catalog signature.");
+                string inf=VerifyPackage(work,cls,hw);
                 if(!Present(hw,cls)) throw new InvalidOperationException("Device no longer present.");
                 string utility=Path.Combine(Environment.SystemDirectory,"pnputil.exe");
                 using(var process=Process.Start(new ProcessStartInfo(utility,"/add-driver \""+inf+"\"")
@@ -91,6 +81,22 @@ namespace Wsm
                     process.WaitForExit(); if(process.ExitCode!=0) throw new Win32Exception(process.ExitCode,"PnPUtil could not stage the package ("+process.ExitCode+").");
                 }
             } finally {Directory.Delete(work,true);}
+        }
+        internal static string VerifyPackage(string work,string cls,string hardwareId)
+        {
+            string[] infs=Directory.GetFiles(work,"*.inf",SearchOption.AllDirectories);
+            if(infs.Length!=1) throw new InvalidDataException("Требуется один INF / expected one INF in this driver package.");
+            string inf=infs[0];
+            var className=new StringBuilder(256);
+            Guid classId; uint size;
+            if(!SetupDiGetINFClassW(inf,out classId,className,(uint)className.Capacity,out size) ||
+               !String.Equals(className.ToString(),cls,StringComparison.OrdinalIgnoreCase) || !AllowedClassId(classId))
+                throw new InvalidDataException("INF class differs from the approved offer.");
+            var signer=new Signer(); signer.Size=Marshal.SizeOf(typeof(Signer));
+            if(!SetupVerifyInfFileW(inf,IntPtr.Zero,ref signer) || String.IsNullOrWhiteSpace(signer.SignerName))
+                throw new InvalidDataException("Windows could not verify the INF catalog signature.");
+            if(!InfModels.Supports(inf,hardwareId)) throw new InvalidDataException("Hardware ID missing in the INF model section for this Windows version.");
+            return inf;
         }
         private static bool AcceptTerms(string terms)
         {

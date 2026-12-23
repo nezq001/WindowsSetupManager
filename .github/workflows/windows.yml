@@ -10,6 +10,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile, run isolated tests, package
         run: ./build.ps1 -Test -Package
+      - name: Check signed monitor package without staging it
+        run: ./tests/driver-catalog.ps1
+      - name: Read-only preflight for available devices
+        shell: powershell
+        run: ./tests/driver-lab-preflight.ps1
       - name: Verify manifest rejection cases
         run: ./tests/manifest.ps1
       - name: Test installer on disposable Windows

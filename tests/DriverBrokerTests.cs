@@ -6,10 +6,18 @@ using Wsm;
 
 internal static class DriverBrokerTests
 {
-    public static void Main()
+    public static void Main(string[] args)
     {
         string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-cab-test-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
+            if(args.Length==1) {
+                Cabinet.Extract(args[0],dir);
+                DriverStage.VerifyPackage(dir,"Monitor",@"MONITOR\DELD0DA");
+                bool refused=false;
+                try { DriverStage.VerifyPackage(dir,"Monitor",@"MONITOR\WSM_FAKE"); } catch(InvalidDataException){refused=true;}
+                if(!refused) throw new InvalidDataException("Unmatched Hardware ID accepted");
+                Console.WriteLine("PASS real OEM monitor package: catalog, current-platform models, positive and negative Hardware ID.");
+            }
             foreach(string name in new[]{"..\\outside","C:\\escape.inf","dir/escape","NUL.txt","nested\\part:stream","foo.\\file","x\\..\\y"})
             {
                 bool rejected=false;
