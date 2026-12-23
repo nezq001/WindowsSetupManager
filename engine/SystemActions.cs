@@ -23,7 +23,9 @@ namespace Wsm
         internal static readonly string[] PackageIds =
         {
             "Mozilla.Firefox","Valve.Steam","7zip.7zip","Git.Git","Microsoft.VisualStudioCode",
-            "VideoLAN.VLC","TheDocumentFoundation.LibreOffice","Microsoft.PowerToys","WiresharkFoundation.Wireshark","KeePassXCTeam.KeePassXC"
+            "VideoLAN.VLC","TheDocumentFoundation.LibreOffice","Microsoft.PowerToys","WiresharkFoundation.Wireshark","KeePassXCTeam.KeePassXC",
+            "Microsoft.WindowsTerminal","Microsoft.PowerShell","Python.Python.3.14","OpenJS.NodeJS.LTS",
+            "Rustlang.Rustup","Microsoft.VisualStudio.2022.BuildTools"
         };
 
         public static SystemAction[] Actions(string section,bool en)

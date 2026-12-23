@@ -19,7 +19,7 @@ $shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatc
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 & (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
-    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs") (Join-Path $PSScriptRoot "tests\MixedDriverTests.cs")
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\ProfileLibraryTests.cs") (Join-Path $PSScriptRoot "tests\ProfileOptimizationTests.cs") (Join-Path $PSScriptRoot "tests\GamingDiagnosticsTests.cs") (Join-Path $PSScriptRoot "tests\DeveloperTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs") (Join-Path $PSScriptRoot "tests\MixedDriverTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}

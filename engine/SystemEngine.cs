@@ -152,22 +152,17 @@ namespace Wsm
                     break;
                 case "security": Protection(r); break;
                 case "privacy":
-                    foreach (var item in new[]{"AdvertisingInfo|Enabled","ContentDeliveryManager|SubscribedContent-338393Enabled"})
+                    foreach(var key in ProfileEngine.Keys.Where(k=>ProfileEngine.Category(k,true)=="Privacy"))
                     {
-                        string[] p = item.Split('|');
-                        r.Group(p[0], () => new[]{p[1] + "   •   " + Value(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\"+p[0],p[1],null))});
+                        string id=key;
+                        r.Group(ProfileEngine.Label(id,en),()=>new[]{ProfileEngine.Current(id,en)+" → "+ProfileEngine.Target(id,en),ProfileEngine.Detail(id,en)});
                     }
                     break;
                 case "repair": UpdateServices(r); Events(r,"System",false); Events(r,"Application",false); break;
                 case "diagnostics":
                     Hardware(r);
                     Performance(r);
-                    r.Group(T(en,"Активная схема электропитания","Active power plan")+"   ·   "+DateTimeOffset.Now.ToString("T")+"   ·   powercfg",()=>new[] {Capture(SystemFile("powercfg.exe"),"/getactivescheme",15000,Encoding.GetEncoding((int)GetOEMCP()))});
-                    r.Rows(T(en,"Процессор • счётчики производительности","Processor • performance counters"),Cim,
-                        "SELECT Name,ProcessorFrequency,PercentPerformanceLimit,PerformanceLimitFlags FROM Win32_PerfFormattedData_Counters_ProcessorInformation WHERE Name='_Total'",
-                        x=>Value(x["ProcessorFrequency"])+" MHz   •   "+T(en,"Предел производительности: ","Performance limit: ")+Value(x["PercentPerformanceLimit"])+" %   •   Flags: "+Value(x["PerformanceLimitFlags"]));
-                    r.Rows(T(en,"Активные движки GPU • счётчики загрузки","Active GPU engines • utilization counters"),Cim,
-                        "SELECT Name,UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine WHERE UtilizationPercentage>0",x=>Line(x,"Name")+"   •   "+Value(x["UtilizationPercentage"])+" %");
+                    r.Group(T(en,"Игровая диагностика, дисплеи и питание","Gaming diagnostics, displays and power"),()=>new[]{GamingDiagnostics.Read(en,cancellation)});
                     r.Rows(T(en,"Модули памяти • объём и частота","Memory modules • capacity and speed"),Cim,"SELECT DeviceLocator,Capacity,ConfiguredClockSpeed FROM Win32_PhysicalMemory",x => Value(x["DeviceLocator"]) + "   •   " + GiB(x["Capacity"]) + "   •   " + Value(x["ConfiguredClockSpeed"]) + " MHz");
                     r.Rows(T(en,"Температура зон ACPI (по датчикам прошивки)","ACPI thermal zones (firmware sensors)"),@"root\wmi","SELECT InstanceName,CurrentTemperature FROM MSAcpi_ThermalZoneTemperature",x=>Value(x["InstanceName"])+"   •   "+((Convert.ToDouble(x["CurrentTemperature"])/10)-273.15).ToString("N1")+" °C");
                     Problems(r); Events(r,"System",false); Events(r,"Application",false); break;

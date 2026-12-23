@@ -233,11 +233,45 @@ namespace Wsm.Tests
             typeof(Shell).GetField("vendorOffer",Private).SetValue(window,null);
         }
 
+        private static void OptimizationSelection(bool english)
+        {
+            Call("Go","profiles");Pump();var panel=Field<StackPanel>("body");
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Open profile":"Открыть профиль"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(Field<HashSet<string>>("chosen").SetEquals(new[]{"extensions","hidden"}),"Saved profile did not restore its checked settings.");
+            Call("Go","optimization");panel=Field<StackPanel>("body");
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Gaming":"Игры")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            panel=Field<StackPanel>("body");
+            Assert(Field<HashSet<string>>("chosen").SetEquals(ProfileEngine.Preset("Gaming")),"Gaming preset selection is incomplete.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Gaming and display diagnostics":"Диагностика игр и дисплеев")),"Gaming diagnostics action missing.");
+            Assert(Descendants<CheckBox>(panel).Any(c=>Equals(c.Tag,"game-mode")),"Game Mode setting missing.");
+            var power=Descendants<CheckBox>(panel).Where(c=>c.Tag is string&&((string)c.Tag).StartsWith("power-")).ToArray();
+            Assert(power.Length==3,"Three power plan choices missing.");
+            var available=power.Where(c=>c.IsEnabled).ToArray();
+            if(available.Length>=2){available[0].IsChecked=true;available[1].IsChecked=true;Assert(power.Count(c=>c.IsChecked==true)==1,"Power plan choices conflict.");}
+            var previous=new HashSet<string>(Field<HashSet<string>>("chosen"));
+            Call("Go","privacy");panel=Field<StackPanel>("body");
+            var privacy=Descendants<CheckBox>(panel).Where(c=>c.Tag is string).ToArray();
+            Assert(privacy.Length>=3&&privacy.All(c=>ProfileEngine.Category((string)c.Tag,true)=="Privacy"),"Privacy page includes unrelated settings or lacks controls.");
+            var privacyAvailable=privacy.FirstOrDefault(c=>c.IsEnabled);
+            if(privacyAvailable!=null)privacyAvailable.IsChecked=true;
+            Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Privacy selection altered the optimization profile.");
+            Call("Go","software");panel=Field<StackPanel>("body");
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select basic developer tools":"Выбрать базовый набор разработки")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(Field<HashSet<string>>("packages").SetEquals(SoftwareEngine.DeveloperPreset()),"Developer starter package selection failed.");
+            Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Any(c=>Equals(c.Tag,"Rustlang.Rustup")&&c.IsChecked==false),"Optional Rust package missing or preselected.");
+        }
+
         [STAThread]
         public static int Main()
         {
+            string profileData=Path.Combine(Path.GetTempPath(),"WSM-ui-profiles-"+Guid.NewGuid().ToString("N"));
+            var library=typeof(ProfileLibrary).GetField("Data",BindingFlags.Static|BindingFlags.NonPublic);
+            object originalData=library.GetValue(null);
             try
             {
+                library.SetValue(null,profileData);
+                ProfileLibrary.Save("UI fixture",new[]{"extensions","hidden"});
                 DriverCommandIdentities();
                 var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 window = new Shell {
@@ -274,6 +308,7 @@ namespace Wsm.Tests
                     Pump();
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
+                    OptimizationSelection(english);
                     DriverSelection(english);
                     VendorSelection(english);
                     UnifiedDriverSelection(english);
@@ -282,13 +317,17 @@ namespace Wsm.Tests
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, local/WUA/vendor batch selection, source priority, refresh/reset and queue limits, backup and rollback history (no installation).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
                 return 0;
             }
             catch (Exception ex)
             {
                 Console.Error.WriteLine(ex.GetBaseException());
                 return 1;
+            }
+            finally{
+                library.SetValue(null,originalData);
+                if(Directory.Exists(profileData))Directory.Delete(profileData,true);
             }
         }
     }

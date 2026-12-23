@@ -16,49 +16,15 @@ public partial class Shell {
     private bool RenderConfiguration(string page){
         if(page=="software"){Software();return true;}
         if(page=="recovery"){Recovery();return true;}
-        if(page!="tweaks" && page!="optimization" && page!="profiles")return false;
-        Heading(Label(pages.First(p=>p.Id==page)),T("Выберите изменения и проверьте текущие значения перед применением.","Select changes and review current values before applying."));
-        if(page!="tweaks"){
-            var bar=new WrapPanel();body.Children.Add(bar);
-            foreach(var name in new[]{"Gaming","Work","Developer","Balanced"}){
-                var label=name=="Gaming"?T("Игры",name):name=="Work"?T("Работа",name):name=="Developer"?T("Разработка",name):T("Баланс",name);
-                bar.Children.Add(Btn(label,delegate{chosen.Clear();chosen.UnionWith(ProfileEngine.Preset(name));preset=name;Render();},preset==name));
-            }
-        }
-        var blocked=new HashSet<string>();var ops=new WrapPanel();
-        ops.Children.Add(Btn(T("Просмотр изменений","Review changes"),delegate{
-            var keys=Ordered(ProfileEngine.Keys,chosen).Where(k=>!blocked.Contains(k)).ToArray();if(!EnsureSelected(keys))return;
-            bool english=en;string title=T("Применить выбранные настройки?","Apply selected settings?");
-            string details=ProfileEngine.Preview(keys,english);var skipped=chosen.Where(blocked.Contains).ToArray();if(skipped.Length>0)details+="\n\n"+T("Пропущены несовместимые настройки","Skipped incompatible settings")+"\n"+String.Join("\n",skipped.Select(k=>ProfileEngine.Label(k,english)));
-            if(PreviewConfirm(title,details,T("Применить","Apply")))RunAction(title,()=>ProfileEngine.Apply(keys,english));
-        },true));
-        ops.Children.Add(Btn(T("Импорт профиля","Import profile"),delegate{
-            string file=Browse(false,"wsm-profile");if(file==null)return;
-            var keys=ProfileEngine.Import(file);chosen.Clear();chosen.UnionWith(keys);preset="";Render();
-        },false));
-        ops.Children.Add(Btn(T("Сохранить профиль","Save profile"),delegate{
-            var keys=Ordered(ProfileEngine.Keys,chosen);if(!EnsureSelected(keys))return;
-            string file=Browse(true,"wsm-profile");if(file!=null)ProfileEngine.Export(file,keys);
-        },false));body.Children.Add(ops);
-        foreach(string k in ProfileEngine.Keys){
-            string key=k;var s=new StackPanel();
-            var check=new CheckBox{Foreground=Fg,IsChecked=chosen.Contains(key),Content=Txt(ProfileEngine.Label(key,en),16,Fg,true)};
-            check.Checked+=delegate{chosen.Add(key);if(preset!=""){preset="";Render();}};
-            check.Unchecked+=delegate{chosen.Remove(key);if(preset!=""){preset="";Render();}};s.Children.Add(check);
-            var description=Txt(ProfileEngine.Detail(key,en),13,Muted,false);description.Margin=Pad(0,7);s.Children.Add(description);
-            try {s.Children.Add(Txt(T("Сейчас → Цель","Current → Target")+"   "+ProfileEngine.Current(key,en)+" → "+ProfileEngine.Target(key,en),13,Accent,true));}
-            catch(Exception e){blocked.Add(key);check.IsEnabled=false;s.Children.Add(Txt(T("Недоступно","Unavailable")+" · "+e.GetBaseException().Message,13,Muted,false));}
-            var card=Surface(s);body.Children.Add(card);
-            if(key==focusSetting){card.BorderBrush=Accent;focusSetting=null;Dispatcher.BeginInvoke(new Action(()=>card.BringIntoView()));}
-        }
-        return true;
+        if(page!="tweaks"&&page!="optimization"&&page!="profiles"&&page!="privacy")return false;
+        RenderOptimization(page);return true;
     }
     private int AddConfigurationSearch(string text){
         int count=0;
         foreach(string k in ProfileEngine.Keys){
             string key=k,data=key+" "+ProfileEngine.Label(key,true)+" "+ProfileEngine.Label(key,false)+" "+ProfileEngine.Detail(key,en);
             if(data.IndexOf(text,StringComparison.OrdinalIgnoreCase)<0)continue;count++;
-            body.Children.Add(Btn(ProfileEngine.Label(key,en),delegate{focusSetting=key;Go("tweaks");},false));
+            body.Children.Add(Btn(ProfileEngine.Label(key,en),delegate{focusSetting=key;Go(ProfileEngine.Category(key,true)=="Privacy"?"privacy":"tweaks");},false));
         }
         return count;
     }
@@ -114,12 +80,21 @@ public partial class Shell {
     }
     private void Software(){
         Heading(T("Установка программ","Software center"),T("Пакеты из каталога WinGet. Выберите программы и действие.","Packages from the WinGet catalog. Select apps and an action."));
+        var setup=new WrapPanel();
+        setup.Children.Add(Btn(T("Выбрать базовый набор разработки","Select basic developer tools"),delegate{
+            packages.Clear();packages.UnionWith(SoftwareEngine.DeveloperPreset());Render();
+        },false));
+        setup.Children.Add(Btn(T("Проверить среду разработки","Check developer environment"),delegate{
+            bool english=en;RunRead("developer-software",T("Среда разработки","Developer environment"),()=>DeveloperEnvironment.Report(english));
+        },false));
+        setup.Children.Add(Btn(T("Снять все отметки","Clear selection"),delegate{packages.Clear();Render();},false));
+        body.Children.Add(setup);
         var row=new WrapPanel();body.Children.Add(row);
         foreach(string op in new[]{"install","upgrade","uninstall"}){
             string label=op=="install"?T("Установить","Install"):op=="upgrade"?T("Обновить","Upgrade"):T("Удалить","Uninstall");
             row.Children.Add(Btn(label,delegate{
                 string[] ids=Ordered(SoftwareEngine.Ids,packages);if(!EnsureSelected(ids))return;bool english=en;
-                string summary=label+"\n\n"+String.Join("\n",ids)+"\n\n"+T("Для пакетов действуют условия их издателей. Установщик может запросить права администратора.","Publisher terms apply. A package installer may request administrator privileges.");
+                string summary=label+"\n\n"+String.Join("\n",ids.Select(id=>SoftwareEngine.Label(id,english)+"  •  "+id))+"\n\n"+T("Для пакетов действуют условия их издателей. Установщик может запросить права администратора.","Publisher terms apply. A package installer may request administrator privileges.");
                 if(op=="uninstall")summary+="\n"+T("Удаление может затронуть данные программы. Автоматический откат недоступен.","Removal can affect application data. Automatic rollback is unavailable.");
                 if(PreviewConfirm(label,summary,label))RunAction(label,()=>SoftwareEngine.Run(ids,op,english));
             },op=="install"));
@@ -134,11 +109,14 @@ public partial class Shell {
         foreach(var group in SoftwareEngine.Ids.GroupBy(id=>SoftwareEngine.Category(id,en))){
             var card=new StackPanel();card.Children.Add(Txt(group.Key,16,Fg,true));
             foreach(string id in group){
-                var check=new CheckBox{Content=id,Foreground=Fg,Margin=new Thickness(0,9,0,0),IsChecked=packages.Contains(id)};
+                var check=new CheckBox{Tag=id,Content=Txt(SoftwareEngine.Label(id,en),14,Fg,true),Foreground=Fg,Margin=new Thickness(0,9,0,0),IsChecked=packages.Contains(id)};
                 check.Checked+=delegate{packages.Add(id);};check.Unchecked+=delegate{packages.Remove(id);};card.Children.Add(check);
+                string detail=SoftwareEngine.Detail(id,en);
+                card.Children.Add(Txt(id+(String.IsNullOrEmpty(detail)?"":"  ·  "+detail),12,Muted,false));
             }
             body.Children.Add(Surface(card));
         }
+        AddReadStatus();
     }
 }
 }

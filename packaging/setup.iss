@@ -1,7 +1,7 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
 AppName=Windows Setup Manager
-#define WsmVersion "0.1.0-alpha.8"
+#define WsmVersion "0.1.0-alpha.9"
 AppVersion={#WsmVersion}
 VersionInfoVersion=0.1.0.0
 VersionInfoProductTextVersion={#WsmVersion}

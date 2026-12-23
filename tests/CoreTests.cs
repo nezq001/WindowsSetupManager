@@ -60,6 +60,10 @@ internal static class CoreTests
             Reject<InvalidDataException>(()=>SoftwareEngine.Run(new[]{"unknown"},"install",true),"reject unknown package");
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
             Console.WriteLine("Passed "+count+" checks.");
+            ProfileLibraryTests.Run();
+            ProfileOptimizationTests.Run();
+            GamingDiagnosticsTests.Run();
+            DeveloperTests.Run();
             DriverJournalTests.Run();
             UnifiedScanTests.Run();
             MixedDriverTests.Run();

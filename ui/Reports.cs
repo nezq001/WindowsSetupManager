@@ -93,9 +93,11 @@ public partial class Shell {
         filter.TextChanged+=delegate{page=0;redraw();};redraw();
     }
     private void ProfileMatches(){
-        var matches=new List<string>();foreach(string p in new[]{"Gaming","Work","Developer","Balanced"}){
-            try{if(ProfileEngine.Preset(p).All(k=>ProfileEngine.Current(k,en)==ProfileEngine.Target(k,en)))matches.Add(p);}catch(Exception){ }
-        }
+        var state=new Dictionary<string,bool>();
+        foreach(string key in ProfileEngine.Keys)try{state[key]=ProfileEngine.Current(key,en)==ProfileEngine.Target(key,en);}catch(Exception){state[key]=false;}
+        var matches=new List<string>();
+        foreach(string p in new[]{"Gaming","Work","Developer","Balanced"})if(ProfileEngine.Preset(p).All(k=>state[k]))matches.Add(PresetLabel(p));
+        try{foreach(var p in ProfileLibrary.List())if(p.Settings.All(k=>state[k]))matches.Add(p.Name);}catch(Exception){}
         var card=new StackPanel();card.Children.Add(Txt(T("Соответствие профилям","Matching profiles"),16,Fg,true));
         card.Children.Add(Txt(matches.Count>0?String.Join(" · ",matches):T("Полное совпадение с шаблонами не подтверждено.","No full preset match confirmed."),13,Muted,false));
         body.Children.Add(Surface(card));

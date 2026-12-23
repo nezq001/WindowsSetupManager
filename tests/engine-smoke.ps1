@@ -36,8 +36,8 @@ class ReadOnlyProbe {
     }
 }
 "@ | Set-Content -LiteralPath $source -Encoding UTF8
-    $files = (Get-ChildItem -LiteralPath (Join-Path $project engine) -Filter '*.cs').FullName
-    & $compiler /nologo /platform:x64 "/out:$binary" /r:System.Management.dll /r:Microsoft.CSharp.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll $files (Join-Path $project "core\ReleaseEngine.cs") $source
+    $files = @(Get-ChildItem (Join-Path $project 'engine\*.cs'),(Join-Path $project 'core\*.cs') | ForEach-Object FullName)
+    & $compiler /nologo /platform:x64 "/out:$binary" /r:System.Management.dll /r:Microsoft.CSharp.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll $files $source
     if ($LASTEXITCODE -ne 0) { throw "Compiler exit code $LASTEXITCODE" }
     & $binary
     if ($LASTEXITCODE -ne 0) { throw "Probe exit code $LASTEXITCODE" }
