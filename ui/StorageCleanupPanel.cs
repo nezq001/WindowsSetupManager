@@ -17,6 +17,8 @@ namespace Wsm
         private CancellationTokenSource cleanupScan;
         private StorageCleanupScanProgress cleanupLatestProgress;
         private TextBlock cleanupScanProgressText;
+        private Task<StorageCleanupHistoryItem[]> cleanupHistoryRead;
+        private CancellationTokenSource cleanupHistoryCancellation;
         private string cleanupReleaseReviewPath;
         private string cleanupScanNote;
         private DateTime cleanupScannedAt;
@@ -117,7 +119,6 @@ namespace Wsm
 
             var history = new StackPanel();
             history.Children.Add(Txt(T("История очисток и восстановление", "Cleanup history and restore"), 18, Fg, true));
-            history.Children.Add(Txt(T("Чтение журнала…", "Reading journal…"), 13, Muted, false));
             body.Children.Add(Surface(history));
             LoadCleanupHistory(revision, history);
 
@@ -419,11 +420,53 @@ namespace Wsm
 
         private async void LoadCleanupHistory(int token, StackPanel history)
         {
+            if (cleanupHistoryRead == null)
+            {
+                cleanupHistoryCancellation = new CancellationTokenSource();
+                var cancellationToken = cleanupHistoryCancellation.Token;
+                cleanupHistoryRead = Task.Run(() => StorageCleanup.History(cancellationToken));
+            }
+
+            var read = cleanupHistoryRead;
+            var source = cleanupHistoryCancellation;
+            var cancelToken = source.Token;
+            if (history.Children.Count > 1) history.Children.RemoveRange(1, history.Children.Count - 1);
+            var status = Txt(cancelToken.IsCancellationRequested ?
+                T("Отмена чтения журнала…", "Cancelling history read…") :
+                T("Чтение журнала…", "Reading journal…"), 13, Muted, false);
+            history.Children.Add(status);
+            if (BrandDesign.Motion) history.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, Foreground = Accent });
+            Button stop = null;
+            stop = Btn(T("Отменить чтение журнала", "Cancel history read"), delegate
+            {
+                if (cleanupHistoryRead != read || read.IsCompleted) return;
+                source.Cancel();
+                status.Text = T("Отмена чтения журнала…", "Cancelling history read…");
+                stop.IsEnabled = false;
+            }, false);
+            stop.IsEnabled = !cancelToken.IsCancellationRequested && !read.IsCompleted;
+            stop.HorizontalAlignment = HorizontalAlignment.Left;
+            stop.Margin = new Thickness(0, 8, 7, 7);
+            history.Children.Add(stop);
+            UpdateStatus();
+
+            Action showRefresh = delegate
+            {
+                if (history.Children.Count > 1) history.Children.RemoveRange(1, history.Children.Count - 1);
+                var refresh = Btn(T("Обновить журнал", "Refresh history"), delegate
+                {
+                    if (!closed && token == revision) LoadCleanupHistory(token, history);
+                }, false);
+                refresh.HorizontalAlignment = HorizontalAlignment.Left;
+                refresh.Margin = new Thickness(0, 8, 7, 7);
+                history.Children.Add(refresh);
+            };
             try
             {
-                var items = await Task.Run(() => StorageCleanup.History());
+                var items = await read;
+                cancelToken.ThrowIfCancellationRequested();
                 if (closed || revision != token) return;
-                history.Children.RemoveAt(1);
+                showRefresh();
                 if (items.Length == 0)
                 {
                     history.Children.Add(Txt(T("Очисток ещё не было.", "No cleanups recorded."), 13, Muted, false));
@@ -438,7 +481,7 @@ namespace Wsm
                 AutomationProperties.SetName(picker, T("Сеанс очистки", "Cleanup session"));
                 foreach (var session in sessions)
                     picker.Items.Add(new ComboBoxItem { Content = session.Max(item => item.CreatedUtc).ToLocalTime().ToString("g") +
-                        "  ·  " + session.Count() + "  ·  " + (session.Key??T("Архив без журнала","Archive without journal")), Tag = session.ToArray() });
+                        "  ·  " + session.Count() + "  ·  " + (session.Key??T("Непроверенные записи","Unverified records")), Tag = session.ToArray() });
                 history.Children.Add(picker);
                 var entries = new StackPanel();
                 history.Children.Add(entries);
@@ -449,11 +492,27 @@ namespace Wsm
                 };
                 picker.SelectedIndex = 0;
             }
+            catch (OperationCanceledException)
+            {
+                if (closed || revision != token) return;
+                showRefresh();
+                history.Children.Add(Txt(T("Чтение журнала отменено.", "History read cancelled."), 13, Muted, false));
+            }
             catch (Exception error)
             {
                 if (closed || revision != token) return;
-                if (history.Children.Count > 1) history.Children.RemoveRange(1, history.Children.Count - 1);
+                showRefresh();
                 history.Children.Add(Txt(T("Журнал недоступен. ", "Journal unavailable. ") + error.GetBaseException().Message, 13, Muted, false));
+            }
+            finally
+            {
+                if (cleanupHistoryRead == read)
+                {
+                    cleanupHistoryRead = null;
+                    cleanupHistoryCancellation = null;
+                    source.Dispose();
+                }
+                if (!closed) UpdateStatus();
             }
         }
 
@@ -461,7 +520,7 @@ namespace Wsm
         {
             const int pageSize = 8;
             int page = 0;
-            var restorable = items.Where(item => item.CanRestore).ToArray();
+            var restorable = items.Where(item => item.CanRestore && item.State != "BackupUnavailable").ToArray();
             panel.Children.Add(Txt(String.Format(T("Доступно для восстановления: {0} из {1}", "Available to restore: {0} of {1}"), restorable.Length, items.Length), 13, Accent, true));
             var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             panel.Children.Add(tools);
@@ -496,7 +555,7 @@ namespace Wsm
                             + CleanupSize(item.BackupBytes), 12, Muted, false));
                     }
                     if (!String.IsNullOrEmpty(item.Message)) row.Children.Add(Txt(item.Message, 12, Muted, false));
-                    if (item.CanRestore)
+                    if (item.CanRestore && item.State != "BackupUnavailable")
                     {
                         var restore = Btn(T("Восстановить…", "Restore…"), () => ConfirmCleanupRestore(new[] { item }), false);
                         restore.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
@@ -504,7 +563,7 @@ namespace Wsm
                         restore.Margin = new Thickness(0, 4, 0, 0);
                         row.Children.Add(restore);
                     }
-                    if (item.CanReviewRelease)
+                    if (item.CanReviewRelease && (item.State == "Restored" || item.State == "ReleasePending"))
                     {
                         var release = Btn(T("Удалить архив восстановления…", "Release restored backup…"), () => ReviewCleanupBackupRelease(item), false);
                         release.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
@@ -523,7 +582,8 @@ namespace Wsm
 
         private void ConfirmCleanupRestore(StorageCleanupHistoryItem[] items)
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || items.Length == 0) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || items.Length == 0 ||
+                items.Any(item => !item.CanRestore || item.State == "BackupUnavailable")) return;
             var detail = new StringBuilder();
             detail.AppendLine(T("Восстановление вернёт файлы по исходным путям, если пути и резервные копии пройдут проверку. Существующие файлы не будут перезаписаны.",
                 "Restore returns files to their original paths after validating the paths and backups. Existing files will never be overwritten."));
@@ -562,7 +622,8 @@ namespace Wsm
 
         private async void ReviewCleanupBackupRelease(StorageCleanupHistoryItem item)
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || !item.CanReviewRelease) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || !item.CanReviewRelease ||
+                (item.State != "Restored" && item.State != "ReleasePending")) return;
             cleanupReleaseReviewPath = item.BackupPath ?? item.Path ?? String.Empty;
             Render();
             scroll.ScrollToTop();

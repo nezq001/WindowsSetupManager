@@ -57,6 +57,56 @@ internal static class StorageCleanupTests
         internal readonly List<StorageCleanupScanProgress> Reports = new List<StorageCleanupScanProgress>();
         public void Report(StorageCleanupScanProgress report) { Reports.Add(report); }
     }
+    private static bool NoRecoveryActions(StorageCleanupHistoryItem item)
+    {
+        return !item.CanRestore && !item.CanReviewRelease && !item.CanReleaseBackup && item.Review == null &&
+            item.ArchiveReleasedBytes == 0;
+    }
+    private static void TestHistoryCancellation(string scope, string backupDirectory)
+    {
+        var before = Directory.GetFiles(backupDirectory).OrderBy(p => p).Select(path =>
+            new { Path = path, Bytes = File.ReadAllBytes(path) }).ToArray();
+        using (var cancel = new CancellationTokenSource())
+        {
+            cancel.Cancel();
+            try { StorageCleanup.History(scope, cancel.Token); throw new InvalidOperationException("Cancelled history returned."); }
+            catch (OperationCanceledException) { Check(true, "history pre-cancellation"); }
+        }
+        string sid;
+        using (var identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
+        using (var held = new Mutex(false, @"Global\Winquora-Cleanup-" + sid))
+        using (var cancel = new CancellationTokenSource())
+        using (var started = new ManualResetEvent(false))
+        using (var finished = new ManualResetEvent(false))
+        {
+            Check(held.WaitOne(3000), "history contention fixture lock");
+            Exception error = null;
+            var worker = new Thread(() =>
+            {
+                started.Set();
+                try { StorageCleanup.History(scope, cancel.Token); }
+                catch (Exception e) { error = e; }
+                finally { finished.Set(); }
+            }) { IsBackground = true };
+            try
+            {
+                worker.Start();
+                Check(started.WaitOne(1000) && SpinWait.SpinUntil(
+                    () => (worker.ThreadState & ThreadState.WaitSleepJoin) != 0, 1000) && !finished.WaitOne(0),
+                    "history started and waiting on held process lock");
+                cancel.Cancel();
+                Check(finished.WaitOne(1000) && error is OperationCanceledException, "history mid-operation cancellation interrupts lock wait");
+            }
+            finally
+            {
+                cancel.Cancel();
+                held.ReleaseMutex();
+                if (worker.IsAlive) worker.Join(3000);
+            }
+        }
+        Check(Directory.GetFiles(backupDirectory).OrderBy(p => p).SequenceEqual(before.Select(p => p.Path)) &&
+            before.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)), "cancelled history did not modify backup evidence");
+    }
     internal static void Run()
     {
         string scope = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cleanup-fixture-" + Guid.NewGuid().ToString("N"));
@@ -74,6 +124,13 @@ internal static class StorageCleanupTests
         string thumbnails = Path.Combine(scope, "Microsoft", "Windows", "Explorer"), thumbnailNested = Path.Combine(thumbnails, "nested");
         try
         {
+            string invalidApp=Directory.CreateDirectory(Path.Combine(scope,"WindowsSetupManager")).FullName;
+            string invalidRoot=Path.Combine(invalidApp,"CleanupBackups");File.WriteAllText(invalidRoot,"fixture entry instead of directory");
+            try{
+                StorageCleanup.History(scope);
+                throw new InvalidOperationException("Invalid backup directory was reported as empty history.");
+            }catch(IOException error){Check(error.Message.Contains("ordinary directory"),"invalid backup root is unavailable rather than empty");}
+            finally{File.Delete(invalidRoot);Directory.Delete(invalidApp);}
             foreach (string path in new[] { eligible, sibling, stale, linked, protectedPath })
             {
                 File.WriteAllText(path, new string('x', 16384));
@@ -316,6 +373,44 @@ internal static class StorageCleanupTests
                 File.GetLastWriteTimeUtc(thumbnail).ToFileTimeUtc() == thumbnailHistory.Identity.Modified,
                 "selected thumbnail database restored with original content and metadata");
             Check(File.ReadAllText(sentinel) == new string('s', 16384), "outside reparse target remains intact");
+            string historyRoot = thumbnailPreview.BackupDirectory;
+            string withArchiveId = Guid.NewGuid().ToString("N"), withoutArchiveId = Guid.NewGuid().ToString("N"),
+                lockedJournalId = Guid.NewGuid().ToString("N"), orphanId = Guid.NewGuid().ToString("N");
+            string corruptJournal = Path.Combine(historyRoot, withArchiveId + ".json");
+            string invalidArchive = Path.Combine(historyRoot, withArchiveId + ".gz");
+            string missingArchiveJournal = Path.Combine(historyRoot, withoutArchiveId + ".json");
+            string lockedJournal = Path.Combine(historyRoot, lockedJournalId + ".json");
+            string orphan = Path.Combine(historyRoot, orphanId + ".gz");
+            File.WriteAllText(corruptJournal, "{invalid json " + sentinel);
+            File.WriteAllBytes(invalidArchive, new byte[] { 15, 25, 35 });
+            // This otherwise plausible journal points outside the allowlist.
+            // The unavailable record must never expose the supplied path.
+            var untrusted = new StorageCleanupHistoryItem { ItemId = withoutArchiveId, SessionId = thumbnailHistory.SessionId,
+                Path = sentinel, BackupPath = sentinel, Category = "Thumbnail", State = "BackupReady",
+                Hash = thumbnailHistory.Hash, BackupHash = thumbnailHistory.BackupHash, SizeBytes = thumbnailHistory.SizeBytes,
+                BackupBytes = thumbnailHistory.BackupBytes, Identity = thumbnailHistory.Identity, Message = sentinel };
+            File.WriteAllText(missingArchiveJournal, new JavaScriptSerializer().Serialize(untrusted));
+            File.WriteAllText(lockedJournal, "journal held exclusively");
+            File.WriteAllBytes(orphan, new byte[] { 1, 2, 3, 4 });
+            StorageCleanupHistoryItem[] damagedHistory;
+            using (var locked = new FileStream(lockedJournal, FileMode.Open, FileAccess.Read, FileShare.None))
+                damagedHistory = StorageCleanup.History(scope, CancellationToken.None);
+            var corruptRow = damagedHistory.Single(i => i.ItemId == withArchiveId);
+            Check(corruptRow.State == "Uncertain" && corruptRow.ArchivePresent && corruptRow.BackupBytes == 3 &&
+                corruptRow.Path == corruptJournal && corruptRow.BackupPath == invalidArchive && NoRecoveryActions(corruptRow),
+                "corrupt known journal remains visible without duplicate orphan or recovery actions");
+            var missing = damagedHistory.Single(i => i.ItemId == withoutArchiveId);
+            Check(missing.State == "BackupUnavailable" && !missing.ArchivePresent &&
+                missing.Path == missingArchiveJournal && missing.BackupPath == Path.Combine(historyRoot, withoutArchiveId + ".gz") &&
+                missing.Message.IndexOf(sentinel, StringComparison.OrdinalIgnoreCase) < 0 && NoRecoveryActions(missing),
+                "invalid journal without archive exposes only private backup paths");
+            var unreadable = damagedHistory.Single(i => i.ItemId == lockedJournalId);
+            Check(unreadable.State == "BackupUnavailable" && !unreadable.ArchivePresent &&
+                unreadable.Path == lockedJournal && NoRecoveryActions(unreadable), "unreadable locked journal remains visible and unavailable");
+            var orphanRow = damagedHistory.Single(i => i.ItemId == orphanId);
+            Check(orphanRow.State == "Uncertain" && orphanRow.ArchivePresent && orphanRow.Path == orphan &&
+                NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
+            TestHistoryCancellation(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

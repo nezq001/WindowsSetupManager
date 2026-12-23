@@ -70,7 +70,7 @@ public partial class Shell : Window {
         Build();
         SizeChanged+=delegate{UpdateNavigationWidth();};
         Activated+=delegate{UpdateStatus();};Deactivated+=delegate{UpdateStatus();};
-        Closed+=delegate{closed=true;CancelHomeAssessment();if(serviceReadCancellation!=null)serviceReadCancellation.Cancel();if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();foreach(var c in cancellation.Values)c.Cancel();};
+        Closed+=delegate{closed=true;CancelHomeAssessment();if(serviceReadCancellation!=null)serviceReadCancellation.Cancel();if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();if(fileSystemCheckCancellation!=null)fileSystemCheckCancellation.Cancel();foreach(var c in cancellation.Values)c.Cancel();};
         PreviewKeyDown+=delegate(object s,KeyEventArgs e){
             if(e.Key==Key.K && Keyboard.Modifiers==ModifierKeys.Control){search.Focus();search.SelectAll();e.Handled=true;}
             if(e.Key==Key.Escape && search.IsKeyboardFocusWithin){search.Clear();e.Handled=true;}
@@ -136,7 +136,8 @@ public partial class Shell : Window {
     private void UpdateStatus(){
         if(statusText==null||progress==null)return;
         bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
-            (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||busy;
+            (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
+            (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||fileSystemCheckCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;

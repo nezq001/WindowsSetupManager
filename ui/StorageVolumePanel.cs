@@ -56,6 +56,7 @@ namespace Wsm
                         if(volume.AvailableBytes<volume.FreeBytes)row.Children.Add(Txt(T("Свободно на томе ","Free on volume ")+CleanupSize(volume.FreeBytes.Value)+
                             "  ·  "+T("место для текущего пользователя ограничено квотой","available space for the current user is limited"),12,Muted,false));
                     }else row.Children.Add(Txt(T("Размер недоступен","Size unavailable")+(String.IsNullOrEmpty(volume.Error)?"":" · "+volume.Error),13,Muted,false));
+                    AddReadOnlyFileSystemCheck(row,volume);
                     rows.Children.Add(new Border{Child=row,Width=296,Background=Bg,BorderBrush=Line,BorderThickness=new Thickness(1),
                         CornerRadius=new CornerRadius(6),Padding=new Thickness(10),Margin=new Thickness(0,6,8,4)});
                 }

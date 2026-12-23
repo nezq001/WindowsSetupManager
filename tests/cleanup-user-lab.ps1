@@ -1,4 +1,5 @@
 # Run the public cleanup API only in a freshly created, disposable standard-user profile on a hosted Windows runner.
+param([switch]$BlockNetwork)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -17,6 +18,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Elevated cleanup permission gate test failed' 
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { throw 'Fixture account already exists' }
 $password = ConvertTo-SecureString ('aA9!' + [Guid]::NewGuid().ToString('N') + '!') -AsPlainText -Force
 $account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winquora standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)
+$ruleName = 'Winquora-Cleanup-Fixture-Block-' + $id
+$createdRule = $false
 try {
     $users = Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]'S-1-5-32-545')
     if (-not (Get-LocalGroupMember -Group $users | Where-Object { $_.SID -eq $account.SID })) { Add-LocalGroupMember -Group $users -Member $account }
@@ -32,6 +35,18 @@ try {
         $fileAcl = Get-Acl -LiteralPath $file
         $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($account.SID,[System.Security.AccessControl.FileSystemRights]::ReadAndExecute,[System.Security.AccessControl.AccessControlType]::Allow))
         Set-Acl -LiteralPath $file -AclObject $fileAcl
+    }
+    if ($BlockNetwork) {
+        if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) { throw 'Unexpected existing fixture firewall rule' }
+        New-NetFirewallRule -Name $ruleName -DisplayName 'Disposable Winquora cleanup fixture outbound block' `
+            -Program $runner -Direction Outbound -Action Block -Enabled True -Profile Any | Out-Null
+        $createdRule = $true
+        $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $ruleName
+        $application = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule
+        if ($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Outbound' -or $rule.Action -ne 'Block' -or $application.Program -ine $runner) {
+            throw 'Active fixture-only outbound rule did not match the requested policy'
+        }
+        Write-Output 'PASS: outbound block rule verified for the standard-user cleanup fixture executable.'
     }
     $start = [System.Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $runner
@@ -61,6 +76,6 @@ try {
         }
     } finally { $process.Dispose() }
 } finally {
-    Remove-LocalUser -SID $account.SID
-    $password.Dispose()
+    try { if ($createdRule) { Remove-NetFirewallRule -Name $ruleName } }
+    finally { Remove-LocalUser -SID $account.SID; $password.Dispose() }
 }

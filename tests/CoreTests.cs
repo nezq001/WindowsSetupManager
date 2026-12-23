@@ -23,6 +23,9 @@ internal static class CoreTests
         var keyPath=ProfileEngine.TestPrefix+@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         try {
             Check(ProfileEngine.History(true)=="No changes recorded."&&ProfileEngine.UndoableKeys().Length==0&&!Directory.Exists(ProfileEngine.Data),"empty recovery history does not create a data directory");
+            File.WriteAllText(ProfileEngine.Data,"fixture entry instead of directory");
+            try{Reject<IOException>(()=>ProfileEngine.History(true),"invalid profile history root is unavailable rather than empty");}
+            finally{File.Delete(ProfileEngine.Data);}
             Directory.CreateDirectory(ProfileEngine.Data);
             string historyLock=Path.Combine(ProfileEngine.Data,"operations.lock");
             Check(ProfileEngine.History(true)=="No changes recorded."&&ProfileEngine.UndoableKeys().Length==0&&!File.Exists(historyLock),"empty existing recovery folder does not create a lock");
@@ -76,6 +79,7 @@ internal static class CoreTests
             StorageCleanupTests.Run();
             StorageVolumeTests.Run();
             LargeFileAnalyzerTests.Run();
+            FileSystemCheckTests.Run();
             RecoveryOverviewTests.Run();
             DriverJournalTests.Run();
             UnifiedScanTests.Run();

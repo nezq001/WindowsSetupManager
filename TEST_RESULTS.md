@@ -95,3 +95,8 @@ First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupM
 ### Alpha.13 repeated hosted regression
 
 Independent [maintenance stress campaign 51458897705](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705), based on the alpha.13 source, passed 20 consecutive isolated core suites. Each produced 470 PASS assertions (9,400 across all repeats), averaging 2.15 seconds per suite. All 20 published log files were downloaded and their PASS counts verified. The hosted file and directory symbolic-link tests ran without skips. No additional release was published by the stress workflow.
+
+## 0.1.0-alpha.14 — local candidate verification
+
+- Integrated core and driver broker tests emitted 539 PASS lines, with two locally skipped symbolic link fixtures requiring privilege. All 17 UI pages and 12 read-only engine reports passed. Installer compilation and separate portable archive retry passed.
+- History cancellation, corrupt journal visibility and unavailable profile/cleanup roots are covered by isolated fixtures. New filesystem checks use injected process/volume observations; actual CHKDSK is reserved for the guarded hosted lab.

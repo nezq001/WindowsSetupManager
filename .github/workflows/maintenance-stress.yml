@@ -27,6 +27,9 @@ jobs:
         env:
           WINQUORA_STRESS_ITERATIONS: ${{ inputs.iterations }}
         run: ./tests/maintenance-stress.ps1 -Iterations ([int]$env:WINQUORA_STRESS_ITERATIONS)
+      - name: Repeat public cleanup lab with fixture-only outbound networking blocked
+        shell: powershell
+        run: ./tests/cleanup-user-lab.ps1 -BlockNetwork
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

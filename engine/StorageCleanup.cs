@@ -140,6 +140,7 @@ namespace Wsm
         public static StorageCleanupResult Apply(StorageCleanupPreview preview, IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel)
         { RequireNormalUser(); return Apply(LocalDirectory, preview, selected, cancel); }
         public static StorageCleanupHistoryItem[] History() { return History(LocalDirectory); }
+        public static StorageCleanupHistoryItem[] History(CancellationToken cancel) { return History(LocalDirectory, cancel); }
         public static StorageCleanupHistoryItem Restore(StorageCleanupHistoryItem item) { RequireNormalUser(); return Restore(LocalDirectory, item); }
         public static StorageCleanupHistoryItem ReleaseRestoredBackup(StorageCleanupHistoryItem reviewed)
         { RequireNormalUser(); return ReleaseRestoredBackup(LocalDirectory, reviewed); }
@@ -372,44 +373,117 @@ namespace Wsm
             }
         }
         internal static StorageCleanupHistoryItem[] History(string scope)
+        { return History(scope, CancellationToken.None); }
+        internal static StorageCleanupHistoryItem[] History(string scope, CancellationToken cancel)
         {
-            if (!Directory.Exists(BackupRoot(scope))) return new StorageCleanupHistoryItem[0];
-            lock (MutationLock)
-            using (var processLock = new ProcessGuard())
-            using (var guard = new DirectoryGuard(BackupRoot(scope)))
+            cancel.ThrowIfCancellationRequested();
+            string root = BackupRoot(scope);
+            try
             {
-                VerifyPrivateBackup(scope);
-                var items = new List<StorageCleanupHistoryItem>();
-                foreach (string path in Directory.EnumerateFiles(BackupRoot(scope), "*.json"))
-                {
-                    try
-                    {
-                        var item = ReadJournal(scope, path);
-                        Reconcile(scope, item);
-                        items.Add(item);
-                    }
-                    catch (Exception e) { if (!Expected(e)) throw; }
-                }
-                var known = new HashSet<string>(items.Select(i => i.ItemId), StringComparer.OrdinalIgnoreCase);
-                foreach (string archive in Directory.EnumerateFiles(BackupRoot(scope), "*.gz"))
-                {
-                    string id = Path.GetFileNameWithoutExtension(archive);
-                    if (!ValidId(id) || known.Contains(id)) continue;
-                    try
-                    {
-                        using (var handle = OpenOrdinary(archive, Read, ShareRead))
-                        {
-                            var info = Inspect(handle, archive);
-                            items.Add(new StorageCleanupHistoryItem { ItemId = id, Path = archive, BackupPath = archive,
-                                BackupBytes = info.Size, CreatedUtc = DateTime.FromFileTimeUtc(info.Created), State = "Uncertain",
-                                ArchivePresent = true,
-                                Message = "Archive has no readable completed journal. Original path cannot be verified." });
-                        }
-                    }
-                    catch (Exception e) { if (!Expected(e)) throw; }
-                }
-                return items.OrderByDescending(i => i.CreatedUtc).ToArray();
+                var attributes=File.GetAttributes(root);
+                if((attributes&FileAttributes.Directory)==0||(attributes&FileAttributes.ReparsePoint)!=0)
+                    throw new IOException("Cleanup backup directory is not an ordinary directory.");
             }
+            catch(FileNotFoundException){cancel.ThrowIfCancellationRequested();return new StorageCleanupHistoryItem[0];}
+            catch(DirectoryNotFoundException){cancel.ThrowIfCancellationRequested();return new StorageCleanupHistoryItem[0];}
+            // History is read-only, but shares the mutation locks to observe a
+            // coherent journal. A superseded UI request need not wait for cleanup.
+            cancel.ThrowIfCancellationRequested();
+            while (!Monitor.TryEnter(MutationLock, 50)) cancel.ThrowIfCancellationRequested();
+            try
+            {
+                cancel.ThrowIfCancellationRequested();
+                using (var processLock = new ProcessGuard(cancel))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    using (var guard = new DirectoryGuard(root))
+                    {
+                        VerifyPrivateBackup(scope);
+                        var items = new List<StorageCleanupHistoryItem>();
+                        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        cancel.ThrowIfCancellationRequested();
+                        foreach (string path in Directory.EnumerateFileSystemEntries(root, "*.json"))
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            string id = Path.GetFileNameWithoutExtension(path);
+                            if (!String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase) ||
+                                !ValidId(id) || !known.Add(id)) continue;
+                            try
+                            {
+                                var item = ReadJournal(scope, path);
+                                Reconcile(scope, item, cancel);
+                                items.Add(item);
+                            }
+                            catch (Exception e)
+                            {
+                                if (!Expected(e) && !(e is FormatException) && !(e is OverflowException) && !(e is InvalidCastException)) throw;
+                                cancel.ThrowIfCancellationRequested();
+                                items.Add(UnavailableHistoryItem(scope, id, path));
+                            }
+                        }
+                        cancel.ThrowIfCancellationRequested();
+                        foreach (string archive in Directory.EnumerateFileSystemEntries(root, "*.gz"))
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            string id = Path.GetFileNameWithoutExtension(archive);
+                            if (!String.Equals(Path.GetExtension(archive), ".gz", StringComparison.OrdinalIgnoreCase) ||
+                                !ValidId(id) || !known.Add(id)) continue;
+                            items.Add(UnavailableHistoryItem(scope, id, null));
+                        }
+                        cancel.ThrowIfCancellationRequested();
+                        var ordered = items.OrderByDescending(i => i.CreatedUtc).ToArray();
+                        cancel.ThrowIfCancellationRequested();
+                        return ordered;
+                    }
+                }
+            }
+            finally { Monitor.Exit(MutationLock); }
+        }
+        private static StorageCleanupHistoryItem UnavailableHistoryItem(string scope, string id, string journal)
+        {
+            // Never copy fields, exception details or paths from an unreadable
+            // journal. Only use the enumerated GUID and private backup directory.
+            var item = new StorageCleanupHistoryItem { ItemId = id, Category = "Unknown", State = "Uncertain",
+                Message = journal == null ? "Archive has no readable completed journal. Original path cannot be verified." :
+                    "Cleanup journal is unreadable or invalid. Original path cannot be verified." };
+            item.BackupPath = ArchivePath(scope, item);
+            item.Path = journal ?? item.BackupPath;
+            try
+            {
+                item.ArchivePresent = PathPresent(item.BackupPath);
+                if (!item.ArchivePresent) item.State = "BackupUnavailable";
+            }
+            catch (Exception e) { if (!Expected(e)) throw; }
+            if (item.ArchivePresent)
+            {
+                try
+                {
+                    using (var handle = OpenOrdinary(item.BackupPath, Read, ShareRead))
+                    using (var stream = new FileStream(handle, FileAccess.Read))
+                    {
+                        var info = Inspect(handle, item.BackupPath);
+                        PrivateFileSecurity(stream);
+                        item.BackupBytes = info.Size;
+                        item.CreatedUtc = DateTime.FromFileTimeUtc(info.Created);
+                    }
+                }
+                catch (Exception e) { if (!Expected(e)) throw; }
+            }
+            if (item.CreatedUtc == DateTime.MinValue && journal != null)
+            {
+                try
+                {
+                    using (var handle = OpenOrdinary(journal, Read, ShareRead))
+                    using (var stream = new FileStream(handle, FileAccess.Read))
+                    {
+                        var info = Inspect(handle, journal);
+                        PrivateFileSecurity(stream);
+                        item.CreatedUtc = DateTime.FromFileTimeUtc(info.Created);
+                    }
+                }
+                catch (Exception e) { if (!Expected(e)) throw; }
+            }
+            return item;
         }
         internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested)
         {
@@ -475,7 +549,10 @@ namespace Wsm
             }
         }
         private static void Reconcile(string scope, StorageCleanupHistoryItem item)
+        { Reconcile(scope, item, CancellationToken.None); }
+        private static void Reconcile(string scope, StorageCleanupHistoryItem item, CancellationToken cancel)
         {
+            cancel.ThrowIfCancellationRequested();
             item.CanRestore = false;
             item.CanReviewRelease = false;
             item.CanReleaseBackup = false;
@@ -484,14 +561,19 @@ namespace Wsm
             try
             {
                 item.ArchivePresent = PathPresent(item.BackupPath);
-                if (MarkerExists(scope, item, "restored")) { ReconcileRestored(scope, item); return; }
+                if (MarkerExists(scope, item, "restored"))
+                {
+                    ReconcileRestored(scope, item);
+                    cancel.ThrowIfCancellationRequested();
+                    return;
+                }
                 using (var archive = OpenArchive(item))
                     if (archive.Length != item.BackupBytes) throw new IOException("Backup size changed.");
                 using (var guard = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                 {
                     if (PathPresent(item.Path))
                     {
-                        if (OriginalMatches(item))
+                        if (OriginalMatches(item, cancel))
                         {
                             item.State = MarkerExists(scope, item, "removed") ? "Restored" : "BackupReady";
                             item.CanRestore = item.State != "Restored";
@@ -510,6 +592,7 @@ namespace Wsm
                 if (!Expected(e)) throw;
                 item.State = "Conflict"; item.Message = e.Message;
             }
+            cancel.ThrowIfCancellationRequested();
         }
         private static bool ReviewedJournalMatches(StorageCleanupHistoryItem item, StorageCleanupHistoryItem reviewed)
         {
@@ -781,7 +864,10 @@ namespace Wsm
         private static bool ValidHash(string hash)
         { return hash != null && hash.Length == 64 && hash.All(c => c >= '0' && c <= '9' || c >= 'A' && c <= 'F'); }
         private static bool OriginalMatches(StorageCleanupHistoryItem item)
+        { return OriginalMatches(item, CancellationToken.None); }
+        private static bool OriginalMatches(StorageCleanupHistoryItem item, CancellationToken cancel)
         {
+            cancel.ThrowIfCancellationRequested();
             try
             {
                 using (SafeFileHandle handle = OpenOrdinary(item.Path, Read, ShareRead))
@@ -790,7 +876,7 @@ namespace Wsm
                     if (identity.Size != item.SizeBytes || identity.Created != item.Identity.Created ||
                         identity.Modified != item.Identity.Modified || identity.Attributes != item.Identity.Attributes) return false;
                     using (var stream = new FileStream(handle, FileAccess.Read))
-                        return SourceSecurity(stream) == item.Identity.SecurityDescriptor && HashStream(stream, item.SizeBytes, CancellationToken.None) == item.Hash;
+                        return SourceSecurity(stream) == item.Identity.SecurityDescriptor && HashStream(stream, item.SizeBytes, cancel) == item.Hash;
                 }
             }
             catch (Exception e) { if (!Expected(e)) throw; return false; }
@@ -812,6 +898,7 @@ namespace Wsm
         }
         private static string HashStream(Stream source, long length, CancellationToken cancel)
         {
+            cancel.ThrowIfCancellationRequested();
             using (var sha = SHA256.Create())
             {
                 var buffer = new byte[65536];
@@ -824,6 +911,7 @@ namespace Wsm
                     if (count > length) throw new IOException("Unexpected file size.");
                     sha.TransformBlock(buffer, 0, read, buffer, 0);
                 }
+                cancel.ThrowIfCancellationRequested();
                 if (count != length) throw new IOException("Unexpected file size.");
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 return BitConverter.ToString(sha.Hash).Replace("-", "");
@@ -940,7 +1028,7 @@ namespace Wsm
             }
             return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
-        private static bool ValidId(string id) { Guid parsed; return Guid.TryParseExact(id, "N", out parsed) && parsed != Guid.Empty; }
+        private static bool ValidId(string id) { Guid parsed; return id != null && id.Length == 32 && Guid.TryParseExact(id, "N", out parsed) && parsed != Guid.Empty; }
         private static string ArchivePath(string scope, StorageCleanupHistoryItem item) { return Path.Combine(BackupRoot(scope), item.ItemId + ".gz"); }
         private static string JournalPath(string scope, StorageCleanupHistoryItem item) { return Path.Combine(BackupRoot(scope), item.ItemId + ".json"); }
         private static string MarkerPath(string scope, StorageCleanupHistoryItem item, string state) { return Path.Combine(BackupRoot(scope), item.ItemId + "." + state); }
@@ -978,6 +1066,9 @@ namespace Wsm
                 throw new IOException("Invalid cleanup journal.");
             EnsureAllowed(scope, item.Path, item.Category);
             item.BackupPath = ArchivePath(scope, item);
+            item.Message = "";
+            item.FreeBytesBefore = -1;
+            item.FreeBytesAfter = -1;
             return item;
         }
         private static void WriteMarker(string scope, StorageCleanupHistoryItem item, string state)
@@ -1020,14 +1111,23 @@ namespace Wsm
         private sealed class ProcessGuard : IDisposable
         {
             private readonly Mutex mutex;
-            internal ProcessGuard()
+            internal ProcessGuard() : this(CancellationToken.None) { }
+            internal ProcessGuard(CancellationToken cancel)
             {
+                cancel.ThrowIfCancellationRequested();
                 string sid;
                 using (var identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
                 mutex = new Mutex(false, @"Global\Winquora-Cleanup-" + sid);
                 try
                 {
-                    if (!mutex.WaitOne(2000)) throw new IOException("Another cleanup operation is running.");
+                    var deadline = Stopwatch.StartNew();
+                    while (true)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        int remaining = (int)(2000 - deadline.ElapsedMilliseconds);
+                        if (remaining <= 0) throw new IOException("Another cleanup operation is running.");
+                        if (mutex.WaitOne(Math.Min(100, remaining))) break;
+                    }
                 }
                 catch (AbandonedMutexException) { }
                 catch { mutex.Dispose(); throw; }

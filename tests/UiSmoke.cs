@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -349,6 +350,16 @@ namespace Wsm.Tests
             Assert(!Field<bool>("storageVolumesExpanded"),"Volume overview did not collapse.");
             volumesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(Field<bool>("storageVolumesExpanded"),"Volume overview did not expand.");
+            string checkLabel=english?"Check file system":"Проверить файловую систему";
+            var volumeClock=Stopwatch.StartNew();
+            while(!Descendants<Button>(panel).Any(b=>Equals(b.Content,checkLabel))&&volumeClock.Elapsed.TotalSeconds<30){Pump();Thread.Sleep(20);}
+            var checkButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,checkLabel)).ToArray();
+            Assert(checkButtons.Length>0,"Per-volume read-only filesystem check entry point is missing.");
+            if(FileSystemCheck.Administrator)Assert(checkButtons.Any(b=>b.IsEnabled),"Elevated ready volume did not offer read-only filesystem check.");
+            else{
+                Assert(checkButtons.All(b=>!b.IsEnabled),"A standard user can launch an administrative filesystem check.");
+                Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Read-only check requires administrator access.":"Проверка без исправлений требует прав администратора.")),"Missing filesystem-check permission explanation.");
+            }
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
             Assert(categoryButtons.Length==3,"Missing category selection controls.");
@@ -360,7 +371,8 @@ namespace Wsm.Tests
             var restored=new StorageCleanupHistoryItem { State="Restored",Path=first.Path,BackupPath=first.Path+".gz",SizeBytes=4096,BackupBytes=64,CanReviewRelease=true };
             var removed=new StorageCleanupHistoryItem { State="Removed",Path=second.Path,BackupPath=second.Path+".gz",SizeBytes=8192,BackupBytes=72,CanRestore=true };
             var released=new StorageCleanupHistoryItem { State="Released",Path=third.Path,BackupPath=third.Path+".gz",SizeBytes=16384,BackupBytes=128 };
-            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released});
+            var invalid=new StorageCleanupHistoryItem { State="BackupUnavailable",Path=fourth.Path,CanRestore=false,CanReviewRelease=false };
+            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released,invalid});
             var releaseButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")).ToArray();
             Assert(releaseButtons.Length==1&&releaseButtons[0].IsEnabled==StorageCleanup.CanMutate,"Only a finalized redundant backup should offer archive release with the correct elevation gate.");
             Assert(Descendants<Button>(historyPanel).Count(b=>Equals(b.Content,english?"Restore…":"Восстановить…"))==1,"Only the removed fixture should offer restoration.");
@@ -376,6 +388,32 @@ namespace Wsm.Tests
             foreach(RecoveryModule module in Enum.GetValues(typeof(RecoveryModule)))
                 Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==RecoveryOverview.ModuleLabel(module,english)),"Missing recovery overview source: "+module);
             if(english)CaptureHostedRecovery();
+            CleanupHistoryCancellation(english);
+        }
+
+        private static void CleanupHistoryCancellation(bool english)
+        {
+            var timeout=Stopwatch.StartNew();
+            while(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead")!=null&&timeout.Elapsed.TotalSeconds<30){Pump();Thread.Sleep(20);}
+            Assert(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead")==null,"Previous read-only cleanup history did not finish.");
+            var pending=new TaskCompletionSource<StorageCleanupHistoryItem[]>();
+            var cancellation=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupHistoryRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("cleanupHistoryCancellation",Private).SetValue(window,cancellation);
+            int token=Field<int>("revision");
+            var first=new StackPanel();first.Children.Add(new TextBlock{Text="Fixture"});
+            var second=new StackPanel();second.Children.Add(new TextBlock{Text="Fixture"});
+            Call("LoadCleanupHistory",token,first);Call("LoadCleanupHistory",token,second);
+            Assert(Object.ReferenceEquals(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead"),pending.Task),"History rerenders started another read.");
+            Descendants<Button>(first).Single(b=>Equals(b.Content,english?"Cancel history read":"Отменить чтение журнала"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(cancellation.IsCancellationRequested,"History cancellation button did not signal the shared read.");
+            pending.SetResult(new StorageCleanupHistoryItem[0]);Pump();
+            foreach(var panel in new[]{first,second}){
+                Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"History read cancelled.":"Чтение журнала отменено.")),"Cancelled history result did not remain visible.");
+                Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Refresh history":"Обновить журнал")),"Cancelled history has no retry control.");
+            }
+            Assert(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead")==null,"Completed shared history task was retained.");
         }
 
         private static void ServiceInventory(bool english)

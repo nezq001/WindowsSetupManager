@@ -93,7 +93,7 @@ namespace Wsm
             return Read(new RecoveryOverviewProviders{
                 ProfileKeys=ProfileEngine.UndoableKeys,ProfileHistory=()=>ProfileEngine.History(true),
                 Drivers=DriverJournal.Records,Startup=StartupManager.List,Services=ServiceManager.List,
-                Storage=StorageCleanup.History
+                Storage=()=>StorageCleanup.History(cancellation)
             },cancellation);
         }
         internal static RecoveryOverviewSnapshot Read(RecoveryOverviewProviders source,CancellationToken cancellation)

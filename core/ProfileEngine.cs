@@ -224,7 +224,10 @@ namespace Wsm
             // A read-only overview must not initialize the journal. Legacy records
             // without a lock are read as an observational snapshot; writes still
             // take the existing exclusive lock and revalidate state.
-            try{return new FileStream(Path.Combine(Data,"operations.lock"),FileMode.Open,FileAccess.Read,FileShare.None);}
+            try{
+                if((File.GetAttributes(Data)&FileAttributes.Directory)==0)throw new IOException("Profile history directory is unavailable.");
+                return new FileStream(Path.Combine(Data,"operations.lock"),FileMode.Open,FileAccess.Read,FileShare.None);
+            }
             catch(FileNotFoundException){return null;}
             catch(DirectoryNotFoundException){return null;}
         }

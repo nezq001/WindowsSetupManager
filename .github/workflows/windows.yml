@@ -24,6 +24,9 @@ jobs:
       - name: Verify public storage cleanup and recovery as isolated standard user
         shell: powershell
         run: ./tests/cleanup-user-lab.ps1
+      - name: Verify native read-only filesystem check on disposable runner
+        shell: powershell
+        run: ./tests/filesystem-lab.ps1
       - name: Verify signed monitor and stage only in disposable Windows
         run: ./tests/driver-catalog.ps1
       - name: Read-only preflight for available devices
