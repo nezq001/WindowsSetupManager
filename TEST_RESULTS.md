@@ -94,9 +94,17 @@ First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupM
 
 ### Alpha.13 repeated hosted regression
 
-Independent [maintenance stress campaign 51458897705](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705), based on the alpha.13 source, passed 20 consecutive isolated core suites. Each produced 470 PASS assertions (9,400 across all repeats), averaging 2.15 seconds per suite. All 20 published log files were downloaded and their PASS counts verified. The hosted file and directory symbolic-link tests ran without skips. No additional release was published by the stress workflow.
+Independent [maintenance stress campaign 51458897705](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705), based on the alpha.13 source, passed 20 consecutive isolated core suites. Each produced 468 explicit PASS lines (9,360 across all repeats) and two suite-summary lines, averaging 2.15 seconds per suite. All 20 published log files were downloaded and their PASS counts verified. The hosted file and directory symbolic-link tests ran without skips. No additional release was published by the stress workflow.
 
 ## 0.1.0-alpha.14 — local candidate verification
 
 - Integrated core and driver broker tests emitted 539 PASS lines, with two locally skipped symbolic link fixtures requiring privilege. All 17 UI pages and 12 read-only engine reports passed. Installer compilation and separate portable archive retry passed.
 - History cancellation, corrupt journal visibility and unavailable profile/cleanup roots are covered by isolated fixtures. New filesystem checks use injected process/volume observations; actual CHKDSK is reserved for the guarded hosted lab.
+
+### Published alpha.14
+
+- [Source run 51460858991](https://github.com/nezq001/WindowsSetupManager/actions/runs/51460858991) passed the full CI pipeline. The native CHKDSK lab used an explicitly selected ready NTFS runner volume, exited with raw code 0, captured 4,452 stdout characters and reverified the same volume identity after the process exited. No CHKDSK was run on the owner PC.
+- [Published prerelease v0.1.0-alpha.14](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.14) was downloaded and both release assets matched the SHA-256 manifest.
+- Setup `ff157efbd655ecc0960325309f1ca2bdaa952e53b8ed4bf8a0fb69a058d9539c`.
+- Portable `4e8ab873e237ed749118f544790fe8839e8cb13dabf4ad07da6c75a6bf6d3b67`.
+- Independent [stress campaign 51461101335](https://github.com/nezq001/WindowsSetupManager/actions/runs/51461101335) passed 20 consecutive suites, with 538 explicit PASS lines per suite (10,760 total), confirmed by downloading each log. File and directory symbolic-link fixtures ran without skips. The initially reported count of 540 included two case-insensitively matched suite-summary lines. The stress counter now counts only explicit PASS lines. The process-only outbound firewall rule was verified in ActiveStore and the normal-user cleanup, restore, archive release, thumbnail restore and Run registration recovery all passed under that rule.

@@ -32,7 +32,9 @@ The Storage page shows live fixed and removable local volume capacity, used spac
 
 **Analyze large files** opens a local folder picker and offers 10 MiB, 100 MiB, and 1 GiB thresholds. It reads only file metadata, enumerates up to 100,000 entries, skips links and offline files, exposes unavailable records, and shows the 200 largest matches in descending order. It also aggregates the logical sizes of all examined files into the selected folder's first-level folder groups, showing up to 50 groups and a chart of the largest four. Logical sizes and results from a partial scan are identified. There is no deletion action for large-file results.
 
-The storage inventory retains Windows volume, physical disk, reliability counter, dirty-bit and disk-event reports where providers support them. The TRIM button reads notification configuration, while the Windows storage settings link opens the native controls.
+The storage inventory retains Windows volume, physical disk, reliability counter, dirty-bit and disk-event reports where providers support them. The TRIM button reads notification configuration, while the Windows storage settings link opens the native controls. A dedicated **Check file system** action on each supported volume requires administrator access and confirms its current volume identity before launching the Windows read-only CHKDSK command. [Filesystem check](FILESYSTEM_CHECK.md).
+
+History loading can be canceled or refreshed from either Storage or Recovery. Requests already running are shared. A damaged journal remains visible with an unavailable or uncertain state. Recovery and archive release actions require verified records.
 
 ## Windows interfaces
 

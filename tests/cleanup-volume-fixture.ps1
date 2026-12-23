@@ -1,0 +1,94 @@
+# Helpers for a disposable hosted-runner VHD. This file is never used by the application.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required' }
+
+function Get-FixtureDisk([string]$ImagePath, [int[]]$OriginalDiskNumbers) {
+    $image = Get-DiskImage -ImagePath $ImagePath -ErrorAction Stop
+    if (!$image.Attached) { throw 'Fixture image is not attached' }
+    $disks = @($image | Get-Disk -ErrorAction Stop)
+    if ($disks.Count -ne 1) { throw 'Fixture image did not resolve to one disk' }
+    $disk = $disks[0]
+    if ($disk.Number -in $OriginalDiskNumbers -or $disk.IsSystem -or $disk.IsBoot -or $disk.IsReadOnly -or
+        $disk.Size -lt 180MB -or $disk.Size -gt 200MB) {
+        throw 'Fixture disk identity did not match the new 192 MiB image'
+    }
+    return $disk
+}
+
+function New-CleanupFixtureVolume([string]$Folder, [string]$Id, $AccountSid) {
+    $runnerTemp = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path.TrimEnd('\') + '\'
+    $Folder = (Resolve-Path -LiteralPath $Folder).Path
+    if (!$Folder.StartsWith($runnerTemp,[StringComparison]::OrdinalIgnoreCase) -or
+        ((Get-Item -LiteralPath $Folder).Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Id -notmatch '^[a-f0-9]{32}$') {
+        throw 'Fixture directory must be a new ordinary directory under hosted runner temp'
+    }
+    $imagePath = Join-Path $Folder ('cleanup-' + $Id + '.vhd')
+    $diskpartScript = Join-Path $Folder ('create-' + $Id + '.txt')
+    if ($imagePath -match '["\r\n]' -or (Test-Path -LiteralPath $imagePath) -or (Test-Path -LiteralPath $diskpartScript)) {
+        throw 'Invalid or occupied fixture image path'
+    }
+    $originalDiskNumbers = @(Get-Disk | ForEach-Object Number)
+    ('create vdisk file="' + $imagePath + '" maximum=192 type=expandable') | Set-Content -LiteralPath $diskpartScript -Encoding ASCII
+    try {
+        # DiskPart creates just the uniquely named new file. Partition operations use the image-bound CIM object below.
+        & (Join-Path $env:WINDIR 'System32\diskpart.exe') /s $diskpartScript | Out-Host
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $imagePath -PathType Leaf)) { throw 'Creation of fixture VHD failed' }
+        Mount-DiskImage -ImagePath $imagePath -StorageType VHD -ErrorAction Stop | Out-Null
+        $disk = Get-FixtureDisk $imagePath $originalDiskNumbers
+        if ($disk.PartitionStyle -ne 'RAW' -or $disk.NumberOfPartitions -ne 0) { throw 'New fixture VHD is not empty' }
+        Initialize-Disk -InputObject $disk -PartitionStyle GPT -ErrorAction Stop | Out-Null
+        $disk = Get-FixtureDisk $imagePath $originalDiskNumbers
+        $partition = New-Partition -InputObject $disk -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+        if (!$partition.DriveLetter -or $partition.DiskNumber -ne $disk.Number) { throw 'Fixture partition identity mismatch' }
+        $label = 'WSM-' + $Id.Substring(0,8)
+        Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel $label -Confirm:$false -ErrorAction Stop | Out-Null
+        $volume = $partition | Get-Volume -ErrorAction Stop
+        if ($volume.FileSystem -ne 'NTFS' -or $volume.FileSystemLabel -ne $label -or $volume.DriveType -ne 'Fixed') {
+            throw 'Fixture volume was not a fixed NTFS volume'
+        }
+        $root = [string]$partition.DriveLetter + ':\'
+        $acl = Get-Acl -LiteralPath $root
+        $rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [System.Security.AccessControl.FileSystemRights]::CreateDirectories
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($AccountSid,$rights,[System.Security.AccessControl.AccessControlType]::Allow)
+        $acl.AddAccessRule($rule)
+        Set-Acl -LiteralPath $root -AclObject $acl
+        return [pscustomobject]@{ ImagePath=$imagePath; OriginalDiskNumbers=$originalDiskNumbers; Root=$root; Label=$label; VolumeUniqueId=$volume.UniqueId }
+    } catch {
+        if (Test-Path -LiteralPath $imagePath -PathType Leaf) {
+            $image = Get-DiskImage -ImagePath $imagePath -ErrorAction SilentlyContinue
+            if ($image -and $image.Attached) { Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop | Out-Null }
+            Remove-Item -LiteralPath $imagePath -Force
+        }
+        throw
+    } finally {
+        if (Test-Path -LiteralPath $diskpartScript -PathType Leaf) { Remove-Item -LiteralPath $diskpartScript -Force }
+    }
+}
+
+function Dismount-CleanupFixtureVolume($Fixture) {
+    $image = Get-DiskImage -ImagePath $Fixture.ImagePath -ErrorAction Stop
+    if ($image.Attached) { Dismount-DiskImage -ImagePath $Fixture.ImagePath -ErrorAction Stop | Out-Null }
+    if ((Get-DiskImage -ImagePath $Fixture.ImagePath -ErrorAction Stop).Attached) { throw 'Fixture image remains attached' }
+}
+
+function Mount-CleanupFixtureVolumeAtNewLetter($Fixture) {
+    Mount-DiskImage -ImagePath $Fixture.ImagePath -StorageType VHD -ErrorAction Stop | Out-Null
+    $disk = Get-FixtureDisk $Fixture.ImagePath $Fixture.OriginalDiskNumbers
+    $partitions = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter })
+    if ($partitions.Count -ne 1) { throw 'Reattached fixture volume is unavailable' }
+    $partition = $partitions[0]
+    $volume = $partition | Get-Volume -ErrorAction Stop
+    if ($volume.UniqueId -ne $Fixture.VolumeUniqueId -or $volume.FileSystemLabel -ne $Fixture.Label -or $volume.FileSystem -ne 'NTFS') {
+        throw 'Reattached fixture volume identity changed'
+    }
+    $oldLetter = $Fixture.Root.Substring(0,1)
+    $occupied = @(Get-Volume | Where-Object DriveLetter | ForEach-Object { [string]$_.DriveLetter })
+    $occupied += @(Get-PSDrive -PSProvider FileSystem | ForEach-Object Name)
+    $newLetter = @('Z','Y','X','W','V','U','T','S','R','Q','P','O','N','M','L','K','J','I','H','G') |
+        Where-Object { $_ -notin $occupied -and $_ -ne $oldLetter } | Select-Object -First 1
+    if (!$newLetter) { throw 'No unused fixture drive letter is available' }
+    Set-Partition -InputObject $partition -NewDriveLetter $newLetter -ErrorAction Stop
+    $current = Get-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber
+    $volume = $current | Get-Volume -ErrorAction Stop
+    if ([string]$current.DriveLetter -ne $newLetter -or $volume.UniqueId -ne $Fixture.VolumeUniqueId) { throw 'Fixture volume letter reassignment failed' }
+    return ($newLetter + ':\')
+}

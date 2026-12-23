@@ -17,7 +17,7 @@ for ($iteration = 1; $iteration -le $Iterations; $iteration++) {
         $lines | Select-Object -Last 35 | Write-Output
         throw "Isolated test iteration $iteration failed (exit $exit)"
     }
-    $checks = @($lines | Select-String '^PASS').Count
+    $checks = @($lines | Select-String '^PASS ' -CaseSensitive).Count
     if ($checks -lt 1) { throw "No PASS evidence from iteration $iteration" }
     $durations += $watch.Elapsed.TotalSeconds
     Write-Output ("PASS maintenance stress iteration {0}/{1}: {2} assertions, {3:N2}s" -f $iteration,$Iterations,$checks,$watch.Elapsed.TotalSeconds)
