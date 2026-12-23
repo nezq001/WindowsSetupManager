@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32.SafeHandles;
@@ -39,6 +40,8 @@ internal static class StorageCleanupTests
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool CreateSymbolicLink(string path, string target, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
     private static bool TrySymbolicLink(string path, string target, bool directory)
     {
         uint flags = directory ? 1U : 0U;
@@ -117,8 +120,18 @@ internal static class StorageCleanupTests
         const uint serial = 918273;
         uint mappedSerial = serial;
         bool connected = true;
+        bool injectArchiveFailure = false, closeArchiveOnFailure = false;
         long sourceFree = StorageCleanup.ExternalJournalWorkspaceBytes - 1, destinationFree = 512L * 1024 * 1024;
         Func<string, string> mockRoot = root => Path.Combine(scope, "alternate-fixture-" + root[0]);
+        string nativePrefix = null;
+        try
+        {
+            var actual = FileSystemCheck.ReadVolumeIdentity(sourceRoot);
+            nativePrefix = @"\\?\Volume{" + actual.VolumeId.ToString("D") + @"}\";
+        }
+        catch (Exception)
+        { Console.WriteLine("SKIP storage cleanup: real GUID path fixture metadata unavailable; ordinary scoped fixture paths used"); }
+        Func<string, string> nativeFixturePath = path => nativePrefix == null ? path : nativePrefix + path.Substring(sourceRoot.Length);
         Func<string, FileSystemCheckSnapshot> read = root =>
         {
             if (root == sourceRoot) return new FileSystemCheckSnapshot { Root = root, Kind = DriveType.Fixed,
@@ -131,12 +144,25 @@ internal static class StorageCleanupTests
             Roots = () => connected ? new[] { sourceRoot, currentRoot } : new[] { sourceRoot },
             ReadVolume = read,
             DirectoryFor = mockRoot,
-            NativePath = (volume, path) => path,
+            NativePath = (volume, path) => nativeFixturePath(path),
             VerifyVolume = (handle, volume, path) =>
             {
                 if (handle.IsInvalid || !volume.Matches(read(volume.Root)) ||
                     !path.StartsWith(mockRoot(volume.Root), StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Synthetic handle volume mismatch.");
+                if (nativePrefix != null)
+                {
+                    var actualPath = new StringBuilder(32768);
+                    uint size = GetFinalPathNameByHandle(handle, actualPath, (uint)actualPath.Capacity, 1);
+                    if (size == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    if (size >= actualPath.Capacity || !String.Equals(actualPath.ToString(), nativeFixturePath(path), StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Scoped GUID path handle mismatch.");
+                }
+                if (injectArchiveFailure && path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (closeArchiveOnFailure) handle.Dispose();
+                    throw new Win32Exception(5);
+                }
             },
             FreeBytes = path => path == currentRoot ? destinationFree : sourceFree
         };
@@ -183,11 +209,31 @@ internal static class StorageCleanupTests
                 noDestination.Items.All(i => !File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare"))) && File.Exists(compressed) && File.Exists(random),
                 "destination low headroom prevents archive and preparation records");
             destinationFree = 512L * 1024 * 1024;
+            injectArchiveFailure = true;
+            var rejectedArchive = StorageCleanup.Apply(scope, preview, selection.Where(c => c.Path == compressed),
+                CancellationToken.None, access.FreeBytes, access).Items.Single();
+            Check(rejectedArchive.State == "Skipped" && rejectedArchive.Message.Contains("archive volume identity verification") &&
+                rejectedArchive.Message.Contains("Win32 5") && !File.Exists(rejectedArchive.BackupPath) && File.Exists(compressed),
+                "native archive verification error reports exact stage and removes only incomplete owned copy");
+            closeArchiveOnFailure = true;
+            var retainedArchive = StorageCleanup.Apply(scope, preview, selection.Where(c => c.Path == compressed),
+                CancellationToken.None, access.FreeBytes, access).Items.Single();
+            Check(retainedArchive.State == "Skipped" && retainedArchive.Message.Contains("archive volume identity verification") &&
+                retainedArchive.Message.Contains("Win32 5") && retainedArchive.Message.Contains("Incomplete archive cleanup") &&
+                !retainedArchive.ArchivePresent && retainedArchive.BackupBytes == 0 &&
+                File.Exists(retainedArchive.BackupPath) && File.Exists(compressed) &&
+                File.Exists(Path.Combine(localBackup, retainedArchive.ItemId + ".prepare")) &&
+                !File.Exists(Path.Combine(localBackup, retainedArchive.ItemId + ".json")),
+                "closed owned handle cannot hide primary error or cause path fallback deletion");
+            injectArchiveFailure = false;
+            closeArchiveOnFailure = false;
             var result = StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
             Check(result.UsesSeparateVolume && result.DestinationRoot == firstRoot && result.FreeBytesBefore == sourceFree &&
                 result.BackupFreeBytesBefore == destinationFree && result.Items.All(i => i.State == "Removed") &&
                 result.Items.Single(i => i.Path == random).BackupBytes >= randomBytes.Length &&
                 !File.Exists(compressed) && !File.Exists(random), "separate destination removes compressible and incompressible selected files");
+            if (nativePrefix != null)
+                Check(result.Items.All(i => File.Exists(i.BackupPath)), "real native GUID creation and archive IO inside scoped fixture");
             Check(result.Items.All(i => File.Exists(i.BackupPath) && File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare")) &&
                 File.Exists(Path.Combine(localBackup, i.ItemId + ".json")) && i.ArchiveVolumeId == destinationId),
                 "external archives and local durable preparation and ready journals retained");

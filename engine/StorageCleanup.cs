@@ -512,90 +512,144 @@ namespace Wsm
         private static void RemoveOne(string scope, StorageCleanupHistoryItem item, CancellationToken cancel, Func<string, long> availableSpace)
         {
             bool ready = false;
+            string stage = "source allowlist", discardFailure = null;
             try
             {
                 EnsureAllowed(scope, item.Path, item.Category);
+                stage = "source directory validation";
                 using (var guard = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
-                using (SafeFileHandle handle = OpenOrdinary(item.Path, Read | Delete, 0))
                 {
-                    if (!item.Identity.Matches(Inspect(handle, item.Path))) throw new IOException("File changed after preview.");
-                    using (var source = new FileStream(handle, FileAccess.Read))
+                    stage = "source open";
+                    using (SafeFileHandle handle = OpenOrdinary(item.Path, Read | Delete, 0))
                     {
-                        if (HashStream(source, item.SizeBytes, cancel) != item.Hash)
-                            throw new IOException("File content changed after preview.");
-                        source.Position = 0;
-                        if (!HasWorkspace(availableSpace(item.ArchiveVolume == null ? BackupRoot(scope) : item.ArchiveVolume.Root), item.SizeBytes))
-                            throw new IOException("Insufficient or unavailable backup-volume free space. Required workspace: " +
-                                WorkspaceBytes(item.SizeBytes).ToString() + " bytes.");
-                        cancel.ThrowIfCancellationRequested();
-                        if (item.ArchiveVolume != null)
+                        stage = "source identity verification";
+                        if (!item.Identity.Matches(Inspect(handle, item.Path))) throw new IOException("File changed after preview.");
+                        stage = "source read stream";
+                        using (var source = new FileStream(handle, FileAccess.Read))
                         {
-                            EnsureCurrentArchiveVolume(item);
-                            if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
-                                throw new IOException("Insufficient or unavailable local journal workspace.");
-                        }
-                        using (var preparation = item.ArchiveVolume == null ? null : WritePreparation(scope, item))
-                        using (var archiveHandle = OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
-                        using (var archive = new FileStream(archiveHandle, FileAccess.ReadWrite))
-                        {
-                            try
+                            stage = "source content verification";
+                            if (HashStream(source, item.SizeBytes, cancel) != item.Hash)
+                                throw new IOException("File content changed after preview.");
+                            source.Position = 0;
+                            stage = "backup workspace check";
+                            if (!HasWorkspace(availableSpace(item.ArchiveVolume == null ? BackupRoot(scope) : item.ArchiveVolume.Root), item.SizeBytes))
+                                throw new IOException("Insufficient or unavailable backup-volume free space. Required workspace: " +
+                                    WorkspaceBytes(item.SizeBytes).ToString() + " bytes.");
+                            cancel.ThrowIfCancellationRequested();
+                            if (item.ArchiveVolume != null)
                             {
-                                if (item.ArchiveVolume != null)
-                                {
-                                    VerifyPath(archiveHandle, item.BackupPath);
-                                    item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
-                                    PrivateFileSecurity(archive);
-                                }
-                                using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
-                                    CopyChecked(source, gzip, item.SizeBytes, cancel);
-                                archive.Flush(true);
-                                item.BackupBytes = archive.Length;
-                                // The archive and journal reside on the source volume. Skip when even
-                                // the compressed payload plus conservative bookkeeping would cost more.
-                                if (item.ArchiveVolume == null && item.BackupBytes + 4096 >= item.SizeBytes)
-                                    throw new IOException("Compressed backup would not save storage.");
-                                InspectArchive(item, archiveHandle);
-                                archive.Position = 0;
-                                using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
-                                    if (HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
-                                        throw new IOException("Backup verification failed.");
-                                archive.Position = 0;
-                                item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
-                                PrivateFileSecurity(archive);
-                                if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
-                                    throw new IOException("File changed after preview.");
-                                if (item.ArchiveVolume != null)
-                                {
-                                    EnsureCurrentArchiveVolume(item);
-                                    if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
-                                        throw new IOException("Insufficient or unavailable local journal workspace.");
-                                }
-                                item.State = "BackupReady";
-                                item.CanRestore = true;
-                                using (var journal = WriteJournal(scope, item))
-                                {
-                                    ready = true;
-                                    item.ArchivePresent = true;
-                                    cancel.ThrowIfCancellationRequested();
-                                    if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
-                                        throw new IOException("File changed after backup.");
-                                    EnsureCurrentArchiveVolume(item);
-                                    InspectArchive(item, archiveHandle);
-                                    MarkDelete(handle);
-                                    // Hold both verified backup and durable journal open until the source handle closes.
-                                    source.Dispose();
-                                }
+                                stage = "backup volume verification before preparation";
+                                EnsureCurrentArchiveVolume(item);
+                                stage = "local journal workspace check";
+                                if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
+                                    throw new IOException("Insufficient or unavailable local journal workspace.");
                             }
-                            catch
+                            stage = "local preparation record";
+                            using (var preparation = item.ArchiveVolume == null ? null : WritePreparation(scope, item))
                             {
-                                if (!ready) { MarkDelete(archiveHandle); item.BackupBytes = 0; }
-                                throw;
+                                stage = "archive creation";
+                                using (var archiveHandle = OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
+                                {
+                                    stage = "archive stream";
+                                    FileStream archive;
+                                    try { archive = new FileStream(archiveHandle, FileAccess.ReadWrite); }
+                                    catch
+                                    {
+                                        discardFailure = DiscardIncompleteArchive(archiveHandle, item);
+                                        throw;
+                                    }
+                                    bool archiveFailed = false;
+                                    try
+                                    {
+                                        if (item.ArchiveVolume != null)
+                                        {
+                                            stage = "archive canonical path verification";
+                                            VerifyPath(archiveHandle, item.BackupPath);
+                                            stage = "archive volume identity verification";
+                                            item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
+                                            stage = "archive private permissions before writing";
+                                            PrivateFileSecurity(archive);
+                                        }
+                                        stage = "archive compression";
+                                        using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
+                                            CopyChecked(source, gzip, item.SizeBytes, cancel);
+                                        stage = "archive durable flush";
+                                        archive.Flush(true);
+                                        item.BackupBytes = archive.Length;
+                                        // The archive and journal reside on the source volume. Skip when even
+                                        // the compressed payload plus conservative bookkeeping would cost more.
+                                        stage = "archive storage gain check";
+                                        if (item.ArchiveVolume == null && item.BackupBytes + 4096 >= item.SizeBytes)
+                                            throw new IOException("Compressed backup would not save storage.");
+                                        stage = "archive native file verification";
+                                        InspectArchive(item, archiveHandle);
+                                        archive.Position = 0;
+                                        stage = "archive content verification";
+                                        using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
+                                            if (HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
+                                                throw new IOException("Backup verification failed.");
+                                        archive.Position = 0;
+                                        stage = "compressed archive hash";
+                                        item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
+                                        stage = "archive private permissions after writing";
+                                        PrivateFileSecurity(archive);
+                                        stage = "source identity and permissions recheck";
+                                        if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
+                                            throw new IOException("File changed after preview.");
+                                        if (item.ArchiveVolume != null)
+                                        {
+                                            stage = "backup volume verification before ready journal";
+                                            EnsureCurrentArchiveVolume(item);
+                                            stage = "local ready journal workspace check";
+                                            if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
+                                                throw new IOException("Insufficient or unavailable local journal workspace.");
+                                        }
+                                        item.State = "BackupReady";
+                                        item.CanRestore = true;
+                                        stage = "local ready journal";
+                                        using (var journal = WriteJournal(scope, item))
+                                        {
+                                            ready = true;
+                                            item.ArchivePresent = true;
+                                            cancel.ThrowIfCancellationRequested();
+                                            stage = "final source identity and permissions verification";
+                                            if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
+                                                throw new IOException("File changed after backup.");
+                                            stage = "final backup volume verification";
+                                            EnsureCurrentArchiveVolume(item);
+                                            stage = "final archive native file verification";
+                                            InspectArchive(item, archiveHandle);
+                                            stage = "source native removal";
+                                            MarkDelete(handle);
+                                            // Hold both verified backup and durable journal open until the source handle closes.
+                                            source.Dispose();
+                                        }
+                                    }
+                                    catch
+                                    {
+                                        archiveFailed = true;
+                                        if (!ready) discardFailure = DiscardIncompleteArchive(archiveHandle, item);
+                                        throw;
+                                    }
+                                    finally
+                                    {
+                                        if (!archiveFailed) stage = "archive stream close";
+                                        try { archive.Dispose(); }
+                                        catch (Exception closeError)
+                                        {
+                                            if (!archiveFailed) throw;
+                                            discardFailure = (discardFailure == null ? "" : discardFailure + " ") +
+                                                "Archive stream close failed: " + OperationError(closeError);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 item.State = "Removed";
                 item.Message = "";
+                stage = "local removal marker";
                 WriteMarker(scope, item, "removed");
             }
             catch (Exception e)
@@ -603,8 +657,49 @@ namespace Wsm
                 if (!Expected(e) && !(e is OperationCanceledException)) throw;
                 item.State = ready ? "Uncertain" : "Skipped";
                 item.CanRestore = ready;
-                item.Message = e.Message;
+                item.Message = stage + ": " + OperationError(e);
+                if (discardFailure != null) item.Message += " Incomplete archive cleanup: " + discardFailure;
             }
+        }
+        private static string OperationError(Exception error)
+        {
+            var native = error as Win32Exception;
+            return native != null ? "Win32 " + native.NativeErrorCode + " — " + native.Message :
+                "HRESULT 0x" + unchecked((uint)error.HResult).ToString("X8") + " — " + error.Message;
+        }
+        private static string TryDiscardOwnedHandle(SafeFileHandle handle)
+        {
+            if (handle == null || handle.IsInvalid || handle.IsClosed)
+                return "The owned file handle is unavailable; the copy may remain for review.";
+            try { MarkDelete(handle); return null; }
+            catch (Exception e) { return OperationError(e); }
+        }
+        private static string DiscardIncompleteArchive(SafeFileHandle handle, StorageCleanupHistoryItem item)
+        {
+            string failure = TryDiscardOwnedHandle(handle);
+            if (failure == null)
+            {
+                item.BackupBytes = 0;
+                item.ArchivePresent = false;
+            }
+            else
+            {
+                // A failed cleanup alone does not establish that the copy is
+                // still present. Only observe its size through the owned handle.
+                item.ArchivePresent = false;
+                item.BackupBytes = 0;
+                try
+                {
+                    if (handle != null && !handle.IsInvalid && !handle.IsClosed)
+                    {
+                        var info = Info(handle);
+                        item.BackupBytes = ((long)info.SizeHigh << 32) | info.SizeLow;
+                        item.ArchivePresent = true;
+                    }
+                }
+                catch (Exception) { }
+            }
+            return failure;
         }
         internal static StorageCleanupHistoryItem[] History(string scope)
         { return History(scope, CancellationToken.None); }
@@ -1491,9 +1586,10 @@ namespace Wsm
             byte[] json = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record));
             if (json.Length == 0 || json.Length > 32768) throw new IOException("Invalid cleanup journal size.");
             var handle = OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
-            var file = new FileStream(handle, FileAccess.ReadWrite);
+            FileStream file = null;
             try
             {
+                file = new FileStream(handle, FileAccess.ReadWrite);
                 file.Write(json, 0, json.Length);
                 file.Flush(true);
                 if (Inspect(handle, path).Size != json.Length) throw new IOException("Cleanup journal size changed.");
@@ -1510,7 +1606,22 @@ namespace Wsm
                 if (!json.SequenceEqual(readback)) throw new IOException("Cleanup journal readback differs from the written record.");
                 return file;
             }
-            catch { try { MarkDelete(handle); } finally { file.Dispose(); } throw; }
+            catch (Exception primary)
+            {
+                string cleanup = TryDiscardOwnedHandle(handle);
+                try
+                {
+                    if (file != null) file.Dispose();
+                    else handle.Dispose();
+                }
+                catch (Exception closeError)
+                {
+                    cleanup = (cleanup == null ? "" : cleanup + " ") + "Record close failed: " + OperationError(closeError);
+                }
+                if (cleanup != null)
+                    throw new IOException("Primary record error: " + OperationError(primary) + ". Incomplete record cleanup: " + cleanup, primary);
+                throw;
+            }
         }
         private static string ReadPrivateRecord(string path)
         {
@@ -1658,7 +1769,8 @@ namespace Wsm
         {
             var result = new StringBuilder(32768);
             uint size = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 0);
-            if (size == 0 || size >= result.Capacity || !String.Equals(result.ToString(), @"\\?\" + expected, StringComparison.OrdinalIgnoreCase))
+            if (size == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (size >= result.Capacity || !String.Equals(result.ToString(), @"\\?\" + expected, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Canonical path could not be verified.");
         }
         private static void VerifyVolumeHandle(SafeFileHandle handle, FileSystemCheckSnapshot volume, string path)
@@ -1667,7 +1779,8 @@ namespace Wsm
             var result = new StringBuilder(32768);
             uint size = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 1);
             string expected = LocalAccess.NativePath(volume, path);
-            if (size == 0 || size >= result.Capacity ||
+            if (size == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (size >= result.Capacity ||
                 !String.Equals(result.ToString(), expected, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Backup volume or canonical path changed.");
         }
