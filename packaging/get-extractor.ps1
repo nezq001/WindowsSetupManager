@@ -11,6 +11,7 @@ $srcHash='E0364D39E8208557D939472C9A12D02ED1C12F45CA402E3B408BCAA63B36DD93'
 $licenseHash='39D2187B942CC88818DD959E53C6B7DDDD152097A42061467C4D56050168D646'
 $readmeHash='2C4FF75BFD65FB994B51D68F579B8D64BA9199C72B4CD88AF0103F8BEA390D03'
 $lgplHash='20E50FE7AAE3E56378EBF0417D9DE904F55A0E61E4DF315333E632A4D3555D95'
+$lgplSource=Join-Path $PSScriptRoot 'LGPL-2.1.txt'
 $notice=@"
 7-Zip Extra 26.06, unmodified standalone console x64 binary.
 Copyright (C) 1999-2026 Igor Pavlov.
@@ -33,6 +34,7 @@ $names=@($hashes.Keys)+@('SOURCE.txt')
 function Assert-Hash([string]$file,[string]$hash) {
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) {throw "7-Zip checksum mismatch: $file"}
 }
+Assert-Hash $lgplSource $lgplHash
 function Test-Cache {
     if(!(Test-Path -LiteralPath $out)){return $false}
     if(((Get-Item -LiteralPath $out -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Extractor cache cannot be a reparse point'}
@@ -71,9 +73,10 @@ try {
     Assert-Hash (Join-Path $work 'x64\7za.exe') $exeHash
     Assert-Hash (Join-Path $work 'License.txt') $licenseHash
     Assert-Hash (Join-Path $work 'readme.txt') $readmeHash
-    # Full LGPL text accompanies the upstream distribution notice and matching source.
+    # Verbatim, pinned text from https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt.
+    # Keep it with the build inputs so release publication does not depend on GNU hosting uptime.
     $lgpl=Join-Path $work 'LGPL-2.1.txt'
-    Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri 'https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt' -OutFile $lgpl
+    Copy-Item -LiteralPath $lgplSource -Destination $lgpl
     Assert-Hash $lgpl $lgplHash
     New-Item -ItemType Directory -Force $out | Out-Null
     foreach($name in @('License.txt','readme.txt','SOURCE.7z','LGPL-2.1.txt')){
