@@ -1,15 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
@@ -17,7 +14,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Wsm
 {
     // The user-owned inbox is untrusted. Only content copied into the protected
-    // installation directory and independently checked may reach PnPUtil.
+    // machine workspace and independently checked may reach SetupAPI.
     internal static class VendorStage
     {
         private const long MaxBytes=4L*1024*1024*1024;
@@ -157,34 +154,62 @@ namespace Wsm
             }catch{handle.Dispose();throw;}
         }
 
-        internal static Request VerifySnapshot(string source,string work,string ticket)
+        internal static byte[] ReadBoundedRegular(string path,int limit)
         {
-            CheckDirectories(source);
-            CheckDirectories(work);
-            Request request;
-            using(var stream=OpenRegular(Path.Combine(source,"manifest.txt"))){
-                if(stream.Length<1||stream.Length>MaxManifest)throw new InvalidDataException("Vendor manifest size limit.");
+            using(var stream=OpenRegular(path)){
+                if(stream.Length<1||stream.Length>limit)throw new InvalidDataException("Manifest size limit.");
                 var bytes=new byte[(int)stream.Length];
                 int read=0;
                 while(read<bytes.Length){
                     int count=stream.Read(bytes,read,bytes.Length-read);
-                    if(count==0)throw new EndOfStreamException("Incomplete vendor manifest.");
+                    if(count==0)throw new EndOfStreamException("Incomplete manifest.");
                     read+=count;
                 }
-                request=Parse(bytes,ticket);
+                if(stream.ReadByte()!=-1)throw new InvalidDataException("Manifest length changed.");
+                return bytes;
             }
+        }
+
+        private static Request ReadManifest(string source,string ticket)
+        {
+            CheckDirectories(source);
+            return Parse(ReadBoundedRegular(Path.Combine(source,"manifest.txt"),MaxManifest),ticket);
+        }
+
+        internal static string CheckSelection(Request request,string instance,string hash)
+        {
+            string actual=request.Files.Single(entry=>entry.RelativePath==request.Inf).Hash;
+            if(String.IsNullOrWhiteSpace(instance)||hash==null||hash.Length!=64||!ValidTicket(hash.ToLowerInvariant())||
+                !String.Equals(instance,request.Instance,StringComparison.OrdinalIgnoreCase)||
+                !String.Equals(hash,actual,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Selected device or INF differs from vendor manifest.");
+            return actual;
+        }
+
+        internal static Request VerifySnapshot(string source,string work,string ticket,bool protect=false)
+        {
+            Request request=ReadManifest(source,ticket);
+            CopySnapshot(source,work,request,protect);
+            return request;
+        }
+
+        private static void CopySnapshot(string source,string work,Request request,bool protect)
+        {
+            CheckDirectories(source);
+            CheckDirectories(work);
+            if(protect)DriverBackup.VerifyProtection(work,true);
             string payload=Path.Combine(source,"payload");
             CheckDirectories(payload);
             string snapshot=Path.Combine(work,"payload");
-            Directory.CreateDirectory(snapshot);
+            DriverBackup.NewDirectory(snapshot,protect);
             byte[] buffer=new byte[65536];
             foreach(var entry in request.Files){
                 string relative=entry.RelativePath.Replace('/',Path.DirectorySeparatorChar);
                 string from=Path.Combine(payload,relative);
                 string to=Path.Combine(snapshot,relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                DriverBackup.CreatePackageDirectories(snapshot,entry.RelativePath,protect);
                 using(var input=OpenRegular(from))
-                using(var output=new FileStream(to,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                using(var output=DriverBackup.NewFile(to,protect))
                 using(var sha=SHA256.Create()){
                     if(input.Length!=entry.Size)throw new InvalidDataException("Vendor file length changed.");
                     long total=0;
@@ -199,8 +224,8 @@ namespace Wsm
                     sha.TransformFinalBlock(buffer,0,0);
                     if(Hex(sha.Hash)!=entry.Hash)throw new InvalidDataException("Vendor file digest changed.");
                 }
+                if(protect)DriverBackup.VerifyProtection(to,false);
             }
-            return request;
         }
 
         private static string LiveMatch(Request request,string inf)
@@ -220,38 +245,63 @@ namespace Wsm
             throw new InvalidDataException("No matching present device / Активное совместимое устройство не найдено.");
         }
 
-        internal static void Run(string ticket)
+        private static string Source(string ticket)
         {
             if(!ValidTicket(ticket))throw new ArgumentException("Invalid vendor ticket.");
-            string source=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsSetupManager","VendorPrepared",ticket);
-            string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Windows Setup Manager");
-            CheckDirectories(root);
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsSetupManager","VendorPrepared",ticket);
+        }
+
+        // Inspect the digest-bound manifest for the plan preview. The payload and
+        // the live device are independently rechecked before the package is staged.
+        internal static string DescribeSelected(string ticket,string expectedInstance,string expectedHash)
+        {
+            var request=ReadManifest(Source(ticket),ticket);
+            string hash=CheckSelection(request,expectedInstance,expectedHash);
+            return request.Vendor+" / "+request.Class+"\n"+request.Inf+"\nSHA256: "+hash;
+        }
+
+        internal static PreparedDriver StageSelected(string ticket,string expectedInstance,string expectedHash)
+        {
+            return Stage(ticket,expectedInstance,expectedHash,false);
+        }
+
+        internal static void Run(string ticket)
+        {
+            Stage(ticket,null,null,true);
+        }
+
+        private static PreparedDriver Stage(string ticket,string expectedInstance,string expectedHash,bool confirm)
+        {
+            string source=Source(ticket);
+            var request=ReadManifest(source,ticket);
+            string hash=confirm?request.Files.Single(entry=>entry.RelativePath==request.Inf).Hash:
+                CheckSelection(request,expectedInstance,expectedHash);
+            string root=DriverStage.WorkspaceRoot();
             string work=Path.Combine(root,"vendor-stage-"+Guid.NewGuid().ToString("N"));
-            var acl=new DirectorySecurity();
-            acl.SetAccessRuleProtection(true,false);
-            foreach(var sid in new[]{WellKnownSidType.BuiltinAdministratorsSid,WellKnownSidType.LocalSystemSid})
-                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid,null),FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-            Directory.CreateDirectory(work,acl);
+            DriverBackup.NewDirectory(work,true);
             try{
-                var request=VerifySnapshot(source,work,ticket);
+                CopySnapshot(source,work,request,true);
                 string inf=Path.Combine(work,"payload",request.Inf.Replace('/',Path.DirectorySeparatorChar));
                 if(!VendorSignature.VendorInfMatches(inf,request.Vendor,request.Class))
                     throw new InvalidDataException("INF class, provider or catalog signature invalid.");
                 string hardware=LiveMatch(request,inf);
-                DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
-                    request.Vendor+" / "+request.Class+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
-                    DriverHost.T("Будет добавлен только пакет. Выберите устройство и драйвер для установки отдельно после подготовки.",
-                        "Only the package will be staged. Select the device and driver separately after staging."));
-                LiveMatch(request,inf);
-                string util=Path.Combine(Environment.SystemDirectory,"pnputil.exe");
-                using(var process=Process.Start(new ProcessStartInfo(util,"/add-driver \""+inf+"\""){
-                    WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false,CreateNoWindow=true
-                })){
-                    process.WaitForExit();
-                    if(process.ExitCode!=0)throw new Win32Exception(process.ExitCode,"PnPUtil failed to stage the package ("+process.ExitCode+").");
+                if(confirm){
+                    DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
+                        request.Vendor+" / "+request.Class+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
+                        DriverHost.T("Будет добавлен только пакет. Выберите устройство и драйвер для установки отдельно после подготовки.",
+                            "Only the package will be staged. Select the device and driver separately after staging."));
                 }
-            }finally{Directory.Delete(work,true);}
+                LiveMatch(request,inf);
+                PreparedDriver prepared=DriverStage.PublishVerifiedInf(inf);
+                if(!String.Equals(prepared.Hash,hash,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Published INF differs from vendor manifest.");
+                return prepared;
+            }finally{
+                DriverBackup.TrustedParent(root);
+                DriverBackup.VerifyProtection(root,true);
+                DriverBackup.CheckCleanupTree(work);
+                Directory.Delete(work,true);
+            }
         }
     }
 }

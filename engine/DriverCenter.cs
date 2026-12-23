@@ -49,16 +49,10 @@ namespace Wsm
         {
             if(command=="batch" || command=="batch-backup") return DriverBatch.Valid(identity);
             if (String.IsNullOrEmpty(identity) || identity.Length > 64) return false;
-            if (command == "install" || command == "stage-vendor") return Regex.IsMatch(identity, @"\A[0-9a-f]{64}\z");
+            if (command == "install" || command == "stage-vendor" || command=="batch-update") return DriverMixedBatch.ValidTicket(identity);
             Guid id;
             if (command == "rollback") return Guid.TryParseExact(identity, "N", out id) && id != Guid.Empty && identity == id.ToString("N");
-            if (command != "stage") return false;
-            string[] parts = identity.Split('.');
-            int revision;
-            return parts.Length == 2 && Guid.TryParseExact(parts[0], "D", out id) && id != Guid.Empty &&
-                String.Equals(parts[0], id.ToString("D"), StringComparison.Ordinal) &&
-                int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out revision) &&
-                parts[1] == revision.ToString(CultureInfo.InvariantCulture);
+            return command=="stage"&&DriverMixedBatch.ValidWua(identity);
         }
 
         internal static string Run(string command, string identity, bool en)
@@ -91,7 +85,7 @@ namespace Wsm
             if (command == "stage" || command == "stage-vendor") return en
                 ? "The package is staged. Search the local Driver Store, then select the device and INF you want to install."
                 : "Пакет добавлен в хранилище. Выполните поиск в локальном Driver Store и выберите устройство и INF для установки.";
-            if(command=="batch" || command=="batch-backup") return code==3010
+            if(command=="batch" || command=="batch-backup" || command=="batch-update") return code==3010
                 ? (en?"Original packages are backed up. Queue paused for Windows restart. Review the journal and rescan after reboot.":"Исходные пакеты сохранены. Очередь остановлена для перезагрузки. После неё проверьте журнал и повторите поиск.")
                 : (en?"Original packages backed up and all selected operations verified. Per-device rollback is available in the journal.":"Исходные пакеты сохранены, все выбранные операции проверены. Откат каждого устройства доступен в журнале.");
             string result = code == 3010

@@ -62,6 +62,7 @@ internal static class CoreTests
             Console.WriteLine("Passed "+count+" checks.");
             DriverJournalTests.Run();
             UnifiedScanTests.Run();
+            MixedDriverTests.Run();
             VendorSourcesTests.Run();
             var n=VendorDrivers.Match("NVIDIA GeForce RTX 4060",@"PCI\VEN_10DE&DEV_1234","Display",new[]{@"PCI\VEN_10DE&DEV_1234"});
             var amd=VendorDrivers.Match("AMD Radeon RX 7800 XT",@"PCI\VEN_1002&DEV_1234","Display",new[]{@"PCI\VEN_1002&DEV_1234"});

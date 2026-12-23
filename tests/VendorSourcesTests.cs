@@ -9,6 +9,51 @@ internal static class VendorSourcesTests
         if(!condition)throw new InvalidDataException(message);
     }
 
+    private static void RejectUpdate(Action action,string description)
+    {
+        try{action();}catch(InvalidOperationException){return;}
+        throw new InvalidDataException("Accepted "+description+".");
+    }
+
+    private static void TestUpdateSelection()
+    {
+        string generic=@"PCI\VEN_8086&DEV_15B7",specific=generic+"&SUBSYS_00018086";
+        string[] ids={specific,generic};
+        var device=VendorDrivers.Match("Intel Ethernet",specific+@"\FIXTURE","Net",ids);
+        var original=new DriverCandidate{Instance=device.Instance,ClassGuid=DriverTicket.ClassId(device.Class),
+            CurrentInf="oem12.inf",CurrentProvider="Intel Corporation",CurrentVersion="1.0.0.0"};
+        string root=Path.Combine(Path.GetTempPath(),"WSM-selection-fixture");
+        Func<string,string,string,string,VendorInfCandidate> candidate=(file,provider,version,hardware)=>
+            new VendorInfCandidate(root,Path.Combine(root,file),provider,version,hardware,new string('a',64));
+        var genericNewer=candidate("generic.inf","Intel","50.0.0.0",generic);
+        var specificOlder=candidate("specific-older.inf","Intel","2.0.0.0",specific);
+        var specificNewer=candidate("specific-newer.inf","Intel Corporation","3.0.0.0",specific);
+        var wrongId=candidate("wrong.inf","Intel","100.0.0.0",@"PCI\VEN_8086&DEV_FFFF");
+        var wrongProvider=candidate("impostor.inf","Other company","100.0.0.0",specific);
+        var current=candidate("current.inf","Intel","1.0.0.0",specific);
+        using(var inspection=new VendorInspection("fixture") {Device=device,
+            Candidates=new[]{genericNewer,specificOlder,specificNewer,wrongId,wrongProvider,current}}){
+            Check(VendorPackage.SelectUpdate(inspection,original)==specificNewer,"Specific hardware ID and highest comparable version not selected.");
+            var tie=candidate("tie.inf","Intel","3.0.0.0",specific);
+            inspection.Candidates=new[]{specificNewer,tie};
+            RejectUpdate(()=>VendorPackage.SelectUpdate(inspection,original),"ambiguous equal-rank vendor package");
+            inspection.Candidates=new[]{wrongId,wrongProvider,current};
+            RejectUpdate(()=>VendorPackage.SelectUpdate(inspection,original),"unrelated or current vendor package");
+            inspection.Candidates=new[]{specificNewer};
+            original.Instance+=@"\OTHER";
+            RejectUpdate(()=>VendorPackage.SelectUpdate(inspection,original),"vendor package for another device");
+        }
+        string inf=Path.Combine(Path.GetTempPath(),"WSM-ID-fixture-"+Guid.NewGuid().ToString("N")+".inf");
+        try{
+            File.WriteAllText(inf,"[Version]\r\nSignature=\"$Windows NT$\"\r\nClass=Net\r\nClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}\r\n"+
+                "[Manufacturer]\r\nIntel=Models,NTamd64\r\n[Models.NTamd64]\r\nGeneric=Install,"+generic+"\r\nSpecific=Install,"+specific+"\r\n");
+            Check(InfModels.MatchingId(inf,ids)==specific,"Earlier generic model masked exact subsystem ID.");
+            Check(InfModels.Supports(inf,generic),"Single hardware-ID matching regressed.");
+            Check(!InfModels.Supports(inf,@"PCI\VEN_8086&DEV_FFFF"),"Unrelated hardware matched INF.");
+        }finally{File.Delete(inf);}
+        Console.WriteLine("PASS vendor automatic INF choice: hardware specificity, comparable version, provider, tie rejection and exact device identity.");
+    }
+
     private static VendorDevice Device(string name,string cls,string hardware)
     {
         return VendorDrivers.Match(name,hardware+@"\FIXTURE",cls,new[]{hardware});
@@ -60,5 +105,6 @@ internal static class VendorSourcesTests
         Check(!VendorDrivers.CatalogPayload(payload.Split('\n')[0],out candidate,out hash),"Missing hash accepted.");
         Check(!VendorDrivers.Official(new Uri(url),"Realtek"),"Catalog CDN enabled outside a verified Catalog offer.");
         Console.WriteLine("PASS Intel pinned sources, Realtek portal, exact Catalog identity, platform, hash and source checks.");
+        TestUpdateSelection();
     }
 }

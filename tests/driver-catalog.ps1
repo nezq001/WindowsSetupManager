@@ -1,4 +1,6 @@
-# Verify an unmodified Microsoft Update Catalog sample without staging or binding a driver.
+# Verify an unmodified Microsoft Update Catalog sample. Only an elevated disposable
+# GitHub-hosted Windows runner can stage the verified INF with no matching device.
+# On developer systems this fixture only reads, extracts and verifies driver files.
 $ErrorActionPreference='Stop'
 $tester=Join-Path (Split-Path $PSScriptRoot) 'build\DriverBrokerTests.exe'
 $uri='https://catalog.s.download.windowsupdate.com/c/msdownload/update/driver/drvs/2018/04/e1565ca6-084e-45dc-ae81-48f70a057bec_ba1cd5081d383a595f627fc44c4704f9a87eba13.cab'

@@ -48,6 +48,9 @@ namespace Wsm
             uint line; IntPtr file=SetupOpenInfFileW(inf,null,2,out line);
             if(file==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
             try {
+                // Windows supplies hardware IDs from most to least specific. A
+                // generic model line in an INF may precede an exact subsystem ID.
+                int best=hardwareIds.Length;
                 Context manufacturer;
                 if(!SetupFindFirstLineW(file,"Manufacturer",null,out manufacturer)) return null;
                 var text=new StringBuilder(4096);
@@ -61,12 +64,13 @@ namespace Wsm
                         for(uint field=2;field<=count;field++) {
                             if(!SetupGetStringFieldW(ref model,field,text,(uint)text.Capacity,out needed))continue;
                             string modelId=text.ToString();
-                            string match=Array.Find(hardwareIds,id=>String.Equals(modelId,id,StringComparison.OrdinalIgnoreCase));
-                            if(match!=null)return match;
+                            int index=Array.FindIndex(hardwareIds,id=>String.Equals(modelId,id,StringComparison.OrdinalIgnoreCase));
+                            if(index==0)return hardwareIds[0];
+                            if(index>0&&index<best)best=index;
                         }
                     } while(SetupFindNextLine(ref model,out model));
                 } while(SetupFindNextLine(ref manufacturer,out manufacturer));
-                return null;
+                return best<hardwareIds.Length?hardwareIds[best]:null;
             } finally {SetupCloseInfFile(file);}
         }
     }

@@ -63,7 +63,7 @@ namespace Wsm.Tests
             Assert(list.Items.Count == 2, "Missing local package choices.");
             var checks=Descendants<CheckBox>(panel).Where(c=>c.Tag is DriverCandidate).ToArray();
             Assert(checks.Length==2, "Missing batch checkboxes.");
-            var apply=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Verify, back up and update selected":"Проверить, сохранить и обновить выбранные"));
+            var apply=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные"));
             Assert(!apply.IsEnabled,"Update action enabled for empty selection.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"0 / 20"),"Missing initial selected count.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"original drivers backed up":"резервную копию исходных драйверов")),"Missing backup guarantee in the update panel.");
@@ -82,10 +82,10 @@ namespace Wsm.Tests
             string hex = new String('a',64);
             string guid = "10b226b5-234d-4e93-a222-40cf92d3f873";
             Func<string,string,bool> valid = (op,id) => (bool)validate.Invoke(null,new object[]{op,id});
-            Assert(valid("install",hex) && valid("stage-vendor",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2") && valid("batch-backup",hex+","+new String('b',64)),"Valid driver identity rejected.");
+            Assert(valid("install",hex) && valid("stage-vendor",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2") && valid("batch-backup",hex+","+new String('b',64))&&valid("batch-update",hex),"Valid driver identity rejected.");
             Assert(!valid("stage-vendor",hex+" ") && !valid("stage-vendor",@"C:\driver.exe") && !valid("install",hex+" ") && !valid("rollback"," "+guid.Replace("-","")) &&
                 !valid("stage",guid+".02") && !valid("stage",guid+".2 /extra") &&
-                !valid("install",@"C:\driver.inf") && !valid("batch-backup",hex+","+hex) && !valid("batch-backup",hex+", C:\\driver.inf") && !valid("unknown",hex),"Unexpected driver identity accepted.");
+                !valid("install",@"C:\driver.inf") && !valid("batch-backup",hex+","+hex) && !valid("batch-backup",hex+", C:\\driver.inf") && !valid("batch-update",@"C:\driver.inf")&&!valid("batch-update",hex+","+hex)&&!valid("unknown",hex),"Unexpected driver identity accepted.");
         }
 
         private static void VendorSelection(bool english)
@@ -121,11 +121,15 @@ namespace Wsm.Tests
             Func<DriverCandidate,string> ticket=c=>(string)key.Invoke(null,new object[]{c});
             var batch=Field<HashSet<string>>("batchSelection");batch.Clear();
             batch.Add(ticket(other));batch.Add(ticket(alternate));
+            var external=Field<HashSet<UnifiedDriverOffer>>("externalBatchSelection");external.Clear();
+            var conflictingExternal=new UnifiedDriverOffer{Instance=selected.Instance};var unrelatedExternal=new UnifiedDriverOffer{Instance="TEST-NET"};
+            external.Add(conflictingExternal);external.Add(unrelatedExternal);
             var selectMatch=typeof(Shell).GetMethod("SelectPreparedMatch",Private);
             Assert((bool)selectMatch.Invoke(window,new object[]{refreshed,selected.Instance,hash}),"Could not select prepared driver's digest.");
             Assert(batch.Count==2&&batch.Contains(ticket(selected))&&batch.Contains(ticket(other)),"Prepared driver batch selection lost another device or retained a conflicting INF.");
+            Assert(external.SetEquals(new[]{unrelatedExternal}),"Manual staging retained a remote selection for the same device or lost another selection.");
             Assert(!(bool)selectMatch.Invoke(window,new object[]{refreshed,selected.Instance,new String('f',64)}),"Unknown INF digest selected for batch.");
-            batch.Clear();
+            batch.Clear();external.Clear();
         }
         private static void UnifiedDriverSelection(bool english)
         {
@@ -134,13 +138,16 @@ namespace Wsm.Tests
             var differentProvider=new DriverCandidate{Instance="TEST-ALTERNATE",Name="Alternative fixture",CurrentInf="oem7.inf",Inf="oem8.inf",CurrentProvider="Microsoft",Provider="Fixture",CurrentVersion="1.0",Version="99.0"};
             var vendor=new VendorDevice{Instance="TEST-VENDOR",Name="Vendor fixture",Vendor="Intel",Class="Net",Page="https://www.intel.com/",Download="https://downloadmirror.intel.com/driver.zip"};
             var portal=new VendorDevice{Instance="TEST-PORTAL",Name="Portal fixture",Vendor="Realtek",Class="Net",Page="https://www.realtek.com/download"};
+            var wua=new UnifiedDriverOffer{Title="WU compatible",Source="Windows Update",Status="wua",Device="WU fixture",Instance="TEST-WUA",WuaKey="10b226b5-234d-4e93-a222-40cf92d3f873.2",CurrentInf="oem9.inf",CurrentVersion="1.2",BatchEligible=true,OriginalKey=new string('a',64)};
+            var competingWua=new UnifiedDriverOffer{Title="WU for local device",Source="Windows Update",Status="wua",Device=older.Name,Instance=older.Instance,WuaKey="531817b5-234d-4e93-a222-40cf92d3f873.4",CurrentInf=older.CurrentInf,CurrentVersion=older.CurrentVersion,BatchEligible=true,OriginalKey=new string('b',64)};
+            var directVendor=new UnifiedDriverOffer{Title="Source offer",Source="Intel",Status="vendor",Device=vendor.Name,Instance=vendor.Instance,Vendor=vendor,CurrentInf="oem10.inf",CurrentVersion="1.2",BatchEligible=true,OriginalKey=new string('c',64)};
+            var unavailableWua=new UnifiedDriverOffer{Title="No verified original",Source="Windows Update",Status="wua",Device="No rollback fixture",Instance="TEST-WUA-UNAVAILABLE",WuaKey="289217b5-234d-4e93-a222-40cf92d3f873.3",BatchEligible=true};
             var fixture=new UnifiedDriverResult{
                 DeviceCount=12,Local=new[]{older,newest,differentProvider},Vendors=new[]{vendor,portal},
                 Errors=new[]{"Offline fixture"},
                 Offers=new[]{
                     new UnifiedDriverOffer{Title="Active candidate",Source="Driver Store",Status="update",Device=older.Name,Instance=older.Instance,Candidate=older},
-                    new UnifiedDriverOffer{Title="WU compatible",Source="Windows Update",Status="wua",Device="WU fixture",Instance="TEST-WUA",WuaKey="10b226b5-234d-4e93-a222-40cf92d3f873.2",CurrentInf="oem9.inf",CurrentVersion="1.2"},
-                    new UnifiedDriverOffer{Title="Source offer",Source="Intel",Status="vendor",Device=vendor.Name,Instance=vendor.Instance,Vendor=vendor},
+                    wua,competingWua,directVendor,unavailableWua,
                     new UnifiedDriverOffer{Title="Portal offer",Source="Realtek",Status="portal",Device=portal.Name,Instance=portal.Instance,Vendor=portal},
                     new UnifiedDriverOffer{Title="Missing fixture",Detail="PnP 28",Source="Windows",Status="missing",Device="Unknown device",Instance="TEST-MISSING"}
                 }
@@ -149,6 +156,7 @@ namespace Wsm.Tests
             typeof(Shell).GetField("driverCandidates",Private).SetValue(window,fixture.Local);
             typeof(Shell).GetField("vendorDevices",Private).SetValue(window,fixture.Vendors);
             Field<HashSet<string>>("batchSelection").Clear();
+            var external=Field<HashSet<UnifiedDriverOffer>>("externalBatchSelection");external.Clear();
             Call("Go","drivers");Pump();
             var panel=Field<StackPanel>("body");
             string search=english?"Search":"Поиск";
@@ -159,16 +167,40 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Website verification required":"Требуется подтверждение на сайте")),"Portal status is not distinct.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Stage package":"Подготовить пакет")),"Missing WUA preparation action.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Device Manager":"Диспетчер устройств")),"Missing driver recovery route.");
+            var externalChecks=Descendants<CheckBox>(panel).Where(c=>c.Tag is UnifiedDriverOffer).ToArray();
+            Assert(externalChecks.Length==3&&externalChecks.Any(c=>ReferenceEquals(c.Tag,directVendor))&&!externalChecks.Any(c=>ReferenceEquals(c.Tag,unavailableWua)),"Batch must expose WUA and direct vendor offers, excluding unavailable or portal-only packages.");
+            var selectAvailable=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select available offers":"Выбрать доступные предложения"));
+            selectAvailable.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            panel=Field<StackPanel>("body");
+            Assert(external.SetEquals(new[]{wua,competingWua,directVendor})&&Field<HashSet<string>>("batchSelection").Count==0,"Combined selection ignored source priority or omitted eligible external packages.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"3 / 20"),"Mixed batch count missing.");
             var select=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select confirmed updates":"Выбрать проверенные обновления"));
             select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             var batch=Field<HashSet<string>>("batchSelection");
             var key=typeof(Shell).Assembly.GetType("Wsm.DriverTicket").GetMethod("Key",BindingFlags.Public|BindingFlags.Static);
             string expected=(string)key.Invoke(null,new object[]{newest});
-            Assert(batch.Count==1&&batch.Contains(expected),"The selector included an unconfirmed provider or duplicate device instead of the newest exact package.");
-            var checks=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is DriverCandidate).ToArray();
+            Assert(batch.Count==1&&batch.Contains(expected)&&external.Count==0,"The selector included an unconfirmed provider or duplicate device instead of the newest exact package.");
+            panel=Field<StackPanel>("body");
+            var checks=Descendants<CheckBox>(panel).Where(c=>c.Tag is DriverCandidate).ToArray();
+            externalChecks=Descendants<CheckBox>(panel).Where(c=>c.Tag is UnifiedDriverOffer).ToArray();
             Assert(checks.Count(c=>c.IsChecked==true)==1,"Confirmed checkbox state did not appear.");
+            externalChecks.Single(c=>ReferenceEquals(c.Tag,competingWua)).IsChecked=true;
+            Assert(checks.Count(c=>c.IsChecked==true)==0&&batch.Count==0&&external.Contains(competingWua),"Selecting an external offer did not uncheck the conflicting local update.");
             checks.Single(c=>ReferenceEquals(c.Tag,older)).IsChecked=true;
-            Assert(checks.Count(c=>c.IsChecked==true)==1&&batch.Contains((string)key.Invoke(null,new object[]{older})),"Choosing another INF for the same device left conflicting selections.");
+            Assert(checks.Count(c=>c.IsChecked==true)==1&&batch.Contains((string)key.Invoke(null,new object[]{older}))&&external.Count==0,"Choosing another INF for the same device left conflicting selections.");
+            externalChecks.Single(c=>ReferenceEquals(c.Tag,wua)).IsChecked=true;
+            Assert(batch.Count==1&&external.Count==1&&Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"2 / 20"),"Mixed local and remote selection not reflected in shared count.");
+            // A local-only refresh temporarily has no candidate list. Both selections must
+            // survive until the refreshed inventory is available, without enabling updating.
+            typeof(Shell).GetField("driverCandidates",Private).SetValue(window,null);
+            typeof(Shell).GetField("loadingCandidates",Private).SetValue(window,true);
+            Call("Go","drivers");panel=Field<StackPanel>("body");
+            Assert(batch.Count==1&&external.Count==1,"Local inventory refresh discarded a checked local or remote update.");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные")).IsEnabled,"Update action enabled during local refresh.");
+            typeof(Shell).GetField("driverCandidates",Private).SetValue(window,fixture.Local);
+            typeof(Shell).GetField("loadingCandidates",Private).SetValue(window,false);
+            Call("Go","drivers");panel=Field<StackPanel>("body");
+            Assert(Descendants<CheckBox>(panel).Count(c=>c.IsChecked==true)==2,"Selections were not restored after local inventory refresh.");
             var batchId=Guid.NewGuid();
             typeof(Shell).GetField("rollbackOptions",Private).SetValue(window,new[]{
                 new DriverJournalRecord{Selection=newest,BackupId=batchId,Status="PendingRestart",ActiveInf=newest.CurrentInf},
@@ -180,7 +212,22 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Verification is pending":"Проверка ожидает")),"Pending restart state is missing from the driver history.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Active INF ":"Активный INF ")+differentProvider.Inf),"Missing verified active INF in driver history.");
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,english?"Roll back driver":"Откатить драйвер"))==1,"Rollback offered to a pending restart or missing for a verified driver.");
+            typeof(Shell).GetField("driverCandidates",Private).SetValue(window,new DriverCandidate[0]);
+            Call("Go","drivers");panel=Field<StackPanel>("body");
+            Assert(Descendants<CheckBox>(panel).Count(c=>c.Tag is UnifiedDriverOffer)==3&&Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные")),"External-only update queue missing when no local alternatives are staged.");
+            fixture.Offers=fixture.Offers.Concat(Enumerable.Range(0,22).Select(i=>new UnifiedDriverOffer{
+                Title="Extra fixture "+i,Device="Extra",Instance="TEST-EXTRA-"+i,CurrentInf="oem42.inf",CurrentVersion="1.0",Source="Windows Update",Status="wua",
+                WuaKey=Guid.NewGuid().ToString("D")+".1",BatchEligible=true,OriginalKey=new string('d',64)
+            })).ToArray();
+            Call("Go","drivers");panel=Field<StackPanel>("body");
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select available offers":"Выбрать доступные предложения"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();panel=Field<StackPanel>("body");
+            Assert(external.Count==20&&Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"20 / 20"),"Combined selection exceeded the queue limit.");
+            var excess=Descendants<CheckBox>(panel).First(c=>c.Tag is UnifiedDriverOffer&&c.IsChecked==false);
+            Assert(!excess.IsEnabled,"An unrelated extra package remained available when the queue was full.");
+            excess.IsChecked=true;Assert(excess.IsChecked==false&&external.Count==20,"Programmatic extra package bypassed the queue limit.");
             Call("ResetDriverPanel");
+            Assert(external.Count==0&&batch.Count==0,"Combined selection survived a driver scan reset.");
             typeof(Shell).GetField("vendorDevices",Private).SetValue(window,null);
             typeof(Shell).GetField("vendorInstance",Private).SetValue(window,null);
             typeof(Shell).GetField("vendorOffer",Private).SetValue(window,null);
@@ -235,7 +282,7 @@ namespace Wsm.Tests
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection, unified search, checked update count, backup and rollback history (no installation).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, local/WUA/vendor batch selection, source priority, refresh/reset and queue limits, backup and rollback history (no installation).");
                 return 0;
             }
             catch (Exception ex)

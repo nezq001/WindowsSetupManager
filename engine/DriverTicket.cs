@@ -20,6 +20,10 @@ namespace Wsm
         public static bool CanStageClass(string name) {
             return Array.Exists(Classes,x=>String.Equals(x,name,StringComparison.OrdinalIgnoreCase));
         }
+        internal static string ClassId(string name) {
+            int index=Array.FindIndex(Classes,x=>String.Equals(x,name,StringComparison.OrdinalIgnoreCase));
+            return index<0?null:Guids[index];
+        }
         internal static bool IsChipset(string instance,string[] compatibleIds) {
             return instance.StartsWith("PCI\\",StringComparison.OrdinalIgnoreCase) && Array.Exists(compatibleIds,
                 x=>System.Text.RegularExpressions.Regex.IsMatch(x,@"\APCI\\CC_(?:0C05|0780)(?:[0-9A-F]{2})?\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase));
@@ -47,6 +51,18 @@ namespace Wsm
                     c.CurrentVersion,c.CurrentProvider,c.CurrentHash,c.Inf,c.Section,c.Version,c.Provider,c.Hash,c.Signer })
                     writer.Write(field??"");
                 writer.Write(c.Rank);
+                writer.Flush();
+                return BitConverter.ToString(sha.ComputeHash(stream.ToArray())).Replace("-","").ToLowerInvariant();
+            }
+        }
+
+        // Independent of the proposed target, this identifies the original active driver.
+        internal static string OriginalKey(DriverCandidate c) {
+            using(var stream=new MemoryStream())
+            using(var writer=new BinaryWriter(stream,Encoding.UTF8,true))
+            using(var sha=SHA256.Create()) {
+                foreach(string field in new[]{"WSM-original-v1",c.Instance,c.ClassGuid,c.CurrentInf,c.CurrentSection,
+                    c.CurrentVersion,c.CurrentProvider,c.CurrentHash})writer.Write((field??"").ToUpperInvariant());
                 writer.Flush();
                 return BitConverter.ToString(sha.ComputeHash(stream.ToArray())).Replace("-","").ToLowerInvariant();
             }

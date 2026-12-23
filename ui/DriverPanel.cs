@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,7 +15,8 @@ namespace Wsm
         private bool loadingCandidates, loadingRollbacks;
         private string candidateError, rollbackError, selectedTicket;
         private int driverRevision;
-        private readonly System.Collections.Generic.HashSet<string> batchSelection=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> batchSelection=new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<UnifiedDriverOffer> externalBatchSelection=new HashSet<UnifiedDriverOffer>();
 
         private void ResetDriverPanel()
         {
@@ -77,24 +79,23 @@ namespace Wsm
         {
             DriverSearchHeader();
             var panel = new StackPanel();
-            panel.Children.Add(Txt(T("Совместимые пакеты в Driver Store","Compatible packages in Driver Store"),17,Fg,true));
-            panel.Children.Add(Txt(T("Выберите совместимый подписанный INF для конкретного устройства. Поиск проверяет пакеты, уже сохранённые Windows.",
-                "Choose a compatible signed INF for one device. The search examines packages already staged by Windows."),13,Muted,false));
+            panel.Children.Add(Txt(T("Обновление выбранных драйверов","Update selected drivers"),17,Fg,true));
             bool canChange = DriverCenter.Installed;
             if (!canChange) panel.Children.Add(Txt(DriverCenter.HostRequirement(en),13,Accent,false));
 
-            if(driverSearchResult==null&&!driverSearchRunning)panel.Children.Add(Txt(T("Нажмите «Поиск», чтобы получить список совместимых пакетов.","Press Search to list eligible packages."),13,Muted,false));
+            if(driverSearchResult==null&&!driverSearchRunning&&driverCandidates==null)panel.Children.Add(Txt(T("Нажмите «Поиск», чтобы получить предложения обновления и совместимые пакеты.","Press Search to find update offers and compatible packages."),13,Muted,false));
             if (candidateError != null) panel.Children.Add(Txt(candidateError,13,Muted,false));
-            if (driverCandidates != null)
+            var candidates=driverCandidates??new DriverCandidate[0];
+            var external=EligibleBatchOffers();
+            if(candidates.Length>0||external.Length>0)
+                AddBatchSelector(panel,canChange&&!loadingCandidates&&!driverSearchRunning&&!vendorBusy&&!busy,candidates,external);
+            else if(driverCandidates!=null||driverSearchResult!=null)
+                panel.Children.Add(Txt(T("Подходящих пакетов для автоматического обновления не обнаружено.",
+                    "No eligible packages for automatic updating were found."),13,Muted,false));
+            if(candidates.Length>0)
             {
-                if (driverCandidates.Length == 0) panel.Children.Add(Txt(T(
-                    "Подходящих альтернатив текущим драйверам не обнаружено.",
-                    "No eligible alternative to a currently active driver was found."),13,Muted,false));
-                else {
-                    AddBatchSelector(panel,canChange);
-                    var packageDetails=new StackPanel();AddCandidateSelector(packageDetails,canChange);
-                    panel.Children.Add(new Expander{Header=Txt(T("Сведения об отдельном пакете","Single-package details"),14,Fg,true),Content=packageDetails,Foreground=Fg,Margin=new Thickness(0,8,0,0)});
-                }
+                var packageDetails=new StackPanel();AddCandidateSelector(packageDetails,canChange);
+                panel.Children.Add(new Expander{Header=Txt(T("Сведения об отдельном пакете Driver Store","Single Driver Store package details"),14,Fg,true),Content=packageDetails,Foreground=Fg,Margin=new Thickness(0,8,0,0)});
             }
             body.Children.Add(Surface(panel));
             ExternalDriverOffers(canChange);
@@ -139,68 +140,127 @@ namespace Wsm
             body.Children.Add(Surface(rollback));
         }
 
-        private void AddBatchSelector(StackPanel panel,bool canChange)
+        private static string BatchInstance(object option)
         {
-            panel.Children.Add(Txt(T("Пакетное обновление с резервной копией","Batch update with backup"),16,Fg,true));
-            panel.Children.Add(Txt(T("Отметьте по одному совместимому пакету для каждого устройства (до 20). Предложения внешних источников сначала подготовьте в Driver Store.",
-                "Check one compatible package per device (up to 20). Prepare external offers in the Driver Store first."),13,Muted,false));
+            var candidate=option as DriverCandidate;
+            return candidate!=null?candidate.Instance:((UnifiedDriverOffer)option).Instance;
+        }
+
+        private bool BatchChecked(object option)
+        {
+            var candidate=option as DriverCandidate;
+            return candidate!=null?batchSelection.Contains(DriverTicket.Key(candidate)):externalBatchSelection.Contains((UnifiedDriverOffer)option);
+        }
+
+        private void SetBatchChecked(object option,bool selected)
+        {
+            var candidate=option as DriverCandidate;
+            if(candidate!=null){
+                string key=DriverTicket.Key(candidate);
+                if(selected)batchSelection.Add(key);else batchSelection.Remove(key);
+            }else{
+                var offer=(UnifiedDriverOffer)option;
+                if(selected)externalBatchSelection.Add(offer);else externalBatchSelection.Remove(offer);
+            }
+        }
+
+        private object[] SuggestedBatchOffers(UnifiedDriverOffer[] external,DriverCandidate[] confirmed)
+        {
+            // Do not guess between multiple external packages for the same device.
+            var wua=external.Where(o=>o.Status=="wua").GroupBy(o=>o.Instance,StringComparer.OrdinalIgnoreCase)
+                .Where(g=>g.Count()==1).Select(g=>(object)g.Single());
+            var vendor=external.Where(o=>o.Status=="vendor").GroupBy(o=>o.Instance,StringComparer.OrdinalIgnoreCase)
+                .Where(g=>g.Count()==1).Select(g=>(object)g.Single());
+            var recommendations=wua.Concat(confirmed.Cast<object>()).Concat(vendor);
+            return recommendations.GroupBy(BatchInstance,StringComparer.OrdinalIgnoreCase).Select(g=>g.First()).ToArray();
+        }
+
+        private void AddBatchSelector(StackPanel panel,bool canChange,DriverCandidate[] candidates,UnifiedDriverOffer[] external)
+        {
+            panel.Children.Add(Txt(T("Отметьте по одному пакету для каждого устройства (до 20). WSM автоматически загрузит выбранные внешние пакеты и проверит их перед обновлением.",
+                "Check one package per device (up to 20). WSM automatically downloads selected external packages and verifies them before updating."),13,Muted,false));
             var choices=ConfirmedDriverUpdates();
+            var suggested=SuggestedBatchOffers(external,choices);
+            // Local inventory is temporarily null while a separate Driver Store refresh
+            // is running. Resolve retained tickets only once that refresh completes.
+            if(driverCandidates!=null)batchSelection.IntersectWith(candidates.Select(DriverTicket.Key));
+            externalBatchSelection.IntersectWith(external);
+            if(external.Length>0&&suggested.Length>0){
+                var choose=Btn(T("Выбрать доступные предложения","Select available offers"),()=>{
+                    batchSelection.Clear();externalBatchSelection.Clear();
+                    foreach(var option in suggested.Take(DriverBatch.Limit))SetBatchChecked(option,true);
+                    RefreshDriverPanel();
+                },false);
+                choose.HorizontalAlignment=HorizontalAlignment.Left;choose.Margin=new Thickness(0,8,0,4);
+                choose.IsEnabled=!loadingCandidates&&!driverSearchRunning&&!vendorBusy&&!busy;
+                panel.Children.Add(choose);
+                panel.Children.Add(Txt(T("Выбор отдаёт приоритет Windows Update, затем проверенным локальным обновлениям и предложениям производителей. Пакеты производителей проверяются после загрузки.",
+                    "Selection prioritizes Windows Update, confirmed local updates, then manufacturer offers. Manufacturer packages are verified after download."),12,Muted,false));
+                if(suggested.Length>DriverBatch.Limit)panel.Children.Add(Txt(T("Будут отмечены первые 20 устройств.","The first 20 devices will be checked."),12,Muted,false));
+            }
             if(choices.Length>0){
                 var choose=Btn(T("Выбрать проверенные обновления","Select confirmed updates"),()=>{
-                    batchSelection.Clear();
+                    batchSelection.Clear();externalBatchSelection.Clear();
                     foreach(var candidate in choices.Take(DriverBatch.Limit))batchSelection.Add(DriverTicket.Key(candidate));
                     RefreshDriverPanel();
                 },false);
                 choose.HorizontalAlignment=HorizontalAlignment.Left;choose.Margin=new Thickness(0,8,0,4);
+                choose.IsEnabled=!loadingCandidates&&!driverSearchRunning&&!vendorBusy&&!busy;
                 panel.Children.Add(choose);
                 if(choices.Length>DriverBatch.Limit)panel.Children.Add(Txt(T("Будут отмечены первые 20 устройств.","The first 20 devices will be checked."),12,Muted,false));
             }
-            var checkedItems=new System.Collections.Generic.List<CheckBox>();
+            var checkedItems=new List<CheckBox>();
             var count=Txt("",13,Fg,true);
             count.Margin=new Thickness(0,8,0,3);
-            var start=Btn(T("Проверить, сохранить и обновить выбранные","Verify, back up and update selected"),delegate {
-                var selected=checkedItems.Where(c=>c.IsChecked==true).Select(c=>(DriverCandidate)c.Tag).ToArray();
+            var start=Btn(T("Загрузить, проверить и обновить выбранные","Download, verify and update selected"),delegate {
+                var selected=checkedItems.Where(c=>c.IsChecked==true).Select(c=>c.Tag).ToArray();
                 if(!canChange||selected.Length==0||selected.Length>DriverBatch.Limit||
-                    selected.Select(c=>c.Instance).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=selected.Length)return;
-                var title=T("План обновления выбранных драйверов","Selected driver update plan");
-                string summary=T("Будут повторно проверены подписи, совместимость, ранг и исходные INF всех выбранных устройств. До первого обновления будет создана и проверена резервная копия исходных пакетов.",
-                    "Signatures, compatibility, rank and original INFs will be rechecked for all selected devices. A backup of the original packages will be created and verified before the first update.")+
-                    Environment.NewLine+Environment.NewLine+T("Папка резервных копий (для крупных драйверов может потребоваться несколько ГБ)","Backup folder (large drivers may require several GB)")+Environment.NewLine+DriverCenter.BackupRoot+
-                    Environment.NewLine+Environment.NewLine+T("Устройств выбрано ","Devices selected ")+selected.Length+
-                    Environment.NewLine+Environment.NewLine+String.Join(Environment.NewLine+Environment.NewLine,selected.Select(c=>c.Name+" • "+c.Instance+Environment.NewLine+
-                        c.CurrentInf+" ("+c.CurrentVersion+") → "+c.Inf+" ("+c.Version+")"+Environment.NewLine+
-                        c.Provider+" • "+c.Signer+Environment.NewLine+DriverTicket.Risk(c.ClassGuid,en)))+
-                    Environment.NewLine+Environment.NewLine+T("Windows запросит права администратора. При сбое, отмене, неподтверждённом результате или необходимости перезагрузки очередь остановится. Проверьте журнал; для успешно обновлённых устройств доступен откат.",
-                        "Windows will request administrator approval. Processing stops on failure, cancellation, an unverified result or a required restart. Review the journal for rollback of completed device updates.");
-                if(!PreviewConfirm(title,summary,T("Начать проверку и обновление","Start verification and update")))return;
-                string tickets=String.Join(",",selected.Select(DriverTicket.Key));bool english=en;
-                ResetDriverPanel();RunAction(title,()=>DriverCenter.Run("batch-backup",tickets,english));
+                    selected.Select(BatchInstance).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=selected.Length)return;
+                RunMixedDriverBatch(selected.OfType<DriverCandidate>().ToArray(),selected.OfType<UnifiedDriverOffer>().ToArray());
             },true);
             start.Margin=new Thickness(0,6,0,7);
             Action selectionChanged=()=>{
                 int selected=checkedItems.Count(c=>c.IsChecked==true);
+                var selectedDevices=new HashSet<string>(checkedItems.Where(c=>c.IsChecked==true).Select(c=>BatchInstance(c.Tag)),StringComparer.OrdinalIgnoreCase);
                 count.Text=T("Выбрано ","Selected ")+selected+" / "+DriverBatch.Limit;
                 if(selected>DriverBatch.Limit)count.Text+=T("  •  Снимите лишние отметки","  •  Uncheck excess packages");
-                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit;
+                foreach(var check in checkedItems)
+                    check.IsEnabled=check.IsChecked==true||selected<DriverBatch.Limit||selectedDevices.Contains(BatchInstance(check.Tag));
+                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit&&selectedDevices.Count==selected;
                 start.Opacity=start.IsEnabled?1:0.5;
             };
             panel.Children.Add(count);
-            panel.Children.Add(Txt(T("До обновления проверим все выбранные пакеты и сохраним резервную копию исходных драйверов. При ошибке или перезагрузке очередь остановится.",
-                "All selected packages will be checked and the original drivers backed up before updating. The queue stops on failure or restart."),12,Muted,false));
+            panel.Children.Add(Txt(T("До обновления все выбранные пакеты будут загружены при необходимости и проверены. WSM сохранит резервную копию исходных драйверов. При ошибке или перезагрузке очередь остановится.",
+                "Selected packages are downloaded as needed and verified, with original drivers backed up before updating. The queue stops on failure or restart."),12,Muted,false));
             panel.Children.Add(start);
-            foreach(var item in driverCandidates) {
-                string key=DriverTicket.Key(item);
-                var label=item.Name+"  •  Driver Store  •  "+DriverStatus(UnifiedDriverScan.Newer(item)?"update":"alternate")+Environment.NewLine+
-                    (String.IsNullOrWhiteSpace(item.CurrentVersion)?"":item.CurrentVersion+"  ") + item.CurrentInf+" → "+item.Inf+"  "+item.Version;
-                var check=new CheckBox { IsChecked=batchSelection.Contains(key), Content=Txt(label,13,Fg,false),
-                    Tag=item,Foreground=Fg,Margin=new Thickness(0,5,0,0),ToolTip=DriverTicket.Risk(item.ClassGuid,en)};
+            Action<object,string,string> addOption=(option,label,guid)=>{
+                var check=new CheckBox { IsChecked=BatchChecked(option), Content=Txt(label,13,Fg,false),
+                    Tag=option,Foreground=Fg,Margin=new Thickness(0,5,0,0),ToolTip=DriverTicket.Risk(guid,en)};
                 check.Checked+=delegate {
-                    foreach(var previous in checkedItems.Where(c=>!Object.ReferenceEquals(c,check)&&c.IsChecked==true&&
-                        String.Equals(((DriverCandidate)c.Tag).Instance,item.Instance,StringComparison.OrdinalIgnoreCase)).ToArray())previous.IsChecked=false;
-                    batchSelection.Add(key);selectionChanged();
+                    var conflicts=checkedItems.Where(c=>!Object.ReferenceEquals(c,check)&&c.IsChecked==true&&
+                        String.Equals(BatchInstance(c.Tag),BatchInstance(option),StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if(checkedItems.Count(c=>c.IsChecked==true)-conflicts.Length>DriverBatch.Limit){check.IsChecked=false;return;}
+                    foreach(var previous in conflicts)previous.IsChecked=false;
+                    SetBatchChecked(option,true);selectionChanged();
                 };
-                check.Unchecked+=delegate {batchSelection.Remove(key);selectionChanged();};
+                check.Unchecked+=delegate {SetBatchChecked(option,false);selectionChanged();};
                 checkedItems.Add(check);panel.Children.Add(check);
+            };
+            if(external.Length>0){
+                panel.Children.Add(Txt(T("Предложения для загрузки","Offers to download"),15,Fg,true));
+                foreach(var offer in external){
+                    string label=offer.Device+"  •  "+offer.Source+"  •  "+DriverStatus(offer.Status)+Environment.NewLine+
+                        offer.CurrentInf+" ("+offer.CurrentVersion+") → "+offer.Title;
+                    addOption(offer,label,offer.ClassGuid);
+                }
+            }
+            if(candidates.Length>0){
+                panel.Children.Add(Txt(T("Подготовленные пакеты Driver Store","Staged Driver Store packages"),15,Fg,true));
+                foreach(var item in candidates){
+                    string label=item.Name+"  •  Driver Store  •  "+DriverStatus(UnifiedDriverScan.Newer(item)?"update":"alternate")+Environment.NewLine+
+                        (String.IsNullOrWhiteSpace(item.CurrentVersion)?"":item.CurrentVersion+"  ") + item.CurrentInf+" → "+item.Inf+"  "+item.Version;
+                    addOption(item,label,item.ClassGuid);
+                }
             }
             selectionChanged();
         }

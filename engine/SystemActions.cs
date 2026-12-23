@@ -160,7 +160,7 @@ namespace Wsm
                                     string key=OfferKey((string)identity.UpdateID,(int)identity.RevisionNumber);
                                     offers[key]=Value((object)u.Title);
                                     if(IsSkipped(key)) continue;
-                                    bool stageAllowed=match!=null && DriverTicket.CanStageClass(deviceClass);
+                                    bool stageAllowed=match!=null && DriverTicket.CanStageClass(deviceClass) && (int)u.BundledUpdates.Count==0;
                                     if(stageAllowed) stageable[key]=s;
                                     if(typed!=null) typed.Add(new DriverUpdateOffer{Key=key,Title=Value((object)u.Title),Class=deviceClass,HardwareId=hardwareId,Manufacturer=Value((object)u.DriverManufacturer),StageAllowed=stageAllowed});
                                 } finally { Release((object)identity); }

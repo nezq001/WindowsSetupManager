@@ -18,6 +18,8 @@ namespace Wsm
     public sealed class UnifiedDriverOffer
     {
         public string Title,Detail,Device,Instance,CurrentVersion,CurrentInf,Source,Status,WuaKey;
+        public string OriginalKey,ClassGuid;
+        public bool BatchEligible;
         public VendorDevice Vendor;
         public DriverCandidate Candidate;
     }
@@ -78,6 +80,20 @@ namespace Wsm
                 offers=offers.Select(v=>byId.ContainsKey(v.Instance)?byId[v.Instance]:v).ToArray();
             }
             var result=Compose(inventory.Result,local.Result,wua.Result,offers,en);
+            // Resolve the signed original only for proposals that could join the queue.
+            foreach(var group in result.Offers.Where(o=>o.BatchEligible&&o.Candidate==null).GroupBy(o=>o.Instance,StringComparer.OrdinalIgnoreCase)) {
+                try {
+                    var original=DriverNative.GetVerifiedOriginal(group.Key);
+                    foreach(var row in group) {
+                        if(!Eq(row.CurrentInf,original.CurrentInf)||!Eq(row.CurrentVersion,original.CurrentVersion)||!Eq(row.ClassGuid,original.ClassGuid))
+                            throw new InvalidOperationException("The original driver changed during search.");
+                        row.OriginalKey=DriverTicket.OriginalKey(original);
+                    }
+                }catch(Exception error){
+                    foreach(var row in group){row.BatchEligible=false;row.OriginalKey=null;row.Detail+=Environment.NewLine+
+                        T(en,"Автоматическое обновление недоступно: ","Automatic update unavailable: ")+error.GetBaseException().Message;}
+                }
+            }
             result.Errors=errors.ToArray();
             return result;
         }
@@ -86,7 +102,7 @@ namespace Wsm
         {
             return new UnifiedDriverOffer{Device=device==null?"":device.Name,Instance=device==null?"":device.Instance,
                 CurrentVersion=device==null?null:device.Version,CurrentInf=device==null?null:device.Inf,
-                Source=source,Status=status,Title=title,Detail=detail};
+                Source=source,Status=status,Title=title,Detail=detail,ClassGuid=device==null?null:DriverTicket.ClassId(device.Class)};
         }
 
         private static bool Eligible(DriverInventory d,DriverUpdateOffer offer)
@@ -120,6 +136,7 @@ namespace Wsm
                 var row=Offer(d,"Driver Store",Newer(c)?"update":"alternate",c.Provider+" "+c.Version,
                     c.CurrentInf+" → "+c.Inf+" • "+T(en,"Ранг","Rank")+" 0x"+c.Rank.ToString("X8"));
                 row.Device=c.Name;row.Instance=c.Instance;row.CurrentVersion=c.CurrentVersion;row.CurrentInf=c.CurrentInf;row.Candidate=c;
+                row.ClassGuid=c.ClassGuid;row.OriginalKey=DriverTicket.OriginalKey(c);row.BatchEligible=true;
                 rows.Add(row);
             }
             foreach(var u in updates)
@@ -137,6 +154,7 @@ namespace Wsm
                         (stage?T(en,"Предложение Windows Update; подпись, ранг и исходный пакет проверяются после подготовки.","Windows Update offer; signature, rank and original package are checked after staging."):
                                T(en,"Автоматическая очередь недоступна для этого состояния; используйте Windows Update или OEM.","Automatic queue unavailable for this device state; use Windows Update or OEM.")));
                     row.WuaKey=stage?u.Key:null;
+                    row.BatchEligible=stage;
                     rows.Add(row);
                 }
             }
@@ -154,6 +172,8 @@ namespace Wsm
                 if(!String.IsNullOrWhiteSpace(v.CatalogError))detail+=Environment.NewLine+"Microsoft Update Catalog: "+v.CatalogError;
                 string status=!String.IsNullOrWhiteSpace(v.Download)?"vendor":!String.IsNullOrWhiteSpace(v.Portal)?"portal":"unavailable";
                 var row=Offer(d,String.IsNullOrWhiteSpace(v.CatalogSource)?v.Vendor:"Microsoft Update Catalog",status,v.Name+version,detail);
+                row.BatchEligible=d!=null&&d.Problem==0&&!String.IsNullOrWhiteSpace(d.Inf)&&!String.IsNullOrWhiteSpace(d.Version)&&
+                    Eq(d.Class,v.Class)&&VendorPackage.SupportsExtraction(v)&&String.IsNullOrEmpty(v.SearchError)&&!String.IsNullOrEmpty(v.Download);
                 row.Device=v.Name;row.Instance=v.Instance;row.Vendor=v;rows.Add(row);
             }
             var order=new[]{"missing","problem","update","wua","vendor","alternate","portal","unavailable"};

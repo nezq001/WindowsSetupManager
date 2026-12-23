@@ -24,6 +24,7 @@ namespace Wsm
             driverSearchResult=null;
             driverSearchError=null;
             preparedWua.Clear();
+            externalBatchSelection.Clear();
         }
 
         private async void SearchDrivers()
@@ -34,6 +35,7 @@ namespace Wsm
             rollbackOptions=null;rollbackError=null;loadingRollbacks=false;
             driverCandidates=null;candidateError=null;selectedTicket=null;
             batchSelection.Clear();
+            externalBatchSelection.Clear();
             preparedWua.Clear();
             driverSearchRunning=true;driverSearchError=null;driverSearchResult=null;
             vendorOffer=null;vendorNote=null;DiscardVendorInspection();
@@ -79,6 +81,18 @@ namespace Wsm
             return driverSearchResult==null?new UnifiedDriverOffer[0]:driverSearchResult.Offers??new UnifiedDriverOffer[0];
         }
 
+        private bool CanSelectBatchOffer(UnifiedDriverOffer o)
+        {
+            return o.BatchEligible&&!String.IsNullOrWhiteSpace(o.Instance)&&DriverMixedBatch.ValidTicket(o.OriginalKey)&&
+                ((o.Status=="wua"&&DriverMixedBatch.ValidWua(o.WuaKey)&&!preparedWua.Contains(o.WuaKey))||
+                (o.Status=="vendor"&&o.Vendor!=null&&!String.IsNullOrWhiteSpace(o.Vendor.Download)));
+        }
+
+        private UnifiedDriverOffer[] EligibleBatchOffers()
+        {
+            return SearchOffers().Where(CanSelectBatchOffer).ToArray();
+        }
+
         private void DriverSearchHeader()
         {
             var head=new StackPanel();
@@ -116,7 +130,11 @@ namespace Wsm
                 foreach(string error in driverSearchResult.Errors??new string[0]){
                     var message=Txt(error,13,Muted,false);message.Margin=new Thickness(0,5,0,0);head.Children.Add(message);
                 }
-                if(updates==0)head.Children.Add(Txt(T("Проверенных обновлений пока нет. Предложения внешних источников требуют загрузки и проверки INF.","No confirmed updates yet. External offers require download and INF verification."),13,Muted,false));
+                if(updates==0){
+                    string localStatus=T("Проверенных локальных обновлений пока нет.","No confirmed local updates yet.");
+                    if(EligibleBatchOffers().Length>0)localStatus+=" "+T("Доступные внешние предложения можно отметить для загрузки и проверки в общей очереди.","Available external offers can be selected for download and verification in the combined queue.");
+                    head.Children.Add(Txt(localStatus,13,Muted,false));
+                }
                 if(available.Length==0&&pending==0&&issues==0)
                     head.Children.Add(Txt((driverSearchResult.Errors??new string[0]).Length==0?
                         T("В проверенных источниках нет доступных предложений.","No eligible offers were found in the checked sources."):
@@ -168,6 +186,9 @@ namespace Wsm
             if(!String.IsNullOrWhiteSpace(offer.Detail)){
                 var note=Txt(offer.Detail,13,Muted,false);note.Margin=new Thickness(0,4,0,5);item.Children.Add(note);
             }
+            if(CanSelectBatchOffer(offer))
+                item.Children.Add(Txt(T("Пакет доступен в общей очереди обновления. При необходимости можно подготовить его отдельно.",
+                    "This package is available in the combined update queue. You can also prepare it separately."),12,Muted,false));
             var actions=new WrapPanel();
             if(!String.IsNullOrEmpty(offer.WuaKey)&&offer.Status=="wua"){
                 string key=offer.WuaKey;
@@ -206,6 +227,7 @@ namespace Wsm
                 report=await Task.Run(()=>SystemEngine.Run("stage."+offer.WuaKey,english));
                 if(report!=(english?"The operation was canceled.":"Операция отменена.")){
                     preparedWua.Add(offer.WuaKey);
+                    externalBatchSelection.RemoveWhere(x=>String.Equals(x.WuaKey,offer.WuaKey,StringComparison.Ordinal));
                     try{
                         var refreshed=await Task.Run(()=>DriverNative.List().OrderBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(c=>c.Rank).ToArray());
                         driverCandidates=refreshed;

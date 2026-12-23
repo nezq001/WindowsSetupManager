@@ -22,6 +22,8 @@ $invalidVendor = Start-Process -FilePath $broker -ArgumentList @("stage-vendor",
 if ($invalidVendor.ExitCode -ne 87) {throw "Broker accepted invalid vendor ticket"}
 $invalidBatch = Start-Process -FilePath $broker -ArgumentList @("batch-backup","invalid") -WindowStyle Hidden -Wait -PassThru
 if ($invalidBatch.ExitCode -ne 87) {throw "Broker accepted invalid backup batch ticket"}
+$invalidMixed = Start-Process -FilePath $broker -ArgumentList @("batch-update","invalid") -WindowStyle Hidden -Wait -PassThru
+if ($invalidMixed.ExitCode -ne 87) {throw "Broker accepted invalid mixed driver update ticket"}
 if ((Get-Item $exe).VersionInfo.ProductVersion -cne (Get-Item $broker).VersionInfo.ProductVersion) {throw 'UI and broker release versions differ'}
 $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
 try {

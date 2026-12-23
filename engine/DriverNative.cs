@@ -263,6 +263,20 @@ namespace Wsm
             Visit(instance,delegate(IntPtr set, ref Device device,string id) { result=Snapshot(set,ref device,id); });
             return result;
         }
+        internal static DriverCandidate GetVerifiedOriginal(string instance) {
+            DriverCandidate result=null;
+            Visit(instance,delegate(IntPtr set,ref Device device,string id) {
+                WithNodes(set,ref device,id,delegate(IntPtr devices,ref Device d,DriverCandidate active,List<Node> found) {
+                    if(active.ProblemCode!=0 || ActiveNode(Unambiguous(found),active)==null)
+                        throw new InvalidOperationException("The original signed driver or device health cannot be verified.");
+                    var fresh=Snapshot(devices,ref d,id);
+                    if(fresh.ProblemCode!=0 || DriverTicket.OriginalKey(fresh)!=DriverTicket.OriginalKey(active))
+                        throw new InvalidOperationException("The original driver changed during verification.");
+                    result=fresh;
+                });
+            });
+            return result;
+        }
         public static bool Install(DriverCandidate desired) { return Change(desired,false); }
         public static bool Rollback(DriverCandidate selection) { return Change(selection,true); }
 

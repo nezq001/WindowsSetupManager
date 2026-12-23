@@ -54,7 +54,7 @@ namespace Wsm
             return update.ToString("D")+"."+revision.ToString(CultureInfo.InvariantCulture);
         }
 
-        private static bool IsSkipped(string key)
+        internal static bool IsSkipped(string key)
         {
             object v=Registry.GetValue(@"HKEY_CURRENT_USER\"+SkipPath,key,null);
             return v is int && (int)v==1;

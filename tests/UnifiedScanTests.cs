@@ -30,9 +30,11 @@ internal static class UnifiedScanTests
         Assert(result.Offers.Any(r=>r.Status=="missing" && r.Instance=="MISSING") && result.Offers.Any(r=>r.Status=="problem" && r.Instance=="ISSUE"),"separates missing and faulty devices");
         Assert(result.Offers.Any(r=>r.Status=="update" && r.Candidate==newer) && result.Offers.Any(r=>r.Status=="alternate" && r.Candidate==alternate),"version comparison respects provider");
         Assert(result.Offers.Any(r=>r.WuaKey=="first" && r.Instance=="OK") && result.Offers.Any(r=>r.WuaKey=="compatible" && r.Instance=="OK"),"exact and compatible hardware ID matching");
+        Assert(result.Offers.Any(r=>r.BatchEligible&&r.WuaKey=="first"&&r.ClassGuid==DriverTicket.ClassId("Net")),"eligible WUA offer can enter mixed selection");
         Assert(!result.Offers.Any(r=>r.Instance=="MISSING" && r.WuaKey!=null) && !result.Offers.Any(r=>r.WuaKey=="bridge"),"no unsafe queue for missing driver or chipset bridge");
         Assert(result.Offers.Any(r=>r.Title=="Other" && r.Status=="unavailable") && result.Offers.Any(r=>r.Vendor==vendor && r.Status=="vendor"),"unmatched and provisional source distinction");
         Assert(result.Offers.Any(r=>r.Vendor==portal && r.Status=="portal" && r.WuaKey==null),"portal requiring verification remains distinct");
+        Assert(!result.Offers.Any(r=>r.Status=="portal"&&r.BatchEligible),"portal cannot enter automatic queue");
         Assert(UnifiedDriverScan.Compose(new DriverInventory[0],new DriverCandidate[0],new DriverUpdateOffer[0],new VendorDevice[0],false).Offers.Length==0,"empty search is valid");
     }
 }

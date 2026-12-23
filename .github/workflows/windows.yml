@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile, run isolated tests, package
         run: ./build.ps1 -Test -Package
-      - name: Check signed monitor package without staging it
+      - name: Verify signed monitor and stage only in disposable Windows
         run: ./tests/driver-catalog.ps1
       - name: Read-only preflight for available devices
         shell: powershell

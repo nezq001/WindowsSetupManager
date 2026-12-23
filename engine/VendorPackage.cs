@@ -189,6 +189,32 @@ namespace Wsm
             return candidates.OrderBy(c=>c.RelativePath,StringComparer.Ordinal).ToArray();
         }
 
+        // Automatic preparation accepts only a comparable newer version for the
+        // same device. Prefer the most specific matching hardware ID before version.
+        // An equally ranked but different INF must be selected manually.
+        internal static VendorInfCandidate SelectUpdate(VendorInspection inspection,DriverCandidate original)
+        {
+            if(inspection==null||original==null||!SupportsExtraction(inspection.Device)||
+                !String.Equals(inspection.Device.Instance,original.Instance,StringComparison.OrdinalIgnoreCase)||
+                !String.Equals(inspection.Device.Class,DriverTicket.ClassName(original.ClassGuid),StringComparison.OrdinalIgnoreCase)||
+                original.ProblemCode!=0||String.IsNullOrWhiteSpace(original.CurrentInf))
+                throw new InvalidOperationException("The original device does not match the verified vendor package.");
+            var device=inspection.Device;
+            var candidates=inspection.Candidates.Where(candidate=>candidate!=null&&
+                VendorSignature.ProviderAllowed(device.Vendor,candidate.Provider)&&
+                VendorSignature.HardwareVendorMatches(device.Vendor,candidate.HardwareId)&&
+                DriverMixedBatch.Newer(candidate.Provider,candidate.Version,original.CurrentProvider,original.CurrentVersion))
+                .Select(candidate=>new{Candidate=candidate,Version=Version.Parse(candidate.Version),
+                    Rank=Array.FindIndex(device.HardwareIds,id=>String.Equals(id,candidate.HardwareId,StringComparison.OrdinalIgnoreCase))})
+                .Where(candidate=>candidate.Rank>=0).OrderBy(candidate=>candidate.Rank).ThenByDescending(candidate=>candidate.Version).ToArray();
+            if(candidates.Length==0)
+                throw new InvalidOperationException("No compatible newer signed INF found. The driver may already be current; verify the package manually.");
+            var best=candidates[0];
+            if(candidates.Skip(1).Any(candidate=>candidate.Rank==best.Rank&&candidate.Version.Equals(best.Version)))
+                throw new InvalidOperationException("Multiple compatible INF files have the same specificity and version. Select a package manually.");
+            return best.Candidate;
+        }
+
         // Copy the selected INF directory, including sibling catalogs and referenced
         // subdirectories, instead of staging every INF in the vendor installer.
         internal static string Prepare(VendorInspection inspection,VendorInfCandidate candidate)

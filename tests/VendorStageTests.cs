@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Runtime.InteropServices;
 using System.Text;
 using Wsm;
@@ -52,10 +53,28 @@ internal static class VendorStageTests
             File.WriteAllBytes(Path.Combine(payload,"nested","file.dat"),other);
             File.WriteAllText(Path.Combine(payload,"unlisted.txt"),"must not enter the snapshot");
             var request=VendorStage.VerifySnapshot(source,work,ticket);
+            if(!VendorStage.ReadBoundedRegular(Path.Combine(source,"manifest.txt"),manifest.Length).SequenceEqual(manifest)||
+                VendorStage.CheckSelection(request,request.Instance.ToLowerInvariant(),Hash(inf).ToUpperInvariant())!=Hash(inf))
+                throw new InvalidDataException("Prepared batch selection mismatch.");
+            Reject(()=>VendorStage.ReadBoundedRegular(Path.Combine(source,"manifest.txt"),manifest.Length-1),"oversized batch manifest");
+            Reject(()=>VendorStage.CheckSelection(request,@"PCI\VEN_10DE&DEV_1234\OTHER",Hash(inf)),"different device in batch");
+            Reject(()=>VendorStage.CheckSelection(request,request.Instance,Hash(other)),"different INF in batch");
+            Reject(()=>VendorStage.CheckSelection(request,request.Instance,null),"missing INF hash in batch");
             string snapshot=Path.Combine(work,"payload");
             if(request.Inf!=relative||request.Files.Length!=2||!File.ReadAllBytes(Path.Combine(snapshot,relative)).SequenceEqual(inf)||
                 !File.ReadAllBytes(Path.Combine(snapshot,"nested","file.dat")).SequenceEqual(other)||File.Exists(Path.Combine(snapshot,"unlisted.txt")))
                 throw new InvalidDataException("Prepared package snapshot mismatch.");
+            if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted"&&
+                new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)){
+                string protectedWork=Path.Combine(dir,"protected-work");
+                DriverBackup.NewDirectory(protectedWork,true);
+                VendorStage.VerifySnapshot(source,protectedWork,ticket,true);
+                DriverBackup.CheckCleanupTree(protectedWork);
+                if(!File.ReadAllBytes(Path.Combine(protectedWork,"payload",relative)).SequenceEqual(inf))
+                    throw new InvalidDataException("Protected vendor snapshot differs.");
+                Console.WriteLine("PASS protected vendor snapshot: explicit administrator/SYSTEM owner and DACL on every item.");
+            }
             // A modified file after preview must fail independently of the signed INF checks.
             File.WriteAllBytes(Path.Combine(payload,relative),other);
             string changed=Directory.CreateDirectory(Path.Combine(dir,"changed")).FullName;
@@ -73,6 +92,7 @@ internal static class VendorStageTests
                 throw new InvalidOperationException("Test hard link could not be created.");
             string linkedWork=Directory.CreateDirectory(Path.Combine(dir,"linked-work")).FullName;
             Reject(()=>VendorStage.VerifySnapshot(source,linkedWork,ticket),"linked source file");
+            Reject(()=>VendorStage.ReadBoundedRegular(linked,manifest.Length),"linked plan source");
             Reject(()=>VendorStage.Parse(manifest,new string('0',64)),"changed manifest");
             foreach(string path in new[]{"../escape.inf","x/../y.inf","nested\\file.inf","C:/driver.inf","/driver.inf",
                 "x/CON.dat","AUX","file.inf:stream","dir./driver.inf","dir /driver.inf","dir//driver.inf"})
@@ -121,7 +141,7 @@ internal static class VendorStageTests
                 VendorSignature.ProviderAllowed("Intel","Realtek")||VendorSignature.ProviderAllowed("Realtek","Realtek Corporation impostor"))
                 throw new InvalidDataException("Unexpected INF provider was accepted.");
             Console.WriteLine("PASS vendor manifest v2: Intel and Realtek identity/class matrix, USB/audio identities, legacy manifest, exact INF provider and restricted chipset guard.");
-            Console.WriteLine("PASS vendor staging: immutable snapshot, source file hashes, manifest and file binding, rejected unsafe path, duplicate, vendor mismatch and absent INF.");
+            Console.WriteLine("PASS vendor staging: immutable snapshot, source file hashes, batch device/INF binding, rejected unsafe path, duplicate, vendor mismatch and absent INF.");
         }finally{Directory.Delete(dir,true);}
     }
 }

@@ -2,10 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Globalization;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
@@ -39,15 +36,58 @@ namespace Wsm
                 Path.Combine(DriverBatch.BackupRoot,backupId.ToString("N"))+"\r\n\r\n"+
                 String.Join("\r\n\r\n",plan.Select(item=>item.Name+"\r\n"+item.Instance+"\r\n"+
                     item.CurrentInf+" ("+item.CurrentVersion+") → "+item.Inf+" ("+item.Version+")\r\n"+item.Provider+" • "+item.Signer+"\r\n"+DriverTicket.Risk(item.ClassGuid,En)));
+            ConfirmText(summary,T("Сохранить и обновить","Back up and update"));
+        }
+        private static void ConfirmText(string summary,string acceptText) {
             using(var form=new Form{Text="Windows Setup Manager • Driver Center",Width=720,Height=520,StartPosition=FormStartPosition.CenterScreen}) {
                 var body=new TextBox{Multiline=true,ReadOnly=true,Text=summary,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical};
                 var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=48,FlowDirection=FlowDirection.RightToLeft};
                 var cancel=new Button{Text=T("Отмена","Cancel"),DialogResult=DialogResult.Cancel,AutoSize=true};
-                var accept=new Button{Text=T("Сохранить и обновить","Back up and update"),DialogResult=DialogResult.Yes,AutoSize=true};
+                var accept=new Button{Text=acceptText,DialogResult=DialogResult.Yes,AutoSize=true};
                 footer.Controls.Add(cancel);footer.Controls.Add(accept);form.Controls.Add(body);form.Controls.Add(footer);
                 form.CancelButton=cancel;form.ActiveControl=cancel;
                 if(form.ShowDialog()!=DialogResult.Yes)throw new OperationCanceledException();
             }
+        }
+        private static DriverCandidate ValidateOriginal(MixedDriverEntry item) {
+            var active=DriverNative.GetVerifiedOriginal(item.Instance);
+            if(DriverTicket.OriginalKey(active)!=item.OriginalKey)
+                throw new InvalidOperationException("The original driver changed. Search again: "+active.Name);
+            DriverJournal.ValidateInstall(active);
+            return active;
+        }
+        private static DriverCandidate ResolveLocal(MixedDriverEntry item) {
+            var candidate=DriverNative.List().SingleOrDefault(c=>DriverTicket.Key(c)==item.Ticket&&
+                String.Equals(c.Instance,item.Instance,StringComparison.OrdinalIgnoreCase)&&DriverTicket.OriginalKey(c)==item.OriginalKey);
+            if(candidate==null)throw new InvalidOperationException("Selected local driver changed. Search again.");
+            ValidateInstall(candidate);return candidate;
+        }
+        private static int InstallMixedPlan(string ticket) {
+            var entries=DriverMixedBatch.Parse(VendorStage.ReadBoundedRegular(DriverMixedBatch.RequestPath(ticket),DriverMixedBatch.MaxRequest),ticket);
+            var description=entries.Select(item=>{
+                var active=ValidateOriginal(item);
+                string source;
+                if(item.Kind=="local"){
+                    var local=ResolveLocal(item);
+                    source="Driver Store: "+local.Inf+" ("+local.Version+") • "+local.Provider;
+                }else if(item.Kind=="wua")source=DriverStage.DescribeSelected(item.Ticket,item.Instance);
+                else source=VendorStage.DescribeSelected(item.Ticket,item.Instance,item.Hash);
+                return active.Name+"\r\n"+active.Instance+"\r\n"+active.CurrentInf+" ("+active.CurrentVersion+")\r\n"+source+"\r\n"+DriverTicket.Risk(active.ClassGuid,En);
+            }).ToArray();
+            ConfirmText(T("Подготовить выбранные обновления?\r\nПосле загрузки и проверки всех пакетов будет показан точный план установки. При несовместимом пакете выполнение остановится.",
+                "Prepare the selected updates?\r\nAfter all packages are downloaded and verified, the exact installation plan will be shown. An incompatible package stops processing.")+
+                "\r\n\r\n"+String.Join("\r\n\r\n",description),T("Подготовить выбранные","Prepare selected"));
+            return DriverMixedBatch.Execute(entries,item=>{ValidateOriginal(item);},item=>{
+                ValidateOriginal(item);
+                if(item.Kind=="local")return ResolveLocal(item);
+                var package=item.Kind=="wua"?DriverStage.StageSelected(item.Ticket,item.Instance):
+                    VendorStage.StageSelected(item.Ticket,item.Instance,item.Hash);
+                if(item.Kind=="vendor"&&!String.Equals(package.Hash,item.Hash,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Staged INF differs from the selected vendor package.");
+                var resolved=DriverMixedBatch.ResolvePrepared(item,package.Inf,package.Hash,DriverNative.List());
+                ValidateInstall(resolved);
+                return resolved;
+            },InstallPlan);
         }
         private static int InstallPlan(DriverCandidate[] plan) {
             foreach(var item in plan) ValidateInstall(item);
@@ -56,10 +96,6 @@ namespace Wsm
             return DriverBatch.ExecuteWithBackup(plan,ValidateInstall,items=>DriverBackup.Create(backupId,items),
                 item=>DriverBackup.Verify(backupId,item),item=>InstallOne(item,backupId));
         }
-        [DllImport("setupapi.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
-        private static extern bool SetupCopyOEMInfW(string source,string media,uint mediaType,uint style,
-            StringBuilder destination,uint capacity,out uint required,IntPtr component);
-
         private static string PrepareRollback(DriverJournalRecord row) {
             var selection=row.Selection;
             if(DriverNative.HasRollbackOriginal(selection))return selection.CurrentInf;
@@ -67,17 +103,11 @@ namespace Wsm
                 return row.RestoredInf;
             if(!row.BackupId.HasValue)throw new InvalidOperationException(T("Исходный пакет отсутствует в Driver Store, резервной копии нет.","The original package is missing from Driver Store and no backup was recorded."));
             string source=DriverBackup.PathFor(row.BackupId.Value,selection);
-            var destination=new StringBuilder(32768);uint required;
-            // SPOST_PATH stages the exact protected, signed backup and returns its
-            // published INF. No install flag or device binding is involved.
-            if(!SetupCopyOEMInfW(source,null,1,0,destination,(uint)destination.Capacity,out required,IntPtr.Zero))
-                throw new Win32Exception(Marshal.GetLastWin32Error(),"Windows could not stage the original driver backup.");
-            string full=Path.GetFullPath(destination.ToString());
-            if(!String.Equals(Path.GetDirectoryName(full),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"INF"),StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Unexpected restored INF location.");
-            string inf=Path.GetFileName(full);
-            DriverNative.Validate(selection.WithOriginalInf(inf),true);
-            return inf;
+            var restored=DriverStage.PublishVerifiedInf(source);
+            if(!String.Equals(restored.Hash,selection.CurrentHash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Restored INF differs from the original package.");
+            DriverNative.Validate(selection.WithOriginalInf(restored.Inf),true);
+            return restored.Inf;
         }
         [STAThread]
         private static int Main(string[] args)
@@ -85,7 +115,7 @@ namespace Wsm
             if(args.Length!=2) return 87;
             Guid id;
             string verb=args[0],ticket=args[1];
-            if(!(verb=="stage-vendor" && VendorStage.ValidTicket(ticket) || (verb=="batch"||verb=="batch-backup") && DriverBatch.Valid(ticket) || verb=="install" && Regex.IsMatch(ticket,@"\A[0-9a-f]{64}\z") ||
+            if(!(verb=="stage-vendor" && VendorStage.ValidTicket(ticket) || verb=="batch-update" && DriverMixedBatch.ValidTicket(ticket) || (verb=="batch"||verb=="batch-backup") && DriverBatch.Valid(ticket) || verb=="install" && Regex.IsMatch(ticket,@"\A[0-9a-f]{64}\z") ||
                  verb=="rollback" && Guid.TryParseExact(ticket,"N",out id) ||
                  verb=="stage" && DriverStage.ValidOffer(ticket))) return 87;
             var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Windows Setup Manager","Wsm.DriverHost.exe");
@@ -95,6 +125,7 @@ namespace Wsm
             try { using(new DriverOperationLock()) {
                 if(verb=="stage") { DriverStage.Run(ticket); return 0; }
                 if(verb=="stage-vendor") { VendorStage.Run(ticket); return 0; }
+                if(verb=="batch-update")return InstallMixedPlan(ticket);
                 if(verb=="batch"||verb=="batch-backup") {
                     var plan=DriverBatch.Resolve(ticket,DriverNative.List());
                     return InstallPlan(plan);

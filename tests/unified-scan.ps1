@@ -12,4 +12,7 @@ Write-Output ("Devices: "+$result.DeviceCount+"; Local alternatives: "+$result.L
 $result.Offers | Group-Object Status | ForEach-Object {Write-Output ($_.Name+": "+$_.Count)}
 foreach($errorText in $result.Errors){Write-Output ("Source error: "+$errorText)}
 if($result.Offers | Where-Object {$_.Status -eq 'missing' -and $_.WuaKey}){throw 'Missing device marked for unsupported rollback queue'}
+$eligible=@($result.Offers | Where-Object {$_.BatchEligible -and $_.Status -in @('wua','vendor')})
+foreach($offer in $eligible){if($offer.OriginalKey -notmatch '^[0-9a-f]{64}$'){throw 'External selection has no verified original fingerprint'}}
+Write-Output ('External offers eligible for preparation: '+$eligible.Count)
 Write-Output 'PASS unified read-only search; no driver operations invoked.'

@@ -87,6 +87,7 @@ namespace Wsm
             if(match==null)return false;
             foreach(var other in refreshed.Where(x=>String.Equals(x.Instance,match.Instance,StringComparison.OrdinalIgnoreCase)))
                 batchSelection.Remove(DriverTicket.Key(other));
+            externalBatchSelection.RemoveWhere(x=>String.Equals(x.Instance,match.Instance,StringComparison.OrdinalIgnoreCase));
             selectedTicket=DriverTicket.Key(match);
             batchSelection.Add(selectedTicket);
             return true;

@@ -79,7 +79,7 @@ namespace Wsm
         private static bool Trusted(SecurityIdentifier sid){return sid.Equals(Admin)||sid.Equals(SystemSid);}
         // The CommonApplicationData directory normally permits users to create their
         // own children. It must not grant them permission to remove or replace ours.
-        private static void TrustedParent(string path){
+        internal static void TrustedParent(string path){
             RegularDirectories(path);
             const FileSystemRights alter=FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|
                 FileSystemRights.TakeOwnership|FileSystemRights.ChangePermissions;
@@ -107,7 +107,7 @@ namespace Wsm
                     PropagationFlags.None,AccessControlType.Allow));
             return acl;
         }
-        private static void VerifyProtection(string path,bool directory){
+        internal static void VerifyProtection(string path,bool directory){
             var acl=directory?(FileSystemSecurity)Directory.GetAccessControl(path,AccessControlSections.Access|AccessControlSections.Owner):
                 File.GetAccessControl(path,AccessControlSections.Access|AccessControlSections.Owner);
             if(!acl.AreAccessRulesProtected||!Trusted((SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier))))
@@ -118,7 +118,7 @@ namespace Wsm
                     r.FileSystemRights!=FileSystemRights.FullControl||r.IsInherited||r.InheritanceFlags!=Inheritance(directory)||r.PropagationFlags!=PropagationFlags.None))
                 throw new InvalidDataException("Unsafe backup permissions: "+path);
         }
-        private static void NewDirectory(string path,bool protect,bool allowExisting=false){
+        internal static void NewDirectory(string path,bool protect,bool allowExisting=false){
             if(!protect){Directory.CreateDirectory(path);return;}
             var bytes=RestrictedAcl(true).GetSecurityDescriptorBinaryForm();
             var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
@@ -131,7 +131,7 @@ namespace Wsm
             }finally{pin.Free();}
             RegularDirectories(path);VerifyProtection(path,true);
         }
-        private static FileStream NewFile(string path,bool protect){
+        internal static FileStream NewFile(string path,bool protect){
             if(!protect)return new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             var bytes=RestrictedAcl(false).GetSecurityDescriptorBinaryForm();
             var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
@@ -142,7 +142,7 @@ namespace Wsm
                 return new FileStream(handle,FileAccess.Write);
             }finally{pin.Free();}
         }
-        private static FileStream OpenRegular(string path,bool unique){
+        internal static FileStream OpenRegular(string path,bool unique){
             string full=Path.GetFullPath(path);RegularDirectories(Path.GetDirectoryName(full));
             if(!Regex.IsMatch(full,@"\A[A-Za-z]:\\"))throw new InvalidDataException("Local backup disk required.");
             string expected=@"\\?\"+full;
@@ -205,7 +205,7 @@ namespace Wsm
             if(files.Count==0)throw new InvalidDataException("Empty driver backup package.");
             return files.OrderBy(e=>e.Relative,StringComparer.Ordinal).ToArray();
         }
-        private static void CreatePackageDirectories(string parent,string relative,bool protect){
+        internal static void CreatePackageDirectories(string parent,string relative,bool protect){
             var dir=Path.GetDirectoryName(Full(parent,relative));
             if(Eq(dir,parent))return;
             if(!Directory.Exists(dir)){
@@ -308,7 +308,7 @@ namespace Wsm
             if(batchId==Guid.Empty)throw new ArgumentException("Invalid driver backup ID.");
             return Path.Combine(RootPath,batchId.ToString("N"));
         }
-        private static void CheckCleanupTree(string directory){
+        internal static void CheckCleanupTree(string directory){
             RegularDirectories(directory);VerifyProtection(directory,true);
             foreach(string path in Directory.EnumerateFileSystemEntries(directory)){
                 var attributes=File.GetAttributes(path);
