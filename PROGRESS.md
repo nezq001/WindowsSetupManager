@@ -10,3 +10,5 @@
 - Local packaging, isolated tests, UI and read-only engine smoke passed. Refer to [TEST_RESULTS.md](TEST_RESULTS.md) and [NEXT_ACTIONS.md](NEXT_ACTIONS.md) for release evidence and continuation.
 
 The repository is the authoritative continuation point. No background development is assumed after the active session.
+
+Release `v0.1.0-alpha.10` published as a prerelease. The hosted build and publishing pipeline succeeded and both downloaded binary assets passed SHA-256 verification. [Release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.10) · [CI](https://github.com/nezq001/WindowsSetupManager/actions/runs/51445934946).
