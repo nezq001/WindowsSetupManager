@@ -1,0 +1,68 @@
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.Win32;
+using Wsm;
+
+internal static class CoreTests
+{
+    private static int count;
+    private static void Check(bool ok,string name) {
+        if(!ok) throw new Exception(name); count++; Console.WriteLine("PASS "+name);
+    }
+    private static void Reject<T>(Action action,string name) where T:Exception {
+        try {action();} catch(T) {Check(true,name);return;} throw new Exception("Accepted: "+name);
+    }
+    public static void Main() {
+        string id=Guid.NewGuid().ToString("N");
+        string branch=@"Software\WSM-Tests\"+id;
+        ProfileEngine.TestPrefix=branch+"\\";
+        ProfileEngine.Data=Path.Combine(Path.GetTempPath(),"WSM-tests-"+id);
+        Directory.CreateDirectory(ProfileEngine.Data);
+        var keys=new[]{"extensions","hidden"};
+        var file=Path.Combine(ProfileEngine.Data,"profile.config");
+        var keyPath=ProfileEngine.TestPrefix+@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+        try {
+            foreach(var preset in new[]{"Balanced","Gaming","Work","Developer"})
+                Check(ProfileEngine.Preset(preset).Except(ProfileEngine.Keys).Count()==0,preset+" catalog");
+            ProfileEngine.Export(file,keys); Check(ProfileEngine.Import(file).SequenceEqual(keys),"profile roundtrip");
+            foreach(var bad in new[]{"{\"version\":2,\"settings\":[]}","{\"version\":1,\"settings\":[\"shell\"]}","{\"version\":1,\"settings\":[\"hidden\",\"hidden\"]}","{\"version\":1,\"settings\":[],\"command\":1}"}){
+                File.WriteAllText(file,bad); Reject<InvalidDataException>(()=>ProfileEngine.Import(file),"reject invalid profile");
+            }
+            Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"apply requires preview");
+            ProfileEngine.Preview(keys,true);
+            using(var k=Registry.CurrentUser.CreateSubKey(keyPath)) k.SetValue("Hidden",2);
+            Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"stale preview");
+            ProfileEngine.Preview(keys,true); ProfileEngine.Apply(keys,true);
+            Check(ProfileEngine.Current("extensions",true)=="0" && ProfileEngine.Current("hidden",true)=="1","apply and readback");
+            ProfileEngine.Preview(keys,true); ProfileEngine.Apply(keys,true);
+            Check(Directory.GetFiles(ProfileEngine.Data,"*.json").Length==1,"repeat apply is a no-op");
+            using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden",3);
+            Reject<IOException>(()=>ProfileEngine.Undo(true),"external edit preserved");
+            using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden",1);
+            ProfileEngine.UndoOne("hidden",true);
+            Check(ProfileEngine.UndoableKeys().SequenceEqual(new[]{"extensions"}) && ProfileEngine.Current("extensions",true)=="0","individual rollback preserves sibling");
+            ProfileEngine.Undo(true);
+            Check(ProfileEngine.Current("hidden",true)=="2" && ProfileEngine.Current("extensions",true)=="Windows default","restore present and absent values");
+            string log=Directory.GetFiles(ProfileEngine.Data,"*.json").Single();
+            File.WriteAllText(log,File.ReadAllText(log).Replace("\"undone\"","\"pending\"").Replace("\"Restored\":true","\"Restored\":false"));
+            using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("HideFileExt",0);
+            ProfileEngine.Preview(keys,true);
+            Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"pending transaction blocks apply");
+            ProfileEngine.Undo(true);
+            Check(ProfileEngine.Current("extensions",true)=="Windows default","recover interrupted transaction");
+            using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden","text");
+            Reject<InvalidDataException>(()=>ProfileEngine.Preview(keys,true),"registry type mismatch");
+            Check(ReleaseEngine.CompareStable("v10.0.0","2.99.99")>0 && ReleaseEngine.CompareStable("0.1.0+build.2","v0.1.0")==0,"stable SemVer precedence");
+            Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("01.2.3","0.1.0"),"malformed tag");
+            Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("1.2.3-beta","0.1.0"),"prerelease on stable channel");
+            SoftwareEngine.Export(file,new[]{"Git.Git"}); Check(SoftwareEngine.Import(file).Single()=="Git.Git","package set roundtrip");
+            Reject<InvalidDataException>(()=>SoftwareEngine.Run(new[]{"unknown"},"install",true),"reject unknown package");
+            Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
+            Console.WriteLine("Passed "+count+" checks.");
+        } finally {
+            Registry.CurrentUser.DeleteSubKeyTree(branch,false);
+            Directory.Delete(ProfileEngine.Data,true);
+        }
+    }
+}

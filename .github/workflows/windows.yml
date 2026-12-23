@@ -1,0 +1,47 @@
+name: Windows build and preview release
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile, run isolated tests, package
+        run: ./build.ps1 -Test -Package
+      - name: Verify manifest rejection cases
+        run: ./tests/manifest.ps1
+      - name: Test installer on disposable Windows
+        run: ./tests/installer-vm.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WindowsSetupManager-preview-x64
+          path: dist/
+          if-no-files-found: error
+  publish-preview:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish alpha]')))
+    permissions:
+      contents: write
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: WindowsSetupManager-preview-x64
+          path: dist
+      - name: Publish verified alpha artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Item dist/WindowsSetupManager-Setup-x64.exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {throw 'Only an alpha release can be published here'}
+          foreach ($line in Get-Content dist/SHA256SUMS.txt) {
+            if ($line -notmatch '^([0-9a-f]{64})  (WindowsSetupManager-(?:Setup-x64\.exe|Portable-x64\.zip))$') {throw 'Malformed checksum file'}
+            if ((Get-FileHash -LiteralPath (Join-Path dist $Matches[2])).Hash -ne $Matches[1]) {throw 'Release asset hash mismatch'}
+          }
+          gh release create "v$version" dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "Windows Setup Manager $version" --notes-file CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) {throw 'GitHub prerelease creation failed'}

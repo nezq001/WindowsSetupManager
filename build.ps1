@@ -1,0 +1,33 @@
+param([switch]$Package,[switch]$Test)
+$ErrorActionPreference = "Stop"
+Set-Location -LiteralPath $PSScriptRoot
+$fx = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
+$compiler = Join-Path $fx "csc.exe"
+if (!(Test-Path $compiler)) { throw "Windows x64 .NET Framework compiler missing" }
+New-Item -ItemType Directory -Force build | Out-Null
+$refs = @("System.Management.dll","System.ServiceProcess.dll","System.Web.Extensions.dll","Microsoft.CSharp.dll","System.Xaml.dll","System.Security.dll","System.Windows.Forms.dll","System.Drawing.dll")
+foreach ($w in @("PresentationFramework","PresentationCore","WindowsBase","UIAutomationTypes")) { $refs += Join-Path $fx "WPF\$w.dll" }
+$options = @("/nologo","/platform:x64","/langversion:5","/optimize+","/utf8output","/codepage:65001") + @($refs | ForEach-Object {"/reference:$_"})
+$logic = @(Get-ChildItem core/*.cs, engine/*.cs | ForEach-Object FullName)
+$window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
+& $compiler @options /target:winexe /win32manifest:packaging/app.manifest /out:build/WindowsSetupManager.exe @logic @window
+if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
+if ($Test) {
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs")
+    if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
+    & .\build\CoreTests.exe
+    if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}
+}
+if ($Package) {
+    New-Item -ItemType Directory -Force dist | Out-Null
+    $iscc = (Get-Command ISCC.exe -ErrorAction Ignore).Source
+    if (!$iscc) {
+        $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object {Test-Path $_} | Select-Object -First 1
+    }
+    if (!$iscc) {throw "Install Inno Setup 6 to generate Setup"}
+    & $iscc /Qp packaging/setup.iss
+    if ($LASTEXITCODE -ne 0) {throw "Installer compilation failed"}
+    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, README.md, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
+    $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/WindowsSetupManager-Setup-x64.exe, dist/WindowsSetupManager-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
+    $sums | Set-Content -Encoding ASCII dist/SHA256SUMS.txt
+}
