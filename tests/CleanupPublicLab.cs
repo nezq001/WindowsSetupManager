@@ -112,6 +112,15 @@ internal static class CleanupPublicLab
                 result.UsesSeparateVolume,result.DestinationRoot==destination.Root,result.RemovedBytes,result.BackupBytes,removed.State,
                 File.Exists(file),File.Exists(removed.BackupPath));
             if(!String.IsNullOrEmpty(removed.Message))Console.WriteLine("Separate-volume operation detail: "+removed.Message);
+            if(removed.State!="Removed"){
+                string probe=Path.Combine(destination.BackupDirectory,"hosted-write-probe-"+Guid.NewGuid().ToString("N")+".tmp");
+                try{
+                    using(var stream=new FileStream(probe,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose)){
+                        stream.WriteByte(42);stream.Flush(true);
+                    }
+                    Console.WriteLine("Fixture-private DOS-path create/read-write/delete-on-close: success.");
+                }catch(Exception error){Console.WriteLine("Fixture-private DOS-path probe: HRESULT 0x"+unchecked((uint)error.HResult).ToString("X8"));}
+            }
             Check(result.UsesSeparateVolume&&result.DestinationRoot==destination.Root&&result.RemovedBytes==expected.Length&&
                 result.BackupBytes>=expected.Length&&removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),
                 "incompressible selected file removed only after archive on separate volume");

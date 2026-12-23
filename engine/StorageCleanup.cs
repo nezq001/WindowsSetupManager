@@ -548,7 +548,9 @@ namespace Wsm
                             using (var preparation = item.ArchiveVolume == null ? null : WritePreparation(scope, item))
                             {
                                 stage = "archive creation";
-                                using (var archiveHandle = OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
+                                using (var archiveHandle = item.ArchiveVolume == null
+                                    ? OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse)
+                                    : CreatePrivateArchive(item.NativeBackupPath))
                                 {
                                     stage = "archive stream";
                                     FileStream archive;
@@ -559,6 +561,7 @@ namespace Wsm
                                         throw;
                                     }
                                     bool archiveFailed = false;
+                                    string createdArchiveSecurity = null;
                                     try
                                     {
                                         if (item.ArchiveVolume != null)
@@ -568,7 +571,7 @@ namespace Wsm
                                             stage = "archive volume identity verification";
                                             item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
                                             stage = "archive private permissions before writing";
-                                            PrivateFileSecurity(archive);
+                                            createdArchiveSecurity = ExplicitArchiveSecurity(archive);
                                         }
                                         stage = "archive compression";
                                         using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
@@ -592,7 +595,9 @@ namespace Wsm
                                         stage = "compressed archive hash";
                                         item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
                                         stage = "archive private permissions after writing";
-                                        PrivateFileSecurity(archive);
+                                        if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
+                                        else if (ExplicitArchiveSecurity(archive) != createdArchiveSecurity)
+                                            throw new IOException("Archive permissions changed after creation.");
                                         stage = "source identity and permissions recheck";
                                         if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                             throw new IOException("File changed after preview.");
@@ -619,6 +624,10 @@ namespace Wsm
                                             EnsureCurrentArchiveVolume(item);
                                             stage = "final archive native file verification";
                                             InspectArchive(item, archiveHandle);
+                                            stage = "final archive permissions verification";
+                                            if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
+                                            else if (ExplicitArchiveSecurity(archive) != createdArchiveSecurity)
+                                                throw new IOException("Archive permissions changed after creation.");
                                             stage = "source native removal";
                                             MarkDelete(handle);
                                             // Hold both verified backup and durable journal open until the source handle closes.
@@ -1444,6 +1453,52 @@ namespace Wsm
             }
             return security;
         }
+        private static SafeFileHandle CreatePrivateArchive(string nativePath)
+        {
+            // Specify the file ACL explicitly. The destination directory is
+            // already verified private, but archive creation must not depend
+            // on a different volume's inheritance behavior.
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(true, false);
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                security.SetOwner(identity.User);
+                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
+            }
+            byte[] descriptor = security.GetSecurityDescriptorBinaryForm();
+            GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+            try
+            {
+                var attributes = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)),
+                    SecurityDescriptor = pinned.AddrOfPinnedObject() };
+                SafeFileHandle handle = CreateFilePrivate(nativePath, Read | Write | Delete, 0, ref attributes, CreateNew, OpenReparse, IntPtr.Zero);
+                if (handle.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    handle.Dispose();
+                    throw new Win32Exception(error);
+                }
+                return handle;
+            }
+            finally { pinned.Free(); }
+        }
+        private static string ExplicitArchiveSecurity(FileStream stream)
+        {
+            var security = stream.GetAccessControl();
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                if (!identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) || !security.AreAccessRulesProtected ||
+                    rules.Count != 1)
+                    throw new IOException("New archive must have explicit private permissions.");
+                var rule = (FileSystemAccessRule)rules[0];
+                if (!identity.User.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow ||
+                    (rule.FileSystemRights & FileSystemRights.FullControl) != FileSystemRights.FullControl || rule.IsInherited ||
+                    rule.InheritanceFlags != InheritanceFlags.None || rule.PropagationFlags != PropagationFlags.None)
+                    throw new IOException("New archive must have explicit private permissions.");
+            }
+            return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+        }
         private static void EnsureExternalRoot(StorageCleanupDestination destination, FileSystemCheckSnapshot volume, CleanupDestinationAccess access)
         {
             string directory = destination.BackupDirectory;
@@ -1852,6 +1907,9 @@ namespace Wsm
         { public int Length; public IntPtr SecurityDescriptor; [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle; }
         [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool CreateDirectoryNative(string path, ref SecurityAttributes attributes);
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFilePrivate(string path, uint access, uint share, ref SecurityAttributes attributes,
+            uint disposition, uint flags, IntPtr template);
         [DllImport("advapi32.dll")]
         private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint information, out IntPtr owner,
             out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);

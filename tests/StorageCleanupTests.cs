@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Security.AccessControl;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -237,6 +238,20 @@ internal static class StorageCleanupTests
             Check(result.Items.All(i => File.Exists(i.BackupPath) && File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare")) &&
                 File.Exists(Path.Combine(localBackup, i.ItemId + ".json")) && i.ArchiveVolumeId == destinationId),
                 "external archives and local durable preparation and ready journals retained");
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                Check(result.Items.All(i =>
+                {
+                    var security = File.GetAccessControl(i.BackupPath);
+                    var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                    if (!security.AreAccessRulesProtected || !identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) ||
+                        rules.Count != 1) return false;
+                    var rule = (FileSystemAccessRule)rules[0];
+                    return identity.User.Equals(rule.IdentityReference) && !rule.IsInherited &&
+                        rule.AccessControlType == AccessControlType.Allow &&
+                        (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl;
+                }), "external archive files have explicit protected current-user-only ACL");
+            }
             connected = false;
             var offline = StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId)).ToArray();
             Check(offline.Length == 2 && offline.All(i => i.State == "BackupUnavailable" && i.ArchiveVolumeUnavailable &&
