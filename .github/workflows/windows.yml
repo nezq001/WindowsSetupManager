@@ -16,6 +16,9 @@ jobs:
         run: ./tests/engine-smoke.ps1
       - name: Verify app navigation and selection without applying changes
         run: ./tests/ui-smoke.ps1
+      - name: Verify startup mode and rollback on disposable service fixture
+        shell: powershell
+        run: ./tests/service-lab.ps1
       - name: Verify signed monitor and stage only in disposable Windows
         run: ./tests/driver-catalog.ps1
       - name: Read-only preflight for available devices

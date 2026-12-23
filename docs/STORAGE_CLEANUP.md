@@ -1,0 +1,39 @@
+# Storage management and reversible cleanup
+
+Winquora separates file analysis, explicit selection, the final review, execution and restoration in the Storage page. The scan is based on the local computer. The workflow is inspired by the scan-and-review process described in the [Reg Organizer system cleanup guide](https://help.chemtable.com/reg-organizer-guide/diskcleaner/diskcleaner_working_with).
+
+## Supported cleanup
+
+1. Run Winquora using standard user privileges and open Storage.
+2. Select **Scan files**. The cancellable scan examines the current account's `%LOCALAPPDATA%\Temp` and `%LOCALAPPDATA%\D3DSCache` directories on a fixed drive. Files must have creation and last-modified timestamps at least 14 days old.
+3. Review paths, timestamps, categories and logical sizes. Select individual candidates or a category explicitly. No items are selected by default.
+4. Choose **Review and clean**, read the exact plan and backup location, and confirm. The program reports removed logical bytes, compressed backup sizes, skipped files and observed available space before and after processing.
+5. To recover a file, open the cleanup history in Storage or follow the Storage link in Recovery. Select a file or a session and confirm the original paths.
+
+The scan is bounded to 20,000 entries, 2,000 candidates, 1 GiB of selected candidate data, and 128 MiB per file. A partial scan is identified in the interface. System-wide cache directories, downloads, application documents and other arbitrary user folders are outside the cleanup engine's mutation scope. Clearing shader cache can cause shaders to be compiled again by an application.
+
+## Backup, safety and cancellation
+
+The candidate identity includes the actual local file identity, timestamps, attributes and SHA-256. Before mutation the engine reopens the exact file with exclusive access, checks the canonical path, data and identity, and holds ordinary ancestor directory handles to protect the path from replacement. Reparse points, hardlinked files, alternate data streams, unsupported attributes, locked files, files with explicit permissions and files not owned by the current user are skipped. The normal-user restriction applies to cleanup and restoration.
+
+Each selected file is compressed into a unique archive in `%LOCALAPPDATA%\WindowsSetupManager\CleanupBackups`. The archive is read back and decompressed for SHA-256 verification. The backup directory has protected access rules for the current owner. The original file is deleted through its verified handle only after the archive and journal have been flushed and revalidated. A per-user mutex serializes cleanup and recovery across app instances. The engine retains incompressible original files when the compressed archive plus estimated bookkeeping would consume at least the same logical storage.
+
+Cancellation stops the scan or processing queue at safe boundaries. Any files removed before cancellation retain their journals and backups. A crash before the deletion marker can be reconciled from the archive and original path. An archive whose journal is absent or unreadable is shown as an uncertain record; it cannot supply an automatically verified restoration path.
+
+Restoration verifies the reviewed journal identity and archive hash, writes a new file without overwriting an existing file, verifies the content, restores creation and last-modified timestamps and supported file attributes, and checks inherited access permissions. The original parent must remain present and ordinary, with matching security permissions. Changed originals and occupied destinations produce a conflict. Finalized restoration is recorded so a later external deletion cannot trigger stale rollback. Last-access time, disk allocation, file ID and custom security metadata outside the supported subset are outside the restoration contract.
+
+Archives remain available after cleanup and restoration. The backup directory occupies space; logical file sizes and actual allocated bytes differ. Available space is observed on the source volume and can also change because unrelated programs are running. The program makes no guaranteed free-space claim.
+
+## Additional storage analysis
+
+**Analyze large files** opens a local folder picker and offers 10 MiB, 100 MiB, and 1 GiB thresholds. It reads only file metadata, enumerates up to 100,000 entries, skips links and offline files, exposes unavailable records, and shows the 200 largest matches in descending order. Logical sizes and results from a partial scan are identified. There is no deletion action for large-file results.
+
+The storage inventory retains Windows volume, physical disk, reliability counter, dirty-bit and disk-event reports where providers support them. The TRIM button reads notification configuration, while the Windows storage settings link opens the native controls.
+
+## Windows interfaces
+
+- [Reparse points and file operations](https://learn.microsoft.com/en-us/windows/win32/fileio/reparse-points-and-file-operations)
+- [GetFinalPathNameByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew)
+- [SetFileInformationByHandle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle)
+
+Cleanup and rollback tests use isolated fixture directories with old files, hardlinks, alternate streams, altered contents, damaged archives and interrupted journal markers. No production cleanup is executed during development on the owner's computer.

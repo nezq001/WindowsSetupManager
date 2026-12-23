@@ -16,6 +16,8 @@ public partial class Shell {
     private bool RenderConfiguration(string page){
         if(page=="apps"){RenderAppManagementPanel();return true;}
         if(page=="startup"){RenderStartupPanel();return true;}
+        if(page=="services"){RenderServiceManagementPanel();return true;}
+        if(page=="storage"){RenderStorageCleanupPanel();return true;}
         if(page=="software"){Software();return true;}
         if(page=="recovery"){Recovery();return true;}
         if(page!="tweaks"&&page!="optimization"&&page!="profiles"&&page!="privacy")return false;
@@ -48,9 +50,16 @@ public partial class Shell {
         return dialog.ShowDialog()==true;
     }
     private void Recovery(){
-        Heading(T("Восстановление","Recovery"),T("История изменений, выполненных через профили Winquora.","History of changes made with Winquora profiles."));
+        Heading(T("Восстановление","Recovery"),T("Откат изменений, сохранённых в журналах Winquora.","Restore changes recorded in Winquora's journals."));
+        var modules=new StackPanel();modules.Children.Add(Txt(T("Журналы других модулей","Other recovery journals"),16,Fg,true));
+        var links=new WrapPanel{Margin=new Thickness(0,8,0,0)};modules.Children.Add(links);
+        links.Children.Add(Btn(T("Драйверы","Drivers"),()=>Go("drivers"),false));
+        links.Children.Add(Btn(T("Автозагрузка","Startup"),()=>Go("startup"),false));
+        links.Children.Add(Btn(T("Службы","Services"),()=>Go("services"),false));
+        links.Children.Add(Btn(T("Очистка накопителей","Storage cleanup"),()=>Go("storage"),false));
+        body.Children.Add(Surface(modules));
         var row=new WrapPanel();body.Children.Add(row);bool english=en;
-        row.Children.Add(Btn(T("Откатить последнее изменение","Undo latest transaction"),delegate{
+        row.Children.Add(Btn(T("Откатить последний профиль","Undo latest profile transaction"),delegate{
             string title=T("Откат последней операции","Undo latest transaction");
             if(Confirm(title,T("Восстановить прежние значения последней операции профиля?","Restore the previous values from the latest profile transaction?")))RunAction(title,()=>ProfileEngine.Undo(english));
         },true));

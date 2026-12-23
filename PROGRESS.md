@@ -12,3 +12,14 @@
 The repository is the authoritative continuation point. No background development is assumed after the active session.
 
 Release `v0.1.0-alpha.10` published as a prerelease. The hosted build and publishing pipeline succeeded and both downloaded binary assets passed SHA-256 verification. [Release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.10) · [CI](https://github.com/nezq001/WindowsSetupManager/actions/runs/51445934946).
+
+## 0.1.0-alpha.11 — in development
+
+Owner requested autonomous development through 07:00 MSK (04:00 UTC on 24 December 2026), focused on reversible Windows service management and disk cleanup. All actual host data, settings and device bindings remain untouched during engineering; tests use uniquely named isolated fixtures or disposable GitHub-hosted Windows.
+
+- Upgraded and pinned official Node 24 GitHub Actions, disabled persisted checkout credentials, added hosted read-only engine/UI smoke. Baseline workflow [51448003686](https://github.com/nezq001/WindowsSetupManager/actions/runs/51448003686) passed.
+- New maintenance modules in progress: conservative service startup configuration and recovery, explicit file selection with compressed verified backups, history, rollback, and cancellable operation UI.
+- Added explicit read-only large-file analysis for a selected local folder. 11 isolated metadata/bounds/cancellation checks passed.
+- Next: integrate all new test suites, review native handles and journals, verify entire UI and release pipeline, publish only after success.
+
+Alpha.11 candidate implemented and verified locally (32 service checks, 21 cleanup checks, 11 large-file checks, all 17 UI pages and 12 read-only diagnostic reports). Real screenshots and bilingual instructions are included. Hosted native service fixture and release publishing are pending the candidate commit.

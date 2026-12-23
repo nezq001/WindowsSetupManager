@@ -288,6 +288,79 @@ namespace Wsm.Tests
             Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Any(c=>Equals(c.Tag,"Rustlang.Rustup")&&c.IsChecked==false),"Optional Rust package missing or preselected.");
         }
 
+        private static StorageCleanupCandidate CleanupFixture(string name,string category,long size)
+        {
+            var candidate=new StorageCleanupCandidate();
+            foreach(var value in new Dictionary<string,object>{
+                {"Path",Path.Combine(Path.GetTempPath(),name)}, {"Category",category}, {"SizeBytes",size},
+                {"LastWriteUtc",DateTime.UtcNow.AddDays(-21)}
+            })typeof(StorageCleanupCandidate).GetProperty(value.Key).SetValue(candidate,value.Value,null);
+            return candidate;
+        }
+
+        private static void CleanupSelection(bool english)
+        {
+            var first=CleanupFixture("winquora-ui-fixture-a.tmp","Temp",4096);
+            var second=CleanupFixture("winquora-ui-fixture-b.tmp","Temp",8192);
+            var third=CleanupFixture("winquora-ui-fixture-c.cache","Shader",16384);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
+                new object[]{new[]{first,second,third}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,28672L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-ui-fixture-backup"),null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Func<Button> review=()=>Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…"));
+            Assert(!review().IsEnabled&&selected.Count==0,"Cleanup must begin with no selected files.");
+            var boxes=Descendants<CheckBox>(panel).Where(c=>System.Windows.Automation.AutomationProperties.GetName(c).Contains("winquora-ui-fixture-")).ToArray();
+            Assert(boxes.Length==3&&boxes.All(b=>b.IsChecked==false),"Missing explicit cleanup choices.");
+            boxes.Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
+            Assert(selected.SetEquals(new[]{first})&&review().IsEnabled==StorageCleanup.CanMutate,"Single cleanup selection or elevation gate failed.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
+            var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
+            Assert(categoryButtons.Length==2,"Missing category selection controls.");
+            foreach(var button in categoryButtons)button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(selected.Count==3&&Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Selected: 3":"Выбрано: 3")),"Cleanup category selection count did not update.");
+            foreach(var button in Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Clear category":"Снять выбор")).ToArray())button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(!review().IsEnabled&&selected.Count==0,"Clearing cleanup choices failed.");
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
+            Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&
+                Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Services":"Службы")),"Missing recovery navigation for new modules.");
+        }
+
+        private static void ServiceInventory(bool english)
+        {
+            typeof(Shell).GetField("serviceQuery",Private).SetValue(window,String.Empty);
+            typeof(Shell).GetField("serviceFilter",Private).SetValue(window,0);
+            Call("Go","services");
+            var panel=Field<StackPanel>("body");
+            var timer=Stopwatch.StartNew();ListBox list=null;
+            while(list==null&&timer.Elapsed.TotalSeconds<90)
+            {
+                Pump();
+                list=Descendants<ListBox>(panel).FirstOrDefault(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Services":"Службы"));
+                if(list==null)Thread.Sleep(30);
+            }
+            Assert(list!=null&&list.Items.Count>0,"Service inventory is missing.");
+            Assert(list.Items.OfType<ListBoxItem>().All(i=>!String.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(i))),"Service row accessibility labels are missing.");
+            var search=Descendants<TextBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Search services":"Поиск служб"));
+            var manageableFilter=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Manageable":"Дополнительные"));
+            var allFilter=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"All services":"Все службы"));
+            search.Text="winquora-ui-nonexisting-service-placeholder";Pump();
+            Assert(list.Items.Count==0,"Service search did not filter the inventory.");
+            search.Text="EventLog";Pump();
+            var eventLog=list.Items.OfType<ListBoxItem>().Single(i=>((ServiceEntry)i.Tag).Name=="EventLog");
+            list.SelectedItem=eventLog;Pump();
+            Assert(!((ServiceEntry)eventLog.Tag).Supported,"Protected Windows Event Log service was marked manageable.");
+            var details=(StackPanel)panel.Children[panel.Children.IndexOf(list)+1];
+            Assert(Descendants<TextBlock>(details).Any(t=>t.Text.StartsWith(english?"Recommendation: ":"Рекомендация: ")),"Service recommendation missing.");
+            Assert(!Descendants<Button>(details).Any(b=>new[]{"Automatic","Automatic (delayed)","Manual","Disabled","Restore original startup mode","Автоматически","Автоматически (отложенный запуск)","Вручную","Отключена","Восстановить исходный тип запуска"}.Contains(b.Content as string)),"A protected service offered mutating controls.");
+            search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(list.Items.OfType<ListBoxItem>().All(i=>((ServiceEntry)i.Tag).Supported),"Manageable-only service filter included protected services.");
+            allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
         [STAThread]
         public static int Main()
         {
@@ -344,6 +417,8 @@ namespace Wsm.Tests
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
                     OptimizationSelection(english);
+                    CleanupSelection(english);
+                    ServiceInventory(english);
                     DriverSelection(english);
                     VendorSelection(english);
                     UnifiedDriverSelection(english);
@@ -352,7 +427,7 @@ namespace Wsm.Tests
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, service inventory/protection, cleanup and category selection, recovery navigation, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
                 return 0;
             }
             catch (Exception ex)

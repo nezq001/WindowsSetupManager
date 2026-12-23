@@ -23,3 +23,18 @@ GitHub verification and publishing status is tracked in the [Actions workflow](h
 - Setup SHA-256 `4de0345bb6b98a50e4362cc67cb33d2d4eb170597fef2e3b286781e69f95c6fa`.
 - Portable SHA-256 `afc14deaa1e8dd2c6c4e487c40e69f31382117ee4cdacb303cea370a6f8c73b3`.
 - Hosted workflow completed with a Node.js 20 deprecation annotation for existing GitHub Actions dependencies, which ran under Node.js 24. The next CI maintenance pass should update compatible action versions.
+
+## 0.1.0-alpha.11 — local candidate verification
+
+| Check | Observed result |
+| --- | --- |
+| `build.ps1 -Test -Package` | Passed, including app, broker, isolated test suites, nonexecuting archive validation, installer and portable build. |
+| Service manager | 32 checks passed. Covers fixed allowlist, service identity, delayed-auto, dependencies, journal-before-write, conflict and interrupted restoration, and a real read-only native SCM query. |
+| Storage cleanup | 21 isolated fixture checks passed. Covers file age and scope, hardlinks and alternate data streams, selected-file deletion, compression savings, exact backup identity, journal, stale and busy files, corruption, no overwrite, metadata restoration, finalization, cancellation. |
+| Large file analyzer | 11 isolated metadata, ordering, threshold, bounds and cancellation checks passed. |
+| `tests/ui-smoke.ps1` | Passed 17 pages, both languages/themes, service inventory/search/filters and protected controls, cleanup selection and elevation gate, recovery navigation, existing profile and driver workflows. |
+| `tests/engine-smoke.ps1` | Passed 12 read-only report sections; three individual provider values were unavailable. |
+| UI images | Actual app screenshots inspected. Storage preview uses isolated example files; Services shows read-only system service inventory. |
+| CI action update | Baseline run [51448003686](https://github.com/nezq001/WindowsSetupManager/actions/runs/51448003686) passed with pinned Node 24 action releases and hosted UI/engine tests. |
+
+Native SCM mutation tests are guarded to run solely on disposable GitHub-hosted Windows. The test runner compiled locally and the PowerShell fixture script parsed successfully. Actual Windows service runtime and startup configuration, user files, drivers and settings on the owner's computer have not been modified.

@@ -19,7 +19,13 @@ $shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatc
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 & (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
-    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\ProfileLibraryTests.cs") (Join-Path $PSScriptRoot "tests\ProfileOptimizationTests.cs") (Join-Path $PSScriptRoot "tests\GamingDiagnosticsTests.cs") (Join-Path $PSScriptRoot "tests\DeveloperTests.cs") (Join-Path $PSScriptRoot "tests\StartupManagerTests.cs") (Join-Path $PSScriptRoot "tests\OptionalAppTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs") (Join-Path $PSScriptRoot "tests\MixedDriverTests.cs")
+    $coreTests = @(
+        "CoreTests.cs", "ProfileLibraryTests.cs", "ProfileOptimizationTests.cs", "GamingDiagnosticsTests.cs",
+        "DeveloperTests.cs", "StartupManagerTests.cs", "OptionalAppTests.cs", "ServiceManagerTests.cs",
+        "StorageCleanupTests.cs", "LargeFileAnalyzerTests.cs", "DriverJournalTests.cs", "UnifiedScanTests.cs",
+        "VendorSourcesTests.cs", "MixedDriverTests.cs"
+    ) | ForEach-Object { Join-Path $PSScriptRoot (Join-Path "tests" $_) }
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic @coreTests
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}

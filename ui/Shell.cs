@@ -135,7 +135,7 @@ public partial class Shell : Window {
     }
     private void UpdateStatus(){
         if(statusText==null||progress==null)return;
-        bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||busy;
+        bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;

@@ -1,0 +1,74 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+
+namespace Wsm
+{
+    public partial class Shell
+    {
+        private sealed class FolderPickerOwner : System.Windows.Forms.IWin32Window
+        {
+            public IntPtr Handle { get; private set; }
+            public FolderPickerOwner(Window owner) { Handle = new WindowInteropHelper(owner).Handle; }
+        }
+
+        private void AddLargeFileTool(Panel tools)
+        {
+            tools.Children.Add(Btn(T("Анализ больших файлов","Analyze large files"),OpenLargeFileAnalyzer,false));
+        }
+
+        private void OpenLargeFileAnalyzer()
+        {
+            string folder;
+            using(var picker=new System.Windows.Forms.FolderBrowserDialog{
+                Description=T("Выберите локальную папку для просмотра размеров файлов.","Choose a local folder to inspect file sizes."),
+                ShowNewFolderButton=false})
+            {
+                if(picker.ShowDialog(new FolderPickerOwner(this))!=System.Windows.Forms.DialogResult.OK)return;
+                folder=picker.SelectedPath;
+            }
+
+            var dialog=new Window{
+                Owner=this,Title=T("Анализ больших файлов","Large file analysis"),Width=Math.Min(850,Width-40),Height=Math.Min(650,Height-40),
+                MinWidth=500,MinHeight=350,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Bg,Foreground=Fg,FontFamily=FontFamily
+            };
+            var layout=new DockPanel{Margin=new Thickness(18)};dialog.Content=layout;
+            var header=new StackPanel{Margin=new Thickness(0,0,0,12)};DockPanel.SetDock(header,Dock.Top);layout.Children.Add(header);
+            header.Children.Add(Txt(folder,16,Fg,true));
+            header.Children.Add(Txt(T("Читаются имена, логические размеры и время изменения. Проверка ограничена 100 000 записями, данные и настройки не изменяются.",
+                "Read names, logical sizes and modification times. The scan is limited to 100,000 entries and changes no files or settings."),13,Muted,false));
+
+            var row=new WrapPanel{Margin=new Thickness(0,8,0,0)};header.Children.Add(row);
+            var threshold=new ComboBox{MinWidth=124,Margin=new Thickness(0,0,8,6),Padding=Pad(6,5),VerticalAlignment=VerticalAlignment.Center};
+            foreach(long mb in new[]{10L,100L,1024L})threshold.Items.Add(new ComboBoxItem{Content=mb==1024?"1 GiB":mb+" MiB",Tag=mb*1048576L});
+            threshold.SelectedIndex=1;AutomationProperties.SetName(threshold,T("Минимальный размер файла","Minimum file size"));row.Children.Add(threshold);
+            var status=Txt(T("Готово к анализу","Ready to scan"),12,Muted,false);header.Children.Add(status);
+            var output=new TextBox{IsReadOnly=true,Background=Card,Foreground=Fg,BorderBrush=Line,Padding=Pad(12,10),
+                FontSize=13,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            AutomationProperties.SetName(output,T("Результаты анализа больших файлов","Large file analysis results"));layout.Children.Add(output);
+            CancellationTokenSource active=null;bool isClosed=false;bool english=en;
+            var cancel=Btn(T("Отменить","Cancel"),delegate{if(active!=null)active.Cancel();},false);cancel.IsEnabled=false;
+            Button scan=null;
+            scan=Btn(T("Анализировать","Scan"),async delegate{
+                if(active!=null)return;
+                long minimum=(long)((ComboBoxItem)threshold.SelectedItem).Tag;
+                var operation=new CancellationTokenSource();active=operation;
+                scan.IsEnabled=false;threshold.IsEnabled=false;cancel.IsEnabled=true;output.Clear();
+                status.Text=T("Проверяем метаданные…","Reading metadata…");
+                try{
+                    var result=await Task.Run(()=>LargeFileAnalyzer.Analyze(folder,minimum,operation.Token));
+                    if(!isClosed){output.Text=LargeFileAnalyzer.Report(result,english);status.Text=T("Анализ завершён","Scan complete");}
+                }catch(OperationCanceledException){if(!isClosed)status.Text=T("Анализ отменён","Scan cancelled");}
+                catch(Exception error){if(!isClosed){status.Text=T("Не удалось завершить анализ","Scan unavailable");output.Text=error.GetBaseException().Message;}}
+                finally{active=null;operation.Dispose();if(!isClosed){scan.IsEnabled=true;threshold.IsEnabled=true;cancel.IsEnabled=false;}}
+            },true);
+            row.Children.Add(scan);row.Children.Add(cancel);
+            dialog.Closed+=delegate{isClosed=true;if(active!=null)active.Cancel();};
+            dialog.ShowDialog();
+        }
+    }
+}

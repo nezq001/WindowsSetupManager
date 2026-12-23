@@ -1,0 +1,461 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+
+namespace Wsm
+{
+    public partial class Shell
+    {
+        private StorageCleanupPreview cleanupPreview;
+        private readonly HashSet<StorageCleanupCandidate> cleanupSelected = new HashSet<StorageCleanupCandidate>();
+        private CancellationTokenSource cleanupScan;
+        private string cleanupScanNote;
+        private DateTime cleanupScannedAt;
+
+        private string CleanupSize(long bytes)
+        {
+            if (bytes < 0) return T("Нет данных", "Unavailable");
+            string[] units = en ? new[] { "B", "KiB", "MiB", "GiB", "TiB" } : new[] { "Б", "КиБ", "МиБ", "ГиБ", "ТиБ" };
+            double amount = bytes;
+            int unit = 0;
+            while (amount >= 1024 && unit < units.Length - 1) { amount /= 1024; unit++; }
+            return amount.ToString(unit == 0 ? "N0" : "N2") + " " + units[unit];
+        }
+
+        private string CleanupCategory(string category)
+        {
+            if (category == "Temp") return T("Временные файлы пользователя", "User temporary files");
+            if (category == "Shader") return T("Кэш шейдеров DirectX", "DirectX shader cache");
+            return category;
+        }
+
+        private string CleanupState(string state)
+        {
+            switch (state)
+            {
+                case "Removed": return T("Удалён, сохранена копия", "Removed, backup retained");
+                case "BackupReady": return T("Резервная копия готова", "Backup ready");
+                case "Restored": return T("Восстановлен", "Restored");
+                case "Conflict": return T("Конфликт", "Conflict");
+                case "Uncertain": return T("Требуется проверка", "Needs review");
+                case "Skipped": return T("Пропущен", "Skipped");
+                default: return state;
+            }
+        }
+
+        private void RenderStorageCleanupPanel()
+        {
+            Heading(T("Накопители и очистка", "Storage and cleanup"),
+                T("Проверьте временные файлы, выберите нужные и просмотрите изменения перед очисткой.",
+                    "Scan temporary files, choose individual items and review the changes before cleanup."));
+
+            var card = new StackPanel();
+            card.Children.Add(Txt(T("Очистка с резервной копией", "Cleanup with backup"), 18, Fg, true));
+            card.Children.Add(Txt(T(
+                "Проверяются временные файлы и кэш шейдеров DirectX текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
+                "The scan checks the current user's temporary files and DirectX shader cache, at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
+            var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") + @"%LOCALAPPDATA%\WindowsSetupManager\CleanupBackups", 12, Muted, false);
+            backup.Margin = new Thickness(0, 8, 0, 4);
+            card.Children.Add(backup);
+            if (!StorageCleanup.CanMutate) card.Children.Add(Txt(T("Для очистки и восстановления перезапустите Winquora с обычными пользовательскими правами.", "To clean or restore files, restart Winquora with standard user privileges."), 13, Accent, true));
+            card.Children.Add(Txt(T("Копии занимают место на диске. Объём удалённых файлов не равен гарантированному приросту свободного места.",
+                "Backups occupy disk space. Removed file size does not guarantee an increase in available disk space."), 13, Muted, false));
+            card.Children.Add(Txt(T("Файл останется на месте, если сжатая копия с журналом не позволит сэкономить место.",
+                "A file is retained if the compressed copy and journal would not save space."), 13, Muted, false));
+            var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            card.Children.Add(tools);
+            var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
+            scan.IsEnabled = cleanupScan == null;
+            tools.Children.Add(scan);
+            if (cleanupScan != null)
+            {
+                var stop = Btn(T("Отменить сканирование", "Cancel scan"), delegate
+                {
+                    if (cleanupScan != null) cleanupScan.Cancel();
+                }, false);
+                stop.IsEnabled = !cleanupScan.IsCancellationRequested;
+                tools.Children.Add(stop);
+                card.Children.Add(Txt(T("Чтение файлов…", "Scanning files…"), 13, Accent, true));
+                if (BrandDesign.Motion) card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, Foreground = Accent });
+            }
+            else if (!String.IsNullOrEmpty(cleanupScanNote)) card.Children.Add(Txt(cleanupScanNote, 13, Muted, false));
+            body.Children.Add(Surface(card));
+
+            if (cleanupPreview != null) RenderCleanupCandidates();
+
+            var history = new StackPanel();
+            history.Children.Add(Txt(T("История очисток и восстановление", "Cleanup history and restore"), 18, Fg, true));
+            history.Children.Add(Txt(T("Чтение журнала…", "Reading journal…"), 13, Muted, false));
+            body.Children.Add(Surface(history));
+            LoadCleanupHistory(revision, history);
+
+            var diagnostics = new StackPanel();
+            diagnostics.Children.Add(Txt(T("Проверка накопителей", "Storage diagnostics"), 17, Fg, true));
+            var diagnosticTools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            diagnosticTools.Children.Add(Btn(T("Инвентаризация накопителей", "Storage inventory"), delegate
+            {
+                bool english = en;
+                RunRead("storage-inventory", T("Инвентаризация накопителей", "Storage inventory"), () => SystemEngine.Read("storage", english));
+            }, false));
+            AddLargeFileTool(diagnosticTools);
+            LoadActions(diagnosticTools, "storage", revision);
+            AddSettingsLink(diagnosticTools);
+            diagnostics.Children.Add(diagnosticTools);
+            body.Children.Add(Surface(diagnostics));
+            AddReadStatus();
+        }
+
+        private async void StartCleanupScan()
+        {
+            if (cleanupScan != null) return;
+            var source = new CancellationTokenSource();
+            cleanupScan = source;
+            EventHandler cancelOnClose = delegate { source.Cancel(); };
+            Closed += cancelOnClose;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = null;
+            Render();
+            try
+            {
+                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token));
+                source.Token.ThrowIfCancellationRequested();
+                cleanupPreview = preview;
+                cleanupScannedAt = DateTime.Now;
+            }
+            catch (OperationCanceledException)
+            {
+                cleanupScanNote = T("Сканирование отменено.", "Scan cancelled.");
+            }
+            catch (Exception error)
+            {
+                cleanupScanNote = T("Не удалось выполнить сканирование. ", "Scan failed. ") + error.GetBaseException().Message;
+            }
+            finally
+            {
+                Closed -= cancelOnClose;
+                cleanupScan = null;
+                source.Dispose();
+                if (!closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text)) Render();
+                else if (!closed) UpdateStatus();
+            }
+        }
+
+        private void RenderCleanupCandidates()
+        {
+            var preview = cleanupPreview;
+            var candidates = preview.Candidates;
+            var summary = new StackPanel();
+            summary.Children.Add(Txt(String.Format(T("Найдено {0} файлов · {1}", "{0} files found · {1}"),
+                candidates.Length, CleanupSize(preview.TotalBytes)), 17, Fg, true));
+            summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
+            summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
+            summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
+            if (preview.IsLimited) summary.Children.Add(Txt(T("Достигнут предел сканирования. Список неполный.", "The scan reached a limit. Results are partial."), 13, Accent, true));
+            summary.Children.Add(Txt(T("Выберите файлы вручную. Перед очисткой их состояние будет проверено повторно.",
+                "Select files manually. Their state will be checked again before cleanup."), 13, Muted, false));
+
+            var selectedText = Txt("", 15, Accent, true);
+            selectedText.Margin = new Thickness(0, 10, 0, 7);
+            summary.Children.Add(selectedText);
+            var review = Btn(T("Просмотр и очистка…", "Review and clean…"), ConfirmCleanup, true);
+            review.HorizontalAlignment = HorizontalAlignment.Left;
+            summary.Children.Add(review);
+            Action update = delegate
+            {
+                selectedText.Text = String.Format(T("Выбрано: {0} · {1}", "Selected: {0} · {1}"), cleanupSelected.Count,
+                    CleanupSize(cleanupSelected.Sum(item => item.SizeBytes)));
+                review.IsEnabled = cleanupSelected.Count > 0 && StorageCleanup.CanMutate;
+            };
+            body.Children.Add(Surface(summary));
+
+            foreach (var group in candidates.GroupBy(item => item.Category).OrderBy(g => g.Key))
+            {
+                var rows = group.OrderByDescending(item => item.SizeBytes).ThenBy(item => item.Path).ToArray();
+                RenderCleanupCategory(group.Key, rows, update);
+            }
+            update();
+        }
+
+        private void RenderCleanupCategory(string category, StorageCleanupCandidate[] rows, Action updateSummary)
+        {
+            const int pageSize = 12;
+            int page = 0;
+            var panel = new StackPanel();
+            panel.Children.Add(Txt(CleanupCategory(category), 17, Fg, true));
+            panel.Children.Add(Txt(String.Format(T("{0} файлов · {1}", "{0} files · {1}"), rows.Length, CleanupSize(rows.Sum(item => item.SizeBytes))), 13, Muted, false));
+            var selectedText = Txt("", 13, Accent, false);
+            panel.Children.Add(selectedText);
+            var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            panel.Children.Add(tools);
+            var results = new StackPanel();
+            Action redraw = null;
+            tools.Children.Add(Btn(T("Выбрать категорию", "Select category"), delegate
+            {
+                cleanupSelected.UnionWith(rows);
+                redraw();
+            }, false));
+            tools.Children.Add(Btn(T("Снять выбор", "Clear category"), delegate
+            {
+                cleanupSelected.ExceptWith(rows);
+                redraw();
+            }, false));
+            var previous = Btn("‹", delegate { page--; redraw(); }, false);
+            var next = Btn("›", delegate { page++; redraw(); }, false);
+            AutomationProperties.SetName(previous, T("Предыдущие файлы", "Previous files"));
+            AutomationProperties.SetName(next, T("Следующие файлы", "Next files"));
+            var pager = Txt("", 12, Muted, false);
+            tools.Children.Add(previous);
+            tools.Children.Add(next);
+            tools.Children.Add(pager);
+            panel.Children.Add(results);
+
+            Action update = delegate
+            {
+                selectedText.Text = String.Format(T("Выбрано в категории: {0}", "Selected in category: {0}"), rows.Count(cleanupSelected.Contains));
+                updateSummary();
+            };
+            redraw = delegate
+            {
+                results.Children.Clear();
+                foreach (var candidate in rows.Skip(page * pageSize).Take(pageSize))
+                {
+                    var item = candidate;
+                    var label = new StackPanel();
+                    label.Children.Add(Txt(item.Path, 13, Fg, false));
+                    label.Children.Add(Txt(CleanupSize(item.SizeBytes) + "  ·  " +
+                        String.Format(T("Изменён: {0:g} ({1} дн. назад)", "Modified: {0:g} ({1} days ago)"),
+                            item.LastWriteUtc.ToLocalTime(), (int)(DateTime.UtcNow - item.LastWriteUtc).TotalDays), 12, Muted, false));
+                    var box = new CheckBox { Content = label, IsChecked = cleanupSelected.Contains(item), Foreground = Fg,
+                        Margin = new Thickness(0, 3, 0, 5), VerticalContentAlignment = VerticalAlignment.Center };
+                    AutomationProperties.SetName(box, item.Path);
+                    box.Checked += delegate { cleanupSelected.Add(item); update(); };
+                    box.Unchecked += delegate { cleanupSelected.Remove(item); update(); };
+                    results.Children.Add(box);
+                }
+                pager.Text = (page * pageSize + 1) + "–" + Math.Min((page + 1) * pageSize, rows.Length) + " / " + rows.Length;
+                previous.IsEnabled = page > 0;
+                next.IsEnabled = (page + 1) * pageSize < rows.Length;
+                update();
+            };
+            redraw();
+            body.Children.Add(Surface(panel));
+        }
+
+        private void ConfirmCleanup()
+        {
+            var preview = cleanupPreview;
+            if (preview == null || cleanupSelected.Count == 0 || !StorageCleanup.CanMutate) return;
+            var selected = preview.Candidates.Where(cleanupSelected.Contains).ToArray();
+            var detail = new StringBuilder();
+            detail.AppendLine(String.Format(T("Файлов: {0} · Объём: {1}", "Files: {0} · Size: {1}"), selected.Length,
+                CleanupSize(selected.Sum(item => item.SizeBytes))));
+            detail.AppendLine();
+            detail.AppendLine(T("Перед удалением каждого файла будет сохранена резервная копия. Файлы с изменившимся состоянием или недоступной резервной копией будут пропущены.",
+                "Each file is backed up before removal. Changed files and files that cannot be backed up will be skipped."));
+            detail.AppendLine(T("Резервные копии хранятся в этой папке и занимают место на накопителе. Фактическое изменение свободного места может отличаться от объёма удалённых файлов.",
+                "Backups are retained in this folder and occupy storage space. Actual free-space change can differ from the removed file size."));
+            detail.AppendLine(preview.BackupDirectory);
+            detail.AppendLine();
+            foreach (var item in selected) detail.AppendLine(CleanupSize(item.SizeBytes) + "  ·  " + item.Path);
+            string title = T("Подтвердить очистку файлов", "Confirm file cleanup");
+            if (!PreviewConfirm(title, detail.ToString(), T("Сохранить копии и очистить", "Back up and clean"))) return;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Выполните новое сканирование для следующей очистки.", "Scan again for another cleanup.");
+            RunCleanupJob(title, token => FormatCleanupResult(StorageCleanup.Apply(preview, selected, token)));
+        }
+
+        private void RunCleanupJob(string title,Func<CancellationToken,string> operation)
+        {
+            using(var cancellationSource=new CancellationTokenSource())
+            {
+                string result=String.Empty;bool finished=false;
+                var dialog=new Window{Owner=this,Title=title,Width=520,Height=220,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+                    ResizeMode=ResizeMode.NoResize,Background=Bg,Foreground=Fg,FontFamily=FontFamily};
+                var content=new StackPanel{Margin=new Thickness(18)};dialog.Content=content;
+                var note=Txt(T("Обрабатываются подтверждённые файлы…","Processing approved files…"),16,Fg,true);content.Children.Add(note);
+                if(BrandDesign.Motion)content.Children.Add(new ProgressBar{IsIndeterminate=true,Height=4,Foreground=Accent,Margin=new Thickness(0,12,0,12)});
+                content.Children.Add(Txt(T("Операция может занять некоторое время. Отмена остановит очередь на безопасной границе.",
+                    "This may take some time. Cancellation stops the queue at a safe boundary."),13,Muted,false));
+                Button cancel=null;
+                Action requestCancel=delegate{
+                    cancellationSource.Cancel();cancel.IsEnabled=false;
+                    note.Text=T("Останавливаем операцию…","Stopping operation…");
+                };
+                cancel=Btn(T("Отменить","Cancel"),requestCancel,false);cancel.HorizontalAlignment=HorizontalAlignment.Left;content.Children.Add(cancel);
+                dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(!finished){e.Cancel=true;requestCancel();}};
+                dialog.Loaded+=async delegate{
+                    try{result=await Task.Run(()=>operation(cancellationSource.Token));}
+                    catch(OperationCanceledException){result=T("Операция отменена. Проверьте журнал восстановления.","Operation cancelled. Review the recovery journal.");}
+                    catch(Exception error){result=error.GetBaseException().Message;}
+                    finally{
+                        if(cancellationSource.IsCancellationRequested)result=T("Запрошена отмена. Завершённые действия отражены в журнале.","Cancellation requested. Completed actions are recorded in the journal.")+"\n\n"+result;
+                        finished=true;dialog.Close();
+                    }
+                };
+                busy=true;progress.Visibility=Visibility.Visible;UpdateStatus();
+                try{dialog.ShowDialog();}
+                finally{busy=false;progress.Visibility=Visibility.Hidden;}
+                cache.Clear();ResetHomeAssessment();Render();ReportDialog(title,result);
+            }
+        }
+
+        private string FormatCleanupResult(StorageCleanupResult result)
+        {
+            var report = new StringBuilder();
+            report.AppendLine(T("Сеанс: ", "Session: ") + result.SessionId);
+            report.AppendLine(String.Format(T("Обработано файлов: {0} из {1}","Files processed: {0} of {1}"),result.Items.Length,result.SelectedCount));
+            if(result.IsCancelled)report.AppendLine(T("Очередь остановлена по запросу.","Queue stopped on request."));
+            report.AppendLine(T("Удалено из исходных папок: ", "Removed from source folders: ") + CleanupSize(result.RemovedBytes));
+            report.AppendLine(T("Размер сохранённых копий: ", "Retained backup size: ") + CleanupSize(result.BackupBytes));
+            report.AppendLine(T("Свободное место до: ", "Free space before: ") + CleanupSize(result.FreeBytesBefore));
+            report.AppendLine(T("Свободное место после: ", "Free space after: ") + CleanupSize(result.FreeBytesAfter));
+            if (result.FreeBytesBefore >= 0 && result.FreeBytesAfter >= 0)
+            {
+                long change = result.FreeBytesAfter - result.FreeBytesBefore;
+                report.AppendLine(T("Изменение свободного места: ", "Free-space change: ") +
+                    (change >= 0 ? "+" : "−") + CleanupSize(Math.Abs(change)));
+            }
+            report.AppendLine(T("Результат по каждому файлу:", "Per-file results:"));
+            foreach (var item in result.Items) AppendCleanupHistoryItem(report, item);
+            return report.ToString();
+        }
+
+        private void AppendCleanupHistoryItem(StringBuilder report, StorageCleanupHistoryItem item)
+        {
+            report.AppendLine();
+            report.AppendLine(CleanupState(item.State) + " · " + CleanupSize(item.SizeBytes) + " · " + item.Path);
+            if (!String.IsNullOrEmpty(item.BackupPath)) report.AppendLine(T("Копия: ", "Backup: ") + item.BackupPath);
+            if (!String.IsNullOrEmpty(item.Message)) report.AppendLine(item.Message);
+        }
+
+        private async void LoadCleanupHistory(int token, StackPanel history)
+        {
+            try
+            {
+                var items = await Task.Run(() => StorageCleanup.History());
+                if (closed || revision != token) return;
+                history.Children.RemoveAt(1);
+                if (items.Length == 0)
+                {
+                    history.Children.Add(Txt(T("Очисток ещё не было.", "No cleanups recorded."), 13, Muted, false));
+                    return;
+                }
+                var sessions = items.GroupBy(item => item.SessionId).OrderByDescending(g => g.Max(item => item.CreatedUtc)).ToArray();
+                history.Children.Add(Txt(T("Восстановление возвращает файл по исходному пути, если это безопасно. Существующий файл не перезаписывается.",
+                    "Restore returns the file to its original path when safe. An existing file is never overwritten."), 13, Muted, false));
+                var picker = new ComboBox { Margin = new Thickness(0, 10, 0, 8), MinHeight = 32 };
+                AutomationProperties.SetName(picker, T("Сеанс очистки", "Cleanup session"));
+                foreach (var session in sessions)
+                    picker.Items.Add(new ComboBoxItem { Content = session.Max(item => item.CreatedUtc).ToLocalTime().ToString("g") +
+                        "  ·  " + session.Count() + "  ·  " + (session.Key??T("Архив без журнала","Archive without journal")), Tag = session.ToArray() });
+                history.Children.Add(picker);
+                var entries = new StackPanel();
+                history.Children.Add(entries);
+                picker.SelectionChanged += delegate
+                {
+                    entries.Children.Clear();
+                    if (picker.SelectedItem != null) RenderCleanupHistorySession(entries, (StorageCleanupHistoryItem[])((ComboBoxItem)picker.SelectedItem).Tag);
+                };
+                picker.SelectedIndex = 0;
+            }
+            catch (Exception error)
+            {
+                if (closed || revision != token) return;
+                if (history.Children.Count > 1) history.Children.RemoveRange(1, history.Children.Count - 1);
+                history.Children.Add(Txt(T("Журнал недоступен. ", "Journal unavailable. ") + error.GetBaseException().Message, 13, Muted, false));
+            }
+        }
+
+        private void RenderCleanupHistorySession(StackPanel panel, StorageCleanupHistoryItem[] items)
+        {
+            const int pageSize = 8;
+            int page = 0;
+            var restorable = items.Where(item => item.CanRestore).ToArray();
+            panel.Children.Add(Txt(String.Format(T("Доступно для восстановления: {0} из {1}", "Available to restore: {0} of {1}"), restorable.Length, items.Length), 13, Accent, true));
+            var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            panel.Children.Add(tools);
+            var all = Btn(T("Восстановить файлы сеанса…", "Restore session files…"), () => ConfirmCleanupRestore(restorable), true);
+            all.IsEnabled = restorable.Length > 0 && cleanupScan == null && StorageCleanup.CanMutate;
+            tools.Children.Add(all);
+            Action redraw = null;
+            var previous = Btn("‹", delegate { page--; redraw(); }, false);
+            var next = Btn("›", delegate { page++; redraw(); }, false);
+            AutomationProperties.SetName(previous, T("Предыдущие записи", "Previous history entries"));
+            AutomationProperties.SetName(next, T("Следующие записи", "Next history entries"));
+            var pager = Txt("", 12, Muted, false);
+            tools.Children.Add(previous);
+            tools.Children.Add(next);
+            tools.Children.Add(pager);
+            var entries = new StackPanel();
+            panel.Children.Add(entries);
+            redraw = delegate
+            {
+                entries.Children.Clear();
+                foreach (var entry in items.Skip(page * pageSize).Take(pageSize))
+                {
+                    var item = entry;
+                    var row = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+                    row.Children.Add(Txt(CleanupState(item.State) + "  ·  " + CleanupSize(item.SizeBytes), 13, Accent, true));
+                    row.Children.Add(Txt(item.Path, 13, Fg, false));
+                    if (!String.IsNullOrEmpty(item.BackupPath)) row.Children.Add(Txt(T("Копия: ", "Backup: ") + item.BackupPath, 12, Muted, false));
+                    if (!String.IsNullOrEmpty(item.Message)) row.Children.Add(Txt(item.Message, 12, Muted, false));
+                    if (item.CanRestore)
+                    {
+                        var restore = Btn(T("Восстановить…", "Restore…"), () => ConfirmCleanupRestore(new[] { item }), false);
+                        restore.IsEnabled = cleanupScan == null && StorageCleanup.CanMutate;
+                        restore.HorizontalAlignment = HorizontalAlignment.Left;
+                        restore.Margin = new Thickness(0, 4, 0, 0);
+                        row.Children.Add(restore);
+                    }
+                    entries.Children.Add(row);
+                }
+                pager.Text = (page * pageSize + 1) + "–" + Math.Min((page + 1) * pageSize, items.Length) + " / " + items.Length;
+                previous.IsEnabled = page > 0;
+                next.IsEnabled = (page + 1) * pageSize < items.Length;
+            };
+            redraw();
+        }
+
+        private void ConfirmCleanupRestore(StorageCleanupHistoryItem[] items)
+        {
+            if (cleanupScan != null || !StorageCleanup.CanMutate || items.Length == 0) return;
+            var detail = new StringBuilder();
+            detail.AppendLine(T("Восстановление вернёт файлы по исходным путям, если пути и резервные копии пройдут проверку. Существующие файлы не будут перезаписаны.",
+                "Restore returns files to their original paths after validating the paths and backups. Existing files will never be overwritten."));
+            foreach (var item in items)
+            {
+                detail.AppendLine();
+                detail.AppendLine(T("Восстановить: ", "Restore: ") + item.Path);
+                detail.AppendLine(T("Из копии: ", "From backup: ") + item.BackupPath);
+            }
+            string title = T("Подтвердить восстановление", "Confirm restore");
+            if (!PreviewConfirm(title, detail.ToString(), T("Восстановить", "Restore"))) return;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Выполните новое сканирование после восстановления.", "Scan again after restoring files.");
+            RunCleanupJob(title, delegate(CancellationToken token)
+            {
+                var report = new StringBuilder();
+                foreach (var item in items)
+                {
+                    if(token.IsCancellationRequested)break;
+                    try { AppendCleanupHistoryItem(report, StorageCleanup.Restore(item)); }
+                    catch (Exception error)
+                    {
+                        report.AppendLine(item.Path);
+                        report.AppendLine(error.GetBaseException().Message);
+                    }
+                }
+                return report.ToString();
+            });
+        }
+    }
+}
