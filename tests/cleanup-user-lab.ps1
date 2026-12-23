@@ -34,10 +34,8 @@ function Invoke-StandardUserFixture([string]$Arguments,[string]$Marker) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    if ($SeparateVolume) {
-        $start.EnvironmentVariables['GITHUB_ACTIONS'] = $env:GITHUB_ACTIONS
-        $start.EnvironmentVariables['RUNNER_ENVIRONMENT'] = $env:RUNNER_ENVIRONMENT
-    }
+    # Let CreateProcessWithLogonW build the fixture account's own environment.
+    # Copying the runner's environment would substitute its profile paths.
     $process = [System.Diagnostics.Process]::Start($start)
     try {
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
@@ -85,11 +83,11 @@ try {
     if ($SeparateVolume) {
         . (Join-Path $PSScriptRoot 'cleanup-volume-fixture.ps1')
         $volumeFixture = New-CleanupFixtureVolume $folder $id $account.SID
-        Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root)" 'separate-volume journal binds archive to native volume identity'
+        Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root) --hosted-vhd-fixture" 'separate-volume journal binds archive to native volume identity'
         Dismount-CleanupFixtureVolume $volumeFixture
-        Invoke-StandardUserFixture "$name $id offline $($volumeFixture.Root)" 'public restoration does not fall back to another archive location'
+        Invoke-StandardUserFixture "$name $id offline $($volumeFixture.Root) --hosted-vhd-fixture" 'public restoration does not fall back to another archive location'
         $newRoot = Mount-CleanupFixtureVolumeAtNewLetter $volumeFixture
-        Invoke-StandardUserFixture "$name $id restore $newRoot" 'separate-volume fixture finalized'
+        Invoke-StandardUserFixture "$name $id restore $newRoot --hosted-vhd-fixture" 'separate-volume fixture finalized'
     } else {
         Invoke-StandardUserFixture "$name $id" 'disposable file fixture finalized'
     }

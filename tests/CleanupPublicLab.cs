@@ -89,8 +89,6 @@ internal static class CleanupPublicLab
 
     private static int SeparateVolumeFixture(string local,Guid id,string phase,string expectedRoot)
     {
-        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")return 2;
         string folder=Path.Combine(local,"Temp","winquora-external-fixture-"+id.ToString("N"));
         string file=Path.Combine(folder,"old-incompressible.tmp");
         var expected=new byte[65536];new Random(8675309).NextBytes(expected);
@@ -150,7 +148,7 @@ internal static class CleanupPublicLab
     {
         if(args.Length==1&&args[0]=="--assert-elevated-guard")return ElevatedGuard();
         Guid id;
-        if((args.Length!=2&&args.Length!=4)||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
+        if((args.Length!=2&&(args.Length!=5||args[4]!="--hosted-vhd-fixture"))||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
             !String.Equals(Environment.UserName,args[0],StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(args[1],"N",out id)||id==Guid.Empty)
             return 2;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -159,7 +157,7 @@ internal static class CleanupPublicLab
             !Path.GetFileName(profile).StartsWith(args[0],StringComparison.OrdinalIgnoreCase)||
             !Path.GetFullPath(local).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("A fresh, isolated standard-user profile is required.");
-        if(args.Length==4)return SeparateVolumeFixture(local,id,args[2],args[3]);
+        if(args.Length==5)return SeparateVolumeFixture(local,id,args[2],args[3]);
         if(Directory.Exists(StorageCleanup.BackupDirectory))throw new InvalidOperationException("Fresh fixture profile required.");
         Check(true,"normal-token permission gate and isolated profile");
         string fixture=Path.Combine(local,"Temp","winquora-cleanup-fixture-"+id.ToString("N"));
