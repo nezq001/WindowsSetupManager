@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -127,7 +127,7 @@ namespace Wsm
                         T("Windows повторно проверит устройство и исходный пакет. Может потребоваться перезагрузка.",
                           "Windows will check the device and original package again. A restart may be required.");
                     if(choice.BackupId.HasValue)details+=Environment.NewLine+T("Если исходный пакет удалён из Driver Store, программа проверит резервную копию и попробует восстановить его.",
-                        "If the original package has been removed from the Driver Store, WSM will check the backup and attempt to restore it.");
+                        "If the original package has been removed from the Driver Store, Winquora will check the backup and attempt to restore it.");
                     if (!Confirm(title,details)) return;
                     bool english = en;
                     ResetDriverPanel();
@@ -177,8 +177,8 @@ namespace Wsm
 
         private void AddBatchSelector(StackPanel panel,bool canChange,DriverCandidate[] candidates,UnifiedDriverOffer[] external)
         {
-            panel.Children.Add(Txt(T("Отметьте по одному пакету для каждого устройства (до 20). WSM автоматически загрузит выбранные внешние пакеты и проверит их перед обновлением.",
-                "Check one package per device (up to 20). WSM automatically downloads selected external packages and verifies them before updating."),13,Muted,false));
+            panel.Children.Add(Txt(T("Отметьте по одному пакету для каждого устройства (до 20). Winquora автоматически загрузит выбранные внешние пакеты и проверит их перед обновлением.",
+                "Check one package per device (up to 20). Winquora automatically downloads selected external packages and verifies them before updating."),13,Muted,false));
             var choices=ConfirmedDriverUpdates();
             var suggested=SuggestedBatchOffers(external,choices);
             // Local inventory is temporarily null while a separate Driver Store refresh
@@ -230,7 +230,7 @@ namespace Wsm
                 start.Opacity=start.IsEnabled?1:0.5;
             };
             panel.Children.Add(count);
-            panel.Children.Add(Txt(T("До обновления все выбранные пакеты будут загружены при необходимости и проверены. WSM сохранит резервную копию исходных драйверов. При ошибке или перезагрузке очередь остановится.",
+            panel.Children.Add(Txt(T("До обновления все выбранные пакеты будут загружены при необходимости и проверены. Winquora сохранит резервную копию исходных драйверов. При ошибке или перезагрузке очередь остановится.",
                 "Selected packages are downloaded as needed and verified, with original drivers backed up before updating. The queue stops on failure or restart."),12,Muted,false));
             panel.Children.Add(start);
             Action<object,string,string> addOption=(option,label,guid)=>{
@@ -294,8 +294,8 @@ namespace Wsm
                 var item = (DriverCandidate)row.Tag;
                 var title = T("Установить драйвер?","Install driver?");
                 string preview = item.Name + Environment.NewLine + details.Text + Environment.NewLine +
-                    T("Перед установкой подпись и совместимость будут повторно проверены, а исходный драйвер сохранён в резервной копии. Устройство может временно отключиться. Windows может запросить перезагрузку. После перезапуска откройте WSM для проверки активного INF.",
-                      "The signature and compatibility will be rechecked and the original driver backed up before installation. The device may disconnect temporarily. Windows may request a restart. Reopen WSM after restarting to verify the active INF.");
+                    T("Перед установкой подпись и совместимость будут повторно проверены, а исходный драйвер сохранён в резервной копии. Устройство может временно отключиться. Windows может запросить перезагрузку. После перезапуска откройте Winquora для проверки активного INF.",
+                      "The signature and compatibility will be rechecked and the original driver backed up before installation. The device may disconnect temporarily. Windows may request a restart. Reopen Winquora after restarting to verify the active INF.");
                 if (!Confirm(title,preview)) return;
                 bool english = en;
                 string ticket = DriverTicket.Key(item);

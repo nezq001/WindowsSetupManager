@@ -14,6 +14,8 @@ public partial class Shell {
     private string focusSetting;
     private static string[] Ordered(IEnumerable<string> catalog,HashSet<string> selection){return catalog.Where(selection.Contains).ToArray();}
     private bool RenderConfiguration(string page){
+        if(page=="apps"){RenderAppManagementPanel();return true;}
+        if(page=="startup"){RenderStartupPanel();return true;}
         if(page=="software"){Software();return true;}
         if(page=="recovery"){Recovery();return true;}
         if(page!="tweaks"&&page!="optimization"&&page!="profiles"&&page!="privacy")return false;
@@ -46,7 +48,7 @@ public partial class Shell {
         return dialog.ShowDialog()==true;
     }
     private void Recovery(){
-        Heading(T("Восстановление","Recovery"),T("История изменений, выполненных через профили WSM.","History of changes made with WSM profiles."));
+        Heading(T("Восстановление","Recovery"),T("История изменений, выполненных через профили Winquora.","History of changes made with Winquora profiles."));
         var row=new WrapPanel();body.Children.Add(row);bool english=en;
         row.Children.Add(Btn(T("Откатить последнее изменение","Undo latest transaction"),delegate{
             string title=T("Откат последней операции","Undo latest transaction");

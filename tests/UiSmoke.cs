@@ -49,6 +49,24 @@ namespace Wsm.Tests
             }
         }
 
+        private static void NavigationSmoke()
+        {
+            window.Width=1240;Pump();window.UpdateLayout();
+            Assert(!Field<bool>("compact"),"Expanded navigation missing.");
+            var toggle=Field<Button>("navToggle");toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(Field<bool>("compact")&&Field<ColumnDefinition>("navigationWidth").Width.Value==68,"Manual compact navigation failed.");
+            var destinations=Field<StackPanel>("nav").Children.OfType<Button>().ToArray();
+            Assert(destinations.Length==17&&destinations.All(b=>!String.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(b))),
+                "Compact navigation destinations or accessible labels missing.");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(!Field<bool>("compact"),"Manual expanded navigation failed.");
+            window.Width=850;Pump();
+            Assert(Field<bool>("compact")&&!toggle.IsEnabled,"Responsive compact navigation failed.");
+            window.Width=1240;Pump();
+            Assert(!Field<bool>("compact")&&toggle.IsEnabled,"Responsive expanded navigation failed.");
+            Console.WriteLine("PASS: compact/expanded navigation, narrow window adaptation and accessible navigation labels.");
+        }
+
         private static void DriverSelection(bool english)
         {
             var candidates = new[] {
@@ -250,6 +268,14 @@ namespace Wsm.Tests
             var available=power.Where(c=>c.IsEnabled).ToArray();
             if(available.Length>=2){available[0].IsChecked=true;available[1].IsChecked=true;Assert(power.Count(c=>c.IsChecked==true)==1,"Power plan choices conflict.");}
             var previous=new HashSet<string>(Field<HashSet<string>>("chosen"));
+            Call("Go","tweaks");panel=Field<StackPanel>("body");
+            var filter=Descendants<TextBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Filter settings":"Поиск настроек"));
+            filter.Text="game-mode";
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Filter":"Найти")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var filtered=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is string).ToArray();
+            Assert(filtered.Length==1&&Equals(filtered[0].Tag,"game-mode"),"Tweak filter did not narrow the list.");
+            Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Filtering altered the selected settings.");
+            typeof(Shell).GetField("tweakQuery",Private).SetValue(window,String.Empty);
             Call("Go","privacy");panel=Field<StackPanel>("body");
             var privacy=Descendants<CheckBox>(panel).Where(c=>c.Tag is string).ToArray();
             Assert(privacy.Length>=3&&privacy.All(c=>ProfileEngine.Category((string)c.Tag,true)=="Privacy"),"Privacy page includes unrelated settings or lacks controls.");
@@ -279,6 +305,7 @@ namespace Wsm.Tests
                     Left = SystemParameters.VirtualScreenLeft - 1400, Top = SystemParameters.VirtualScreenTop
                 };
                 window.Show();
+                NavigationSmoke();
                 var clock = Stopwatch.StartNew();
                 var inventory = Field<Dictionary<string,string>>("cache");
                 while (!inventory.Keys.Any(k => k.StartsWith("home/")) && clock.Elapsed.TotalSeconds < 180)
@@ -287,6 +314,14 @@ namespace Wsm.Tests
                     Thread.Sleep(45);
                 }
                 Assert(inventory.Any(kv => kv.Key.StartsWith("home/") && kv.Value.Contains("Windows")), "Dashboard inventory did not finish.");
+                clock.Restart();
+                while(!Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text=="Local scan results"||t.Text=="Результаты локальной проверки")&&clock.Elapsed.TotalSeconds<180)
+                {
+                    Pump();Thread.Sleep(45);
+                }
+                Assert(Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")!=null&&Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"Local home assessment did not finish.");
+                var results=Descendants<TextBlock>(Field<StackPanel>("body")).Select(t=>t.Text).ToArray();
+                Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("devices with problems")||t.Contains("проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
                 string[] pages = {"profiles","optimization","tweaks","software","recovery","drivers","diagnostics","storage","network","security","apps","startup","services","privacy","repair","settings","home"};
                 foreach (var page in pages)
                 {

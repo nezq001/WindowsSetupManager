@@ -2,23 +2,101 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Text;
+using System.Web.Script.Serialization;
 
 namespace Wsm
 {
+    public sealed class OptionalAppInfo
+    {
+        public string Name,Family,FullName,Version,State,Reason,Label;
+    }
+
     public static partial class SystemEngine
     {
-        // Only optional Microsoft consumer apps. Family identity is rechecked by the deployment provider.
-        private static readonly string[] OptionalApps = {
-            "Microsoft.BingWeather", "Microsoft.BingNews", "Microsoft.MicrosoftSolitaireCollection",
-            "Microsoft.WindowsFeedbackHub", "Microsoft.WindowsMaps"
+        private sealed class OptionalApp {
+            internal string Name,Family,Label;
+            internal OptionalApp(string name,string label,string publisher="8wekyb3d8bbwe") {Name=name;Label=label;Family=name+"_"+publisher;}
+        }
+        // This narrow catalog excludes Store, App Installer, shell/security components
+        // and Xbox identity/services. Every action rechecks Windows package metadata.
+        private static readonly OptionalApp[] OptionalApps = {
+            new OptionalApp("Microsoft.BingWeather","MSN Weather"),new OptionalApp("Microsoft.BingNews","Microsoft News"),
+            new OptionalApp("Microsoft.MicrosoftSolitaireCollection","Microsoft Solitaire Collection"),new OptionalApp("Microsoft.WindowsFeedbackHub","Feedback Hub"),
+            new OptionalApp("Microsoft.WindowsMaps","Windows Maps"),new OptionalApp("Microsoft.GamingApp","Xbox"),new OptionalApp("Microsoft.XboxApp","Xbox Console Companion"),
+            new OptionalApp("Microsoft.XboxGamingOverlay","Xbox Game Bar"),new OptionalApp("Microsoft.XboxGameOverlay","Xbox Game Overlay"),
+            new OptionalApp("Microsoft.YourPhone","Phone Link"),new OptionalApp("Clipchamp.Clipchamp","Microsoft Clipchamp","yxz26nhyzhsrt"),
+            new OptionalApp("Microsoft.Todos","Microsoft To Do"),new OptionalApp("Microsoft.Windows.Photos","Microsoft Photos"),
+            new OptionalApp("Microsoft.WindowsCamera","Windows Camera"),new OptionalApp("Microsoft.WindowsSoundRecorder","Windows Sound Recorder"),
+            new OptionalApp("Microsoft.ZuneMusic","Windows Media Player"),new OptionalApp("MicrosoftCorporationII.QuickAssist","Quick Assist")
         };
+        private static OptionalApp App(string name){var app=OptionalApps.SingleOrDefault(x=>x.Name==name);if(app==null)throw new ArgumentException("Unknown optional app.");return app;}
+        private const string AppInventoryScript=
+            "$all=@(Appx\\Get-AppxPackage -PackageTypeFilter Main,Framework,Resource,Bundle,Optional -ErrorAction Stop);"+
+            "function Assess([string]$name,[string]$family){"+
+            "$same=@($all | Where-Object {$_.PackageFamilyName -ceq $family});"+
+            "$main=@($same | Where-Object {-not $_.IsBundle -and -not $_.IsResourcePackage});"+
+            "$bundles=@($same | Where-Object {$_.IsBundle});"+
+            "$row=[ordered]@{Name=$name;Family=$family;FullName='';Version='';State='Absent';Reason='Absent'};"+
+            "if($main.Count -eq 0){if($same.Count -ne 0){$row.State='Blocked';$row.Reason='Ambiguous'};return [pscustomobject]$row};"+
+            "$row.Version=[string]$main[0].Version;$row.State='Blocked';$row.Reason='Ambiguous';"+
+            "if($main.Count -ne 1 -or $bundles.Count -gt 1){return [pscustomobject]$row};"+
+            "$p=if($bundles.Count -eq 1){$bundles[0]}else{$main[0]};$row.FullName=[string]$p.PackageFullName;"+
+            "foreach($member in $same){"+
+            "if($member.NonRemovable -ne $false -or $member.IsFramework -ne $false){$row.Reason='Protected';return [pscustomobject]$row};"+
+            "if($member.IsDevelopmentMode -ne $false -or [string]$member.SignatureKind -cne 'Store' -or [string]$member.Status -cne 'Ok'){$row.Reason='Unverified';return [pscustomobject]$row}};"+
+            "foreach($other in $all){if($other.PackageFamilyName -ne $family -and ($other.Dependencies | Where-Object {$_.PackageFamilyName -eq $family})){$row.Reason='Dependencies';return [pscustomobject]$row}};"+
+            "$row.State='Removable';$row.Reason='Eligible';return [pscustomobject]$row};";
+        public static OptionalAppInfo[] OptionalAppInventory(){
+            string rows=String.Join(";",OptionalApps.Select(a=>"$rows+=@(Assess '"+a.Name+"' '"+a.Family+"')"));
+            string json=PowerShellAppx(AppInventoryScript+"$rows=@();"+rows+";ConvertTo-Json -InputObject @($rows) -Compress");
+            var result=new JavaScriptSerializer{MaxJsonLength=128*1024,RecursionLimit=5}.Deserialize<OptionalAppInfo[]>(json);
+            if(result==null||result.Length!=OptionalApps.Length||result.Select(r=>r.Name).Distinct(StringComparer.Ordinal).Count()!=OptionalApps.Length)throw new InvalidDataException("Optional app inventory is incomplete.");
+            foreach(var row in result){
+                var app=App(row.Name);
+                if(row.Family!=app.Family||!new[]{"Absent","Blocked","Removable"}.Contains(row.State)||!new[]{"Absent","Ambiguous","Protected","Unverified","Dependencies","Eligible"}.Contains(row.Reason)||
+                    (row.State=="Removable"&&String.IsNullOrEmpty(row.FullName)))throw new InvalidDataException("Unexpected optional app metadata.");
+                row.Label=app.Label;
+            }
+            return result;
+        }
+        public static string OptionalAppStoreUri(string name){return "ms-windows-store://search/?query="+Uri.EscapeDataString(App(name).Label);}
+        public static string OptionalAppReason(OptionalAppInfo app,bool en){
+            switch(app.Reason){
+                case "Absent":return T(en,"У текущего пользователя не зарегистрировано.","Not registered for the current user.");
+                case "Protected":return T(en,"Windows защищает пакет или его компонент.","Windows protects the package or one of its components.");
+                case "Unverified":return T(en,"Не подтверждены подпись, тип или состояние пакета.","Package signature, type or state could not be verified.");
+                case "Dependencies":return T(en,"Другое приложение зависит от этого пакета.","Another app depends on this package.");
+                case "Ambiguous":return T(en,"Не удалось однозначно определить зарегистрированный пакет.","The registered package is ambiguous.");
+                case "Eligible":return T(en,"Проверки пройдены. Удаление зависит также от решения Windows.","Checks passed. Removal remains subject to Windows' decision.");
+                default:return T(en,"Недоступно","Unavailable");
+            }
+        }
+        public static string RemoveOptionalApp(OptionalAppInfo reviewed,bool en){
+            Version version;
+            if(reviewed==null||reviewed.State!="Removable"||String.IsNullOrEmpty(reviewed.FullName)||reviewed.FullName.Length>512||!Version.TryParse(reviewed.Version,out version))throw new ArgumentException("Invalid app selection.");
+            var app=App(reviewed.Name);if(reviewed.Family!=app.Family)throw new ArgumentException("Unexpected package family.");
+            // Expected identity is data, not interpolated script syntax.
+            string expected=Convert.ToBase64String(Encoding.UTF8.GetBytes(reviewed.FullName));
+            string outcome=PowerShellAppx(AppInventoryScript+
+                "$expected=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+expected+"'));"+
+                "$row=Assess '"+app.Name+"' '"+app.Family+"';"+
+                "if($row.State -ne 'Removable' -or $row.FullName -cne $expected -or $row.Version -cne '"+version.ToString()+"'){'CHANGED';exit 0};"+
+                "Appx\\Remove-AppxPackage -Package $row.FullName -ErrorAction Stop;"+
+                "$remaining=@(Appx\\Get-AppxPackage -ErrorAction Stop | Where-Object {$_.PackageFamilyName -ceq '"+app.Family+"'});"+
+                "if($remaining.Count -eq 0){'REMOVED'}else{'PRESENT'}",-1);
+            if(outcome.Trim()=="CHANGED")throw new InvalidOperationException(T(en,"Пакет или его состояние изменились. Обновите список.","The package or its state changed. Refresh the list."));
+            if(outcome.Trim()!="REMOVED")throw new InvalidOperationException(T(en,"Не удалось подтвердить удаление.","Removal could not be verified."));
+            return T(en,"Удаление для текущего пользователя подтверждено.","Removal verified for the current user.");
+        }
 
         public static SystemAction[] MaintenanceActions(string section, bool en)
         {
             var list = new List<SystemAction>();
             if (section == "apps")
-                foreach (string name in OptionalApps)
-                    list.Add(new SystemAction("maint.remove." + name, T(en,"Удалить ","Remove ") + name,
+                foreach(var app in OptionalApps)
+                    list.Add(new SystemAction("maint.remove." + app.Name, T(en,"Удалить ","Remove ") + app.Label,
                         T(en,"Удаление для текущего пользователя. Локальные данные приложения могут быть потеряны. Автоматического отката нет. Повторная установка возможна при доступности приложения в Microsoft Store.",
                         "Remove for the current user. Local app data may be lost. Automatic undo is unavailable. Reinstallation depends on availability in Microsoft Store."), false));
             if (section == "recovery" || section == "repair")
@@ -45,26 +123,12 @@ namespace Wsm
                 return T(en, "Запрошено открытие системного окна Windows.", "Requested the Windows management window.");
             }
 
-            foreach (string name in OptionalApps)
-                if (id == "maint.remove." + name)
+            foreach(var app in OptionalApps)
+                if (id == "maint.remove." + app.Name)
                 {
-                    string outcome = PowerShellAppx(
-                        "$family='" + name + "_8wekyb3d8bbwe';" +
-                        "$all=@(Appx\\Get-AppxPackage -ErrorAction Stop);" +
-                        "$hits=@($all | Where-Object {$_.PackageFamilyName -ceq $family});" +
-                        "if($hits.Count -eq 0){'ABSENT';exit 0};" +
-                        "if($hits.Count -ne 1){'BLOCKED';exit 0};$p=$hits[0];" +
-                        "if($p.NonRemovable -ne $false -or $p.IsFramework -ne $false -or $p.IsResourcePackage -ne $false -or $p.IsDevelopmentMode -ne $false -or $p.SignatureKind -ne 'Store' -or $p.Status -ne 'Ok'){'BLOCKED';exit 0};" +
-                        "foreach($other in $all){if($other.PackageFamilyName -ne $family -and ($other.Dependencies | Where-Object {$_.PackageFamilyName -eq $family})){'BLOCKED';exit 0}};" +
-                        "Appx\\Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop;" +
-                        "if(Appx\\Get-AppxPackage -Name '" + name + "' | Where-Object {$_.PackageFamilyName -ceq $family}){'PRESENT'}else{'REMOVED'}",-1);
-                    switch (outcome.Trim())
-                    {
-                        case "ABSENT": return T(en,"Приложение отсутствует у текущего пользователя.","App is absent for the current user.");
-                        case "BLOCKED": return T(en,"Удаление недоступно. Не подтверждены тип, подпись, состояние пакета или отсутствие зависимых приложений.","Removal unavailable. Package type, signature, state or absence of dependent apps could not be confirmed.");
-                        case "REMOVED": return T(en,"Удаление для текущего пользователя подтверждено.","Removal verified for the current user.");
-                        default: throw new InvalidOperationException(T(en,"Не удалось подтвердить удаление.","Removal could not be verified."));
-                    }
+                    var row=OptionalAppInventory().Single(r=>r.Name==app.Name);
+                    if(row.State!="Removable")return OptionalAppReason(row,en);
+                    return RemoveOptionalApp(row,en);
                 }
             throw new ArgumentException("Unknown maintenance operation","id");
         }

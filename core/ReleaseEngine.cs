@@ -9,7 +9,7 @@ namespace Wsm
 {
     public static class ReleaseEngine
     {
-        public const string Version="0.1.0-alpha.9";
+        public const string Version="0.1.0-alpha.10";
         private static readonly Regex Stable=new Regex(@"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z");
         internal static int CompareStable(string left,string right)
         {
@@ -26,7 +26,7 @@ namespace Wsm
         public static string Check(bool en)
         {
             var q=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/nezq001/WindowsSetupManager/releases/latest");
-            q.UserAgent="WindowsSetupManager/"+Version;
+            q.UserAgent="Winquora/"+Version;
             q.AllowAutoRedirect=false; q.Timeout=15000; q.ReadWriteTimeout=15000;
             try {
                 using(var response=(HttpWebResponse)q.GetResponse()){

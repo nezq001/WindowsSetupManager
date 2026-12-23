@@ -32,3 +32,17 @@ try {
 Wait-Tool (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
 if (Test-Path $exe) {throw 'Uninstall left the application executable behind'}
 Write-Output 'Installed hash, desktop startup and uninstallation passed'
+
+$portable = Join-Path $env:RUNNER_TEMP ('winquora-portable-' + [Guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath (Join-Path $root 'dist\WindowsSetupManager-Portable-x64.zip') -DestinationPath $portable
+$portableExe = Join-Path $portable 'WindowsSetupManager.exe'
+if ((Get-FileHash $portableExe).Hash -ne (Get-FileHash (Join-Path $root 'build\WindowsSetupManager.exe')).Hash) {throw 'Portable executable hash mismatch'}
+foreach($file in Get-ChildItem (Join-Path $root 'build\extractor') -File){
+    if((Get-FileHash (Join-Path $portable ('extractor\'+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw 'Portable extractor file mismatch'}
+}
+if(Test-Path (Join-Path $portable 'Wsm.DriverHost.exe')){throw 'Portable unexpectedly contains privileged broker'}
+$p = Start-Process -FilePath $portableExe -PassThru -WindowStyle Hidden
+try {
+    if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Portable UI startup failed'}
+} finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+Write-Output 'Portable hashes, extractor, no privileged broker and desktop startup passed'

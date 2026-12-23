@@ -44,26 +44,20 @@ public partial class Shell {
         }
     }
     private void ReportCards(string report){
-        int i=0;
-        UniformGrid tiles=null;
+        if(current=="home")RenderHomeAssessment();
+        Panel reportPanel=body;
         if(current=="home"){
-            tiles=new UniformGrid{Columns=2,Margin=new Thickness(0,0,-8,0)};body.Children.Add(tiles);
+            var detail=new StackPanel();
+            body.Children.Add(Surface(new Expander{Header=Txt(T("Подробная инвентаризация","Detailed inventory"),16,Fg,true),Content=detail,Foreground=Fg}));
+            reportPanel=detail;
         }
         foreach(var group in (report??"").Replace("\r","").Split(new[]{"\n\n"},StringSplitOptions.RemoveEmptyEntries)){
             var lines=group.Trim().Split('\n');if(lines[0]=="")continue;
             var s=new StackPanel();
-            if(tiles!=null && i<6){
-
-                string[] icons={"\uE950","\uE950","\uE7F4","\uE7F8","\uE964","\uE713"};
-                var title=Txt(lines[0],14,Fg,true);
-                // A constrained grid keeps translated headers within the tile.
-                var head=new DockPanel();var mark=Glyph(icons[i],Accent,16);mark.Margin=new Thickness(0,0,9,0);
-                DockPanel.SetDock(mark,Dock.Left);head.Children.Add(mark);head.Children.Add(title);s.Children.Add(head);
-            } else {s.Children.Add(Txt(lines[0],16,Fg,true));}
+            s.Children.Add(Txt(lines[0],16,Fg,true));
             if(lines.Length>1) DetailLines(s,lines.Skip(1).ToArray());
             var card=Surface(s);
-            if(tiles!=null && i<6){card.Margin=new Thickness(0,0,8,9);tiles.Children.Add(card);}else body.Children.Add(card);
-            i++;
+            reportPanel.Children.Add(card);
         }
         if(current=="home")ProfileMatches();
     }

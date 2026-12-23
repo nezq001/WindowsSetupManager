@@ -10,7 +10,7 @@ foreach ($w in @("PresentationFramework","PresentationCore","WindowsBase","UIAut
 $options = @("/nologo","/platform:x64","/langversion:5","/optimize+","/utf8output","/codepage:65001") + @($refs | ForEach-Object {"/reference:$_"})
 $logic = @(Get-ChildItem core/*.cs, engine/*.cs | ForEach-Object FullName)
 $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
-& $compiler @options /target:winexe /win32manifest:packaging/app.manifest /out:build/WindowsSetupManager.exe @logic @window
+& $compiler @options /target:winexe /win32manifest:packaging/app.manifest /win32icon:branding/Winquora.ico /out:build/WindowsSetupManager.exe @logic @window
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
@@ -19,7 +19,7 @@ $shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatc
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 & (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
-    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\ProfileLibraryTests.cs") (Join-Path $PSScriptRoot "tests\ProfileOptimizationTests.cs") (Join-Path $PSScriptRoot "tests\GamingDiagnosticsTests.cs") (Join-Path $PSScriptRoot "tests\DeveloperTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs") (Join-Path $PSScriptRoot "tests\MixedDriverTests.cs")
+    & $compiler @options /target:exe /out:build/CoreTests.exe @logic (Join-Path $PSScriptRoot "tests\CoreTests.cs") (Join-Path $PSScriptRoot "tests\ProfileLibraryTests.cs") (Join-Path $PSScriptRoot "tests\ProfileOptimizationTests.cs") (Join-Path $PSScriptRoot "tests\GamingDiagnosticsTests.cs") (Join-Path $PSScriptRoot "tests\DeveloperTests.cs") (Join-Path $PSScriptRoot "tests\StartupManagerTests.cs") (Join-Path $PSScriptRoot "tests\OptionalAppTests.cs") (Join-Path $PSScriptRoot "tests\DriverJournalTests.cs") (Join-Path $PSScriptRoot "tests\UnifiedScanTests.cs") (Join-Path $PSScriptRoot "tests\VendorSourcesTests.cs") (Join-Path $PSScriptRoot "tests\MixedDriverTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}
@@ -38,7 +38,7 @@ if ($Package) {
     if (!$iscc) {throw "Install Inno Setup 6 to generate Setup"}
     & $iscc /Qp packaging/setup.iss
     if ($LASTEXITCODE -ne 0) {throw "Installer compilation failed"}
-    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
+    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, README.en.md, branding, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
     $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/WindowsSetupManager-Setup-x64.exe, dist/WindowsSetupManager-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
     $sums | Set-Content -Encoding ASCII dist/SHA256SUMS.txt
 }

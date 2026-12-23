@@ -48,5 +48,5 @@ jobs:
             if ($line -notmatch '^([0-9a-f]{64})  (WindowsSetupManager-(?:Setup-x64\.exe|Portable-x64\.zip))$') {throw 'Malformed checksum file'}
             if ((Get-FileHash -LiteralPath (Join-Path dist $Matches[2])).Hash -ne $Matches[1]) {throw 'Release asset hash mismatch'}
           }
-          gh release create "v$version" dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "Windows Setup Manager $version" --notes-file CHANGELOG.md
+          gh release create "v$version" dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "Winquora Preview $version" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) {throw 'GitHub prerelease creation failed'}

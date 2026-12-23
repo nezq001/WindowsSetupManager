@@ -1,11 +1,13 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
-AppName=Windows Setup Manager
-#define WsmVersion "0.1.0-alpha.9"
+AppName=Winquora (Preview)
+#define WsmVersion "0.1.0-alpha.10"
 AppVersion={#WsmVersion}
 VersionInfoVersion=0.1.0.0
 VersionInfoProductTextVersion={#WsmVersion}
-AppVerName=Windows Setup Manager {#WsmVersion}
+AppVerName=Winquora (Preview) {#WsmVersion}
+VersionInfoProductName=Winquora (Preview)
+SetupIconFile=..\branding\Winquora.ico
 DefaultDirName={commonpf64}\Windows Setup Manager
 DefaultGroupName=Windows Setup Manager
 PrivilegesRequired=admin
@@ -28,15 +30,17 @@ Source: "..\build\extractor\*"; DestDir: "{app}\extractor"; Flags: ignoreversion
 Source: "..\build\Wsm.DriverHost.exe"; DestDir: "{commonpf64}\Windows Setup Manager"; Flags: ignoreversion
 Source: "..\build\WindowsSetupManager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.en.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\branding\Winquora.png"; DestDir: "{app}\branding"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
-Name: "{group}\Windows Setup Manager"; Filename: "{app}\WindowsSetupManager.exe"
+Name: "{group}\Winquora (Preview)"; Filename: "{app}\WindowsSetupManager.exe"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if CompareText(ExpandFileName(ExpandConstant('{app}')), ExpandConstant('{commonpf64}\Windows Setup Manager')) <> 0 then
-    Result := 'Install Windows Setup Manager in its fixed Program Files directory.'
+    Result := 'Install Winquora in the existing fixed Program Files directory.'
   else
     Result := '';
 end;

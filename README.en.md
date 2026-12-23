@@ -1,0 +1,32 @@
+# Winquora (Preview)
+
+![Winquora provisional logo](branding/Winquora.png)
+
+**Your PC. Your Rules.**
+
+Winquora is a local Windows 11 x64 configuration, diagnostics and maintenance utility. It is the provisional brand of Windows Setup Manager; existing repository URLs, installation identity and local data paths are preserved until the final branding decision. No account or subscription is required.
+
+## Interface
+
+![Actual optimization page in light theme](docs/screenshots/optimization-light.png)
+
+[Dark theme](docs/screenshots/settings-dark.png) · [Design system](DESIGN_SYSTEM.md).
+
+## Download
+
+Download an alpha installer or portable ZIP from [GitHub Releases](https://github.com/nezq001/WindowsSetupManager/releases). The installer includes the protected driver broker; Windows may request administrator approval. Extract the portable ZIP to a controlled directory for read-only inspection and regular user functions. Source and intermediate releases are public. Alpha packages are not stable and do not have publisher code signing yet. Check `SHA256SUMS.txt` for release integrity.
+
+## Features
+
+- Driver search through Windows Update, official vendor sources and signed Driver Store alternatives. Explicit selection, verification, backup, batch updates and rollback journal.
+- Gaming, Work, Developer and Balanced profiles with 20 reversible settings, existing power plans, named custom profiles, tweak search and favorites.
+- Local computer assessment, display and HDR diagnostics, security, storage, network and developer environment reports.
+- User startup registration management with conflict-aware restoration, 17 optional current-user AppX entries with exact identity and dependency checks, software selection through WinGet and guided Windows maintenance.
+
+## Safety, privacy and development
+
+The application reads local system information. Network requests are used for explicit update and package searches. No default telemetry is sent to the developer. Operations show the affected settings; driver changes require a protected broker, user confirmation and signed compatible packages. A hardware driver update and reboot/rollback matrix on Windows 11 Home/Pro remains open. Automatic application updating requires publisher signing and a trusted manifest; the stable-release checker remains read-only.
+
+[Russian documentation](README.md) · [Optimization](docs/OPTIMIZATION.md) · [Driver Center](docs/DRIVER_CENTER.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [License](LICENSE) · [Progress](PROGRESS.md) · [Issues](https://github.com/nezq001/WindowsSetupManager/issues).
+
+Build on Windows with the .NET Framework x64 compiler using `build.ps1 -Test -Package`. Inno Setup 6 is required only for installer builds.

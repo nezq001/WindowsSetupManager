@@ -53,7 +53,7 @@ function Invoke-ReleasePreflight {
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.exe')
     try {
         $entries=@($zip.Entries | ForEach-Object {$_.FullName})
-        $expectedEntries=@('WindowsSetupManager.exe','README.md','LICENSE',
+        $expectedEntries=@('WindowsSetupManager.exe','README.md','README.en.md','branding/Winquora.png','branding/Winquora.ico','LICENSE',
             'extractor/7za.exe','extractor/License.txt','extractor/readme.txt','extractor/LGPL-2.1.txt','extractor/SOURCE.txt','extractor/SOURCE.7z')
         $actualFiles=@($zip.Entries | Where-Object { $_.Name -ne '' } | ForEach-Object { $_.FullName.Replace('\','/') })
         if(($actualFiles.Count -ne $expectedEntries.Count) -or (@(Compare-Object -CaseSensitive $expectedEntries $actualFiles).Count -ne 0)){throw 'Unexpected portable contents.'}
