@@ -73,6 +73,7 @@ namespace Wsm
 
         private void DriverPanel()
         {
+            VendorPanel();
             var panel = new StackPanel();
             panel.Children.Add(Txt(T("Установка из Driver Store","Install from Driver Store"),16,Fg,true));
             panel.Children.Add(Txt(T("Выберите совместимый подписанный INF для конкретного устройства. Поиск проверяет пакеты, уже сохранённые Windows.",

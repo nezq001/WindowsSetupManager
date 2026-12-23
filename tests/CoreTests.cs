@@ -61,6 +61,21 @@ internal static class CoreTests
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");
             Console.WriteLine("Passed "+count+" checks.");
             DriverJournalTests.Run();
+            var n=VendorDrivers.Match("NVIDIA GeForce RTX 4060",@"PCI\VEN_10DE&DEV_1234","Display",new[]{@"PCI\VEN_10DE&DEV_1234"});
+            var amd=VendorDrivers.Match("AMD Radeon RX 7800 XT",@"PCI\VEN_1002&DEV_1234","Display",new[]{@"PCI\VEN_1002&DEV_1234"});
+            var intel=VendorDrivers.Match("Intel Ethernet Controller I226-V",@"PCI\VEN_8086&DEV_1234","Net",new[]{@"PCI\VEN_8086&DEV_1234"});
+            var rtl=VendorDrivers.Match("Realtek PCIe GbE",@"PCI\VEN_10EC&DEV_8168","Net",new[]{@"PCI\VEN_10EC&DEV_8168"});
+            Check(n.Vendor=="NVIDIA" && amd.Vendor=="AMD" && intel.Download.EndsWith(".zip") && rtl.Page.Contains("584"),"vendor PCI mapping");
+            Check(VendorDrivers.FindLink(n,"Windows 11 NVIDIA GeForce RTX 4060 url=/Windows/621.47/621.47-desktop-win10-win11-64bit-international-dch-whql.exe").StartsWith("https://us.download.nvidia.com"),"NVIDIA official link");
+            Check(VendorDrivers.FindLink(amd,"https://drivers.amd.com/drivers/whql-amd-software-adrenalin-edition-26.12.1-win11-b.exe")!=null,"AMD official link");
+            Check(VendorDrivers.Official(new Uri("https://downloadmirror.intel.com/test"),"Intel") &&
+                !VendorDrivers.Official(new Uri("https://example.org/test"),"Intel"),"vendor redirect boundary");
+            string zipFile=Path.Combine(ProfileEngine.Data,"vendor.zip");
+            using(var zip=System.IO.Compression.ZipFile.Open(zipFile,System.IO.Compression.ZipArchiveMode.Create)) {
+                zip.CreateEntry("../outside.inf");
+            }
+            Reject<InvalidDataException>(()=>VendorDrivers.ExtractZip(zipFile,ProfileEngine.Data),"vendor archive rejects traversal");
+            Check(VendorSignature.PublisherAllowed("NVIDIA","NVIDIA Corporation") && !VendorSignature.PublisherAllowed("NVIDIA","Realtek Semiconductor Corp."),"publisher restriction");
             var first=new DriverCandidate{Instance="PCI\\TEST-A",Inf="oem1.inf",CurrentInf="oem2.inf"};
             var second=new DriverCandidate{Instance="PCI\\TEST-B",Inf="oem3.inf",CurrentInf="oem4.inf"};
             string a=DriverTicket.Key(first), b=DriverTicket.Key(second);

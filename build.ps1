@@ -5,7 +5,7 @@ $fx = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
 $compiler = Join-Path $fx "csc.exe"
 if (!(Test-Path $compiler)) { throw "Windows x64 .NET Framework compiler missing" }
 New-Item -ItemType Directory -Force build | Out-Null
-$refs = @("System.Management.dll","System.ServiceProcess.dll","System.Web.Extensions.dll","Microsoft.CSharp.dll","System.Xaml.dll","System.Security.dll","System.Windows.Forms.dll","System.Drawing.dll")
+$refs = @("System.Management.dll","System.ServiceProcess.dll","System.Web.Extensions.dll","Microsoft.CSharp.dll","System.Xaml.dll","System.Security.dll","System.Windows.Forms.dll","System.Drawing.dll","System.IO.Compression.dll","System.IO.Compression.FileSystem.dll")
 foreach ($w in @("PresentationFramework","PresentationCore","WindowsBase","UIAutomationTypes")) { $refs += Join-Path $fx "WPF\$w.dll" }
 $options = @("/nologo","/platform:x64","/langversion:5","/optimize+","/utf8output","/codepage:65001") + @($refs | ForEach-Object {"/reference:$_"})
 $logic = @(Get-ChildItem core/*.cs, engine/*.cs | ForEach-Object FullName)
@@ -14,7 +14,7 @@ $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
-$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
+$shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
 & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 if ($Test) {
