@@ -31,17 +31,30 @@ try {
         $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($account.SID,[System.Security.AccessControl.FileSystemRights]::ReadAndExecute,[System.Security.AccessControl.AccessControlType]::Allow))
         Set-Acl -LiteralPath $file -AclObject $fileAcl
     }
-    $credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name",$password)
-    $stdout = Join-Path $folder 'result.log'
-    $stderr = Join-Path $folder 'errors.log'
-    $process = Start-Process -FilePath $runner -Credential $credential -LoadUserProfile -ArgumentList @($name,$id) `
-        -WorkingDirectory $folder -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $runner
+    $start.Arguments = "$name $id"
+    $start.WorkingDirectory = $folder
+    $start.UserName = $name
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $password
+    $start.LoadUserProfile = $true
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($start)
     try {
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $null = $process.Handle
         if (!$process.WaitForExit(120000)) { $process.Kill(); $process.WaitForExit(); throw 'Standard-user cleanup lab timed out' }
-        if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
-        if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr }
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($stdout) { Write-Output $stdout }
+        if ($stderr) { Write-Output $stderr }
         if ($process.ExitCode -ne 0) { throw "Standard-user cleanup lab failed with exit code $($process.ExitCode)" }
-        if (-not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS hosted standard-user cleanup: release journal reconciles after fresh history read' -Quiet)) {
+        if ($stdout -notlike '*PASS hosted standard-user cleanup: disposable file fixture finalized*') {
             throw 'Standard-user cleanup lab did not emit its final verification result'
         }
     } finally { $process.Dispose() }

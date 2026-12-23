@@ -50,10 +50,11 @@ internal static class CleanupPublicLab
             var released=StorageCleanup.ReleaseRestoredBackup(review);
             Check(released.State=="Released"&&released.ArchiveReleasedBytes>0&&!File.Exists(review.BackupPath)&&File.ReadAllBytes(file).SequenceEqual(expected),"redundant archive released while keeping restored file");
             Check(StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId).State=="Released","release journal reconciles after fresh history read");
-            return 0;
         }finally{
             if(File.Exists(file))File.Delete(file);
             if(Directory.Exists(fixture))Directory.Delete(fixture);
         }
+        Console.WriteLine("PASS hosted standard-user cleanup: disposable file fixture finalized");
+        return 0;
     }
 }

@@ -65,3 +65,5 @@ The first hosted candidate run [51451410060](https://github.com/nezq001/WindowsS
 | Screenshots | Actual UI captures inspected; storage preview uses isolated example files and volume details are collapsed. |
 
 The release candidate adds two guarded hosted-only scenarios: actual startup-mode and runtime round trips on a uniquely identified disposable service, and public cleanup, restoration, archive review and release under a distinct temporary standard-user profile. These scenarios must pass in the hosted workflow before publishing.
+
+First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupManager/actions/runs/51455295122) passed the real SCM startup/runtime tests and all eight public cleanup assertions in the temporary non-administrator account. The publication gate held because PowerShell's alternate-credential process wrapper did not return an exit code. The lab launcher now keeps the native process handle and reads redirected output, requires a final marker emitted after fixture cleanup, and checks its exit code. Fixture code and launcher syntax were verified locally without running the lab on the owner PC.
