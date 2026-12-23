@@ -317,6 +317,16 @@ namespace Wsm.Tests
             return candidate;
         }
 
+        private static StorageCleanupDestination CleanupDestinationFixture(string root,Guid id,uint serial,long free)
+        {
+            var snapshot=new FileSystemCheckSnapshot();
+            foreach(var value in new Dictionary<string,object>{
+                {"Root",root},{"VolumeId",id},{"SerialNumber",serial},{"Kind",DriveType.Fixed},{"FileSystem","NTFS"},{"CapacityBytes",8L*1024*1024*1024}
+            })typeof(FileSystemCheckSnapshot).GetProperty(value.Key).SetValue(snapshot,value.Value,null);
+            return (StorageCleanupDestination)Activator.CreateInstance(typeof(StorageCleanupDestination),Private,null,
+                new object[]{snapshot,root+"Winquora-Cleanup-fixture",free},null);
+        }
+
         private static void CleanupSelection(bool english)
         {
             var first=CleanupFixture("winquora-ui-fixture-a.tmp","Temp",4096);
@@ -367,15 +377,63 @@ namespace Wsm.Tests
             Assert(selected.Count==4&&Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Selected: 4":"Выбрано: 4")),"Cleanup category selection count did not update.");
             foreach(var button in Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Clear category":"Снять выбор")).ToArray())button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(!review().IsEnabled&&selected.Count==0,"Clearing cleanup choices failed.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Choose backup volume…":"Выбрать другой том для копий…")),"Missing explicit alternate archive chooser.");
+            var volumeId=new Guid("fa83b791-4343-4fd5-9db3-6ecbe4be0871");
+            var destination=CleanupDestinationFixture(@"Q:\",volumeId,0x12345678,2L*1024*1024*1024);
+            var equivalent=CleanupDestinationFixture(@"Q:\",volumeId,0x12345678,1L*1024*1024*1024);
+            var remapped=CleanupDestinationFixture(@"R:\",volumeId,0x12345678,2L*1024*1024*1024);
+            var changed=CleanupDestinationFixture(@"Q:\",volumeId,0x12345679,2L*1024*1024*1024);
+            var matches=typeof(Shell).GetMethod("SameCleanupDestination",BindingFlags.Static|BindingFlags.NonPublic);
+            Assert((bool)matches.Invoke(null,new object[]{destination,equivalent})&&
+                !(bool)matches.Invoke(null,new object[]{destination,remapped})&&!(bool)matches.Invoke(null,new object[]{destination,changed}),
+                "Destination identity accepted a remapped volume or rejected an equivalent snapshot.");
+            boxes.Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
+            Call("SetCleanupDestination",destination);Pump();
+            Assert(Object.ReferenceEquals(Field<StorageCleanupDestination>("cleanupDestination"),destination)&&
+                Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0,"Choosing a destination did not invalidate the prior preview and selection.");
+            typeof(StorageCleanupPreview).GetProperty("Destination").SetValue(preview,destination,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,destination.BackupDirectory,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupFreeBytes").SetValue(preview,destination.FreeBytes,null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(destination.BackupDirectory))&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Available on source volume at scan: ":"Доступно на исходном томе при сканировании: "))&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Available on backup volume at scan: ":"Доступно на томе резервных копий при сканировании: ")),
+                "Separate backup folder and source/destination space snapshots are missing.");
+            Descendants<CheckBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.StartsWith(english?"Required source-volume journal reserve: ":"Необходимый резерв исходного тома для журнала: ")&&t.Text.Contains((4.0).ToString("N2"))),
+                "Separate source-volume journal reserve estimate is missing.");
+            var separateResult=new StorageCleanupResult();
+            foreach(var value in new Dictionary<string,object>{
+                {"Items",new StorageCleanupHistoryItem[0]},{"UsesSeparateVolume",true},{"DestinationRoot",destination.Root},
+                {"FreeBytesBefore",1073741824L},{"FreeBytesAfter",1073745920L},
+                {"BackupFreeBytesBefore",2147483648L},{"BackupFreeBytesAfter",2147483584L}
+            })typeof(StorageCleanupResult).GetProperty(value.Key).SetValue(separateResult,value.Value,null);
+            string report=(string)typeof(Shell).GetMethod("FormatCleanupResult",Private).Invoke(window,new object[]{separateResult});
+            Assert(report.Contains(destination.Root)&&report.Contains(english?"Available space on source volume before":"Свободное место на исходном томе до")&&
+                report.Contains(english?"Available space on backup volume before":"Свободное место на томе копий до"),"Separate source/destination accounting is missing in cleanup results.");
+            typeof(Shell).GetField("cleanupDestinationUnavailable",Private).SetValue(window,true);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(!review().IsEnabled&&!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы")).IsEnabled,
+                "An unavailable backup destination still permits scanning or cleanup review.");
+            Call("SetCleanupDestination",new object[]{null});Pump();
+            Assert(Field<StorageCleanupDestination>("cleanupDestination")==null&&Field<StorageCleanupPreview>("cleanupPreview")==null&&
+                selected.Count==0&&!Field<bool>("cleanupDestinationUnavailable"),"Returning to the local archive did not clear the stale destination and preview.");
             var historyPanel=new StackPanel();
             var restored=new StorageCleanupHistoryItem { State="Restored",Path=first.Path,BackupPath=first.Path+".gz",SizeBytes=4096,BackupBytes=64,CanReviewRelease=true };
             var removed=new StorageCleanupHistoryItem { State="Removed",Path=second.Path,BackupPath=second.Path+".gz",SizeBytes=8192,BackupBytes=72,CanRestore=true };
             var released=new StorageCleanupHistoryItem { State="Released",Path=third.Path,BackupPath=third.Path+".gz",SizeBytes=16384,BackupBytes=128 };
             var invalid=new StorageCleanupHistoryItem { State="BackupUnavailable",Path=fourth.Path,CanRestore=false,CanReviewRelease=false };
-            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released,invalid});
+            var disconnectedRestore=new StorageCleanupHistoryItem { State="Removed",Path=third.Path,CanRestore=true,ArchiveVolumeId=volumeId,
+                ArchiveVolumeSerial=0x12345678,ArchiveVolumeUnavailable=true };
+            var disconnectedRelease=new StorageCleanupHistoryItem { State="Restored",Path=fourth.Path,CanReviewRelease=true,ArchiveVolumeId=volumeId,
+                ArchiveVolumeSerial=0x12345678,ArchiveVolumeUnavailable=true };
+            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released,invalid,disconnectedRestore,disconnectedRelease});
             var releaseButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")).ToArray();
             Assert(releaseButtons.Length==1&&releaseButtons[0].IsEnabled==StorageCleanup.CanMutate,"Only a finalized redundant backup should offer archive release with the correct elevation gate.");
             Assert(Descendants<Button>(historyPanel).Count(b=>Equals(b.Content,english?"Restore…":"Восстановить…"))==1,"Only the removed fixture should offer restoration.");
+            Assert(Descendants<TextBlock>(historyPanel).Any(t=>t.Text.StartsWith(english?"Archive volume unavailable: ":"Том архива недоступен: ")&&
+                t.Text.Contains(volumeId.ToString("D"))),"Disconnected journal volume identity is missing.");
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&
@@ -467,9 +525,27 @@ namespace Wsm.Tests
                 Target=ServiceRuntimeState.Running,VerifiedTarget=running};
             detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(restore)&&!button(start)&&!button(stop)&&!button(english?"Automatic":"Автоматически"),"Pending runtime recovery must block unrelated service changes.");
+            entry.RuntimeBackup.Version=2;entry.RuntimeBackup.RestorePending=true;
+            detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(restore)&&!button(start)&&!button(stop),"An unconfirmed inverse runtime request must not offer another service control.");
+            entry.State="Stopped";entry.RuntimeObservation=stopped;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(restore)&&!button(start)&&!button(stop),"Observed original runtime state permits journal finalization only.");
+            entry.State="Running";entry.RuntimeObservation=running;
             entry.RuntimeBackup=null;entry.Backup=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=config,Target=ServiceStartupMode.Automatic};
             detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(!button(start)&&!button(stop)&&!button(restore),"Pending startup recovery must block runtime changes.");
+            string startupRestore=english?"Restore original startup mode":"Восстановить исходный тип запуска";
+            var automatic=new ServiceSnapshot{Name=config.Name,DisplayName=config.DisplayName,BinaryPath=config.BinaryPath,
+                Account=config.Account,LoadGroup=config.LoadGroup,Dependencies=new string[0],ServiceType=config.ServiceType,ErrorControl=config.ErrorControl,
+                Mode=ServiceStartupMode.Automatic};
+            entry.Configuration=automatic;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(startupRestore)&&!button(start)&&!button(stop),"Legacy unverified startup target cannot offer automatic reverse control.");
+            entry.Backup.Version=2;entry.Backup.VerifiedTarget=true;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(startupRestore),"Verified startup target offers an explicit rollback review.");
+            entry.Backup.RestorePending=true;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(startupRestore),"Ambiguous inverse startup change cannot offer another rollback.");
+            entry.Configuration=config;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(startupRestore),"Observed original startup configuration permits journal finalization.");
             entry.Backup=null;entry.Dependents=new[]{"FixtureDependent"};detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(!button(start)&&!button(stop),"Dependent services should suppress runtime changes.");
         }

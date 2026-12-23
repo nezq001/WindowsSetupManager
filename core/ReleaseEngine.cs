@@ -9,7 +9,7 @@ namespace Wsm
 {
     public static class ReleaseEngine
     {
-        public const string Version="0.1.0-alpha.14";
+        public const string Version="0.1.0-alpha.15";
         private static readonly Regex Stable=new Regex(@"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z");
         internal static int CompareStable(string left,string right)
         {

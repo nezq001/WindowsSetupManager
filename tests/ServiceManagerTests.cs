@@ -7,17 +7,26 @@ internal static class ServiceManagerTests
     private sealed class Store : IServiceBackupStore
     {
         internal ServiceBackup Record;
-        internal bool FailSave, FailRemove;
+        internal bool FailSave, FailRemove, FailVerify, LoseSave, LoseVerify, LoseRemove, LoseRestoreIntent;
         internal Action AfterSave;
         public ServiceBackup Load(string name){return Record;}
         public void Save(ServiceBackup backup){
             if(FailSave)throw new IOException("Backup failure fixture.");
-            Record=backup;
+            Record=LoseSave?null:backup;
             if(AfterSave!=null)AfterSave();
+        }
+        public void VerifyTarget(ServiceBackup backup){
+            if(FailVerify)throw new IOException("Target verification fixture failed.");
+            if(!backup.Matches(Record))throw new InvalidOperationException("Fixture backup changed.");
+            if(!LoseVerify)Record=backup.WithVerifiedTarget();
+        }
+        public void BeginRestore(ServiceBackup backup){
+            if(!backup.Matches(Record))throw new InvalidOperationException("Fixture backup changed.");
+            if(!LoseRestoreIntent)Record=backup.WithRestorePending();
         }
         public void Remove(ServiceBackup backup){
             if(FailRemove)throw new IOException("Finalization failure fixture.");
-            Record=null;
+            if(!LoseRemove)Record=null;
         }
     }
     private sealed class Backend : IServiceBackend,IServiceConfiguration
@@ -26,16 +35,17 @@ internal static class ServiceManagerTests
         internal string[] DependentNames=new string[0];
         internal int Writes;
         internal bool FailBeforeWrite, FailAfterWrite;
-        internal Action BeforeWrite;
+        internal Action BeforeWrite,AfterWrite,BeforeDependents;
         public IServiceConfiguration Open(string name,bool writable){return this;}
         public ServiceSnapshot Read(){return Current;}
         public string Description(){return "Service fixture";}
-        public string[] Dependents(){return DependentNames;}
+        public string[] Dependents(){if(BeforeDependents!=null)BeforeDependents();return DependentNames;}
         public void SetMode(ServiceStartupMode mode){
             if(BeforeWrite!=null)BeforeWrite();
             if(FailBeforeWrite)throw new IOException("Before-write fixture.");
             Writes++;
             Current=Current.WithMode(mode);
+            if(AfterWrite!=null)AfterWrite();
             if(FailAfterWrite)throw new IOException("After-write fixture.");
         }
         public void Dispose(){}
@@ -60,6 +70,12 @@ internal static class ServiceManagerTests
         catch(InvalidOperationException){Console.WriteLine("PASS service manager: "+name);return;}
         catch(IOException){Console.WriteLine("PASS service manager: "+name);return;}
         throw new InvalidOperationException("Accepted: "+name);
+    }
+    private static void Restore(Backend backend,Store store)
+    {
+        var intent=store.Record.RecoveryStatus(backend.Current)=="Original"?
+            ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+        ServiceManager.RestoreCore(backend,store,store.Record,backend.Current,intent);
     }
     internal static void Run()
     {
@@ -87,43 +103,125 @@ internal static class ServiceManagerTests
         Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual),"backup failure blocks SCM write");
         Check(backend.Writes==0,"no write after backup failure");
         store.FailSave=false;
+        store.LoseSave=true;
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual),"missing startup journal readback blocks write");
+        Check(backend.Writes==0&&store.Record==null,"no SCM write without readable durable backup");
+        store.LoseSave=false;
 
         store.AfterSave=()=>backend.Current=original.WithMode(ServiceStartupMode.Disabled);
         Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual),"post-backup conflict prevents write");
         Check(store.Record!=null&&backend.Writes==0,"backup retained after mid-operation conflict");
-        Reject(()=>ServiceManager.RestoreCore(backend,store,store.Record),"rollback refuses third-party mode");
+        Reject(()=>Restore(backend,store),"rollback refuses third-party mode");
         backend.Current=original;
-        ServiceManager.RestoreCore(backend,store,store.Record);
+        Restore(backend,store);
         Check(store.Record==null&&backend.Writes==0,"pre-write crash reconciles without write");
         store.AfterSave=null;
 
+        store.AfterSave=()=>backend.Current=original.WithMode(ServiceStartupMode.Manual);
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual),"externally applied exact target blocks startup write");
+        Check(store.Record!=null&&!store.Record.VerifiedTarget&&store.Record.RecoveryStatus(backend.Current)=="Unverified"&&backend.Writes==0,
+            "matching external target is not treated as an applied startup change");
+        Reject(()=>Restore(backend,store),"unverified exact target cannot receive inverse startup write");
+        backend.Current=original;
+        Restore(backend,store);
+        store.AfterSave=null;
+
+        int dependentReads=0;
+        backend.BeforeDependents=()=>{
+            if(++dependentReads==2){var changed=Fixture();changed.Account="LocalService";backend.Current=changed;}
+        };
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"config changed during final dependent enumeration blocks disable");
+        Check(backend.Writes==0&&store.Record!=null,"dependency-check race retains startup intent without write");
+        backend.BeforeDependents=null;backend.Current=original;
+        Restore(backend,store);
+
         backend.BeforeWrite=()=>Check(store.Record!=null&&store.Record.Original.Matches(original),"backup exists before write");
         ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual);
-        Check(backend.Current.Mode==ServiceStartupMode.Manual&&backend.Current.Delayed&&store.Record.Original.Matches(original),"exact startup configuration saved");
+        Check(backend.Current.Mode==ServiceStartupMode.Manual&&backend.Current.Delayed&&store.Record.Original.Matches(original)&&
+            store.Record.Version==2&&store.Record.VerifiedTarget&&store.Record.RecoveryStatus(backend.Current)=="Changed","exact startup configuration and verified target saved");
         Reject(()=>ServiceManager.ApplyCore(backend,store,backend.Current,ServiceStartupMode.Disabled),"existing backup cannot be overwritten");
         var replacement=Fixture();replacement.Mode=ServiceStartupMode.Manual;replacement.Account="LocalService";
         backend.Current=replacement;
-        Reject(()=>ServiceManager.RestoreCore(backend,store,store.Record),"rollback rejects changed service identity");
+        Reject(()=>Restore(backend,store),"rollback rejects changed service identity");
         backend.Current=original.WithMode(ServiceStartupMode.Manual);
-        ServiceManager.RestoreCore(backend,store,store.Record);
+        int writesBefore=backend.Writes;
+        Reject(()=>ServiceManager.RestoreCore(backend,store,store.Record,original,ServiceRestoreIntent.FinalizeOriginal),
+            "finalize-only startup approval cannot turn into a reverse write");
+        Check(backend.Writes==writesBefore&&store.Record!=null,"changed finalize-only preview leaves target untouched");
+        store.LoseRestoreIntent=true;
+        Reject(()=>Restore(backend,store),"missing durable reverse startup intent blocks inverse write");
+        Check(backend.Writes==writesBefore&&!store.Record.RestorePending,"failed inverse marker leaves verified forward record");
+        store.LoseRestoreIntent=false;
+        Restore(backend,store);
         Check(backend.Current.Matches(original)&&store.Record==null,"rollback restores delayed automatic mode");
 
         backend.FailBeforeWrite=true;
         Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"interrupted write retains intent");
         Check(store.Record!=null&&backend.Current.Matches(original),"interruption before SCM update is recoverable");
         backend.FailBeforeWrite=false;
-        ServiceManager.RestoreCore(backend,store,store.Record);
+        Restore(backend,store);
         backend.FailAfterWrite=true;
         Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"interruption after SCM update");
-        Check(store.Record!=null&&backend.Current.Mode==ServiceStartupMode.Disabled,"applied interruption retains backup");
+        Check(store.Record!=null&&backend.Current.Mode==ServiceStartupMode.Disabled&&store.Record.RecoveryStatus(backend.Current)=="Unverified",
+            "applied interruption retains unverified startup target");
         backend.FailAfterWrite=false;
+        Reject(()=>Restore(backend,store),"interrupted startup target cannot be reversed automatically");
+        backend.Current=original;Restore(backend,store);
+
+        store.FailVerify=true;
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"verified target journal update failure retained");
+        Check(store.Record!=null&&store.Record.RecoveryStatus(backend.Current)=="Unverified","failed target marker keeps startup intent unverified");
+        Reject(()=>Restore(backend,store),"failed target marker blocks inverse write");
+        store.FailVerify=false;backend.Current=original;Restore(backend,store);
+        store.LoseVerify=true;
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"verified startup target readback required");
+        Check(store.Record!=null&&!store.Record.VerifiedTarget,"lost startup target readback retains backup");
+        store.LoseVerify=false;backend.Current=original;Restore(backend,store);
+
+        backend.AfterWrite=()=>{var changed=backend.Current.WithMode(backend.Current.Mode);changed.Delayed=false;backend.Current=changed;};
+        Reject(()=>ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled),"partial startup-mode readback with changed delayed flag");
+        Check(store.Record!=null&&store.Record.RecoveryStatus(backend.Current)=="Conflict","partial readback remains conflict");
+        Reject(()=>Restore(backend,store),"partial configuration readback blocks inverse write");
+        backend.AfterWrite=null;backend.Current=original;Restore(backend,store);
+
+        store.Record=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=original,Target=ServiceStartupMode.Disabled};
+        backend.Current=original.WithMode(ServiceStartupMode.Disabled);
+        Check(store.Record.RecoveryStatus(backend.Current)=="Unverified","legacy v1 target remains readable but unverified");
+        Reject(()=>Restore(backend,store),"legacy v1 target cannot be reversed without verified intent");
+        backend.Current=original;Restore(backend,store);
+
+        ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Disabled);
         store.FailRemove=true;
-        Reject(()=>ServiceManager.RestoreCore(backend,store,store.Record),"interrupted rollback finalization");
-        Check(store.Record!=null&&backend.Current.Matches(original),"original retained after finalization failure");
+        Reject(()=>Restore(backend,store),"interrupted rollback finalization");
+        Check(store.Record!=null&&store.Record.RestorePending&&backend.Current.Matches(original),"original and reverse intent retained after finalization failure");
         int previous=backend.Writes;
+        backend.Current=original.WithMode(ServiceStartupMode.Disabled);
+        Check(store.Record.RecoveryStatus(backend.Current)=="Unverified","external target after uncertain reverse remains unverified");
+        Reject(()=>Restore(backend,store),"startup inverse cannot repeat after journal-finalization failure and external target");
+        Check(backend.Writes==previous,"previous inverse intent prevents another mode write");
+        backend.Current=original;
         store.FailRemove=false;
-        ServiceManager.RestoreCore(backend,store,store.Record);
+        store.LoseRemove=true;
+        Reject(()=>Restore(backend,store),"journal deletion readback required");
+        store.LoseRemove=false;
+        Restore(backend,store);
         Check(store.Record==null&&backend.Writes==previous,"rollback finalization retries without duplicate write");
+
+        backend.BeforeWrite=null;
+        var disabled=original.WithMode(ServiceStartupMode.Disabled);
+        backend.Current=disabled;
+        ServiceManager.ApplyCore(backend,store,disabled,ServiceStartupMode.Manual);
+        int rollbackDependentReads=0;previous=backend.Writes;
+        backend.BeforeDependents=()=>{
+            if(++rollbackDependentReads==2){
+                var changed=backend.Current.WithMode(backend.Current.Mode);changed.Account="LocalService";backend.Current=changed;
+            }
+        };
+        Reject(()=>Restore(backend,store),"configuration change during inverse dependent check blocks startup restoration");
+        Check(backend.Writes==previous&&store.Record.RestorePending&&store.Record.RecoveryStatus(backend.Current)=="Conflict",
+            "durable reverse intent retained when final dependency check becomes stale");
+        backend.BeforeDependents=null;backend.Current=disabled;
+        Restore(backend,store);
 
         // Read-only native SCM integration on every Windows test host.
         // No service is created, changed, started or stopped for this probe.

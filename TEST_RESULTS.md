@@ -108,3 +108,14 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Setup `ff157efbd655ecc0960325309f1ca2bdaa952e53b8ed4bf8a0fb69a058d9539c`.
 - Portable `4e8ab873e237ed749118f544790fe8839e8cb13dabf4ad07da6c75a6bf6d3b67`.
 - Independent [stress campaign 51461101335](https://github.com/nezq001/WindowsSetupManager/actions/runs/51461101335) passed 20 consecutive suites, with 538 explicit PASS lines per suite (10,760 total), confirmed by downloading each log. File and directory symbolic-link fixtures ran without skips. The initially reported count of 540 included two case-insensitively matched suite-summary lines. The stress counter now counts only explicit PASS lines. The process-only outbound firewall rule was verified in ActiveStore and the normal-user cleanup, restore, archive release, thumbnail restore and Run registration recovery all passed under that rule.
+
+### Hosted fixture capability probe before alpha.15
+
+[Run 51462120103](https://github.com/nezq001/WindowsSetupManager/actions/runs/51462120103) verified the separate-volume fixture independently of the new app path. A new 192 MiB VHD was attached, initialized and formatted as its own fixed NTFS partition, detached, and remounted at a different drive letter with the same volume identity. The fixture was then removed. Five additional isolated alpha.14 suites passed with 538 explicit PASS lines each, and the fixture-only outbound firewall test passed again. The probe ran only on the disposable hosted account and machine.
+
+## 0.1.0-alpha.15 — local candidate verification
+
+- Full build emitted 648 explicit PASS lines. The service suites account for 208, storage cleanup 88, filesystem check 59 and recovery overview 30. Two symbolic-link cases were skipped locally on Win32 privilege error 1314 and remain mandatory hosted coverage.
+- All 17 bilingual UI pages and all 12 read-only diagnostic report sections passed. UI fixtures exercise selected destination identity, source/destination estimates and disconnected archive gates, legacy startup and interrupted inverse recovery gating. Both the standard-user cleanup/VHD lab and native service lab compiled without running their mutation paths locally.
+- Installer and portable archive built and SHA-256 manifest generated. Earlier Windows PowerShell packaging failures were traced to a reflection-based vendor archive test that retained the application assembly in the build process. It now runs in a separate PowerShell process, and the full build, test and packaging command passed.
+- Hosted release gate includes actual separate-volume cleanup of an incompressible fixture, disconnected archive history, reattachment at a changed drive letter, exact restoration and redundant archive release. All volume creation and service mutation tests are restricted to disposable GitHub-hosted runners.

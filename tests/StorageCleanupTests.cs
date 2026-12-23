@@ -107,6 +107,168 @@ internal static class StorageCleanupTests
         Check(Directory.GetFiles(backupDirectory).OrderBy(p => p).SequenceEqual(before.Select(p => p.Path)) &&
             before.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)), "cancelled history did not modify backup evidence");
     }
+    private static void TestExternalDestination(string scope, string localBackup)
+    {
+        string sourceRoot = Path.GetPathRoot(scope);
+        string firstRoot = sourceRoot == @"X:\" ? @"W:\" : @"X:\";
+        string secondRoot = sourceRoot == @"Y:\" ? @"Z:\" : @"Y:\";
+        string currentRoot = firstRoot;
+        Guid sourceId = Guid.NewGuid(), destinationId = Guid.NewGuid(), mappedId = destinationId;
+        const uint serial = 918273;
+        uint mappedSerial = serial;
+        bool connected = true;
+        long sourceFree = StorageCleanup.ExternalJournalWorkspaceBytes - 1, destinationFree = 512L * 1024 * 1024;
+        Func<string, string> mockRoot = root => Path.Combine(scope, "alternate-fixture-" + root[0]);
+        Func<string, FileSystemCheckSnapshot> read = root =>
+        {
+            if (root == sourceRoot) return new FileSystemCheckSnapshot { Root = root, Kind = DriveType.Fixed,
+                FileSystem = "NTFS", SerialNumber = 12345, VolumeId = sourceId, CapacityBytes = 1024L * 1024 * 1024, DeviceMapping = "source" };
+            if (!connected || root != currentRoot) throw new IOException("Synthetic volume unavailable.");
+            return new FileSystemCheckSnapshot { Root = root, Kind = DriveType.Fixed, FileSystem = "NTFS",
+                SerialNumber = mappedSerial, VolumeId = mappedId, CapacityBytes = 1024L * 1024 * 1024, DeviceMapping = "destination" };
+        };
+        var access = new CleanupDestinationAccess {
+            Roots = () => connected ? new[] { sourceRoot, currentRoot } : new[] { sourceRoot },
+            ReadVolume = read,
+            DirectoryFor = mockRoot,
+            NativePath = (volume, path) => path,
+            VerifyVolume = (handle, volume, path) =>
+            {
+                if (handle.IsInvalid || !volume.Matches(read(volume.Root)) ||
+                    !path.StartsWith(mockRoot(volume.Root), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Synthetic handle volume mismatch.");
+            },
+            FreeBytes = path => path == currentRoot ? destinationFree : sourceFree
+        };
+        string compressed = Path.Combine(scope, "Temp", "external-compressible.bin"),
+            random = Path.Combine(scope, "Temp", "external-random.bin");
+        byte[] randomBytes = new byte[32768];
+        new Random(481).NextBytes(randomBytes);
+        File.WriteAllText(compressed, new string('c', 16384)); Age(compressed);
+        File.WriteAllBytes(random, randomBytes); Age(random);
+        try
+        {
+            var destination = StorageCleanup.BackupDestinations(scope, access).Single();
+            Check(destination.Root == firstRoot && destination.VolumeId == destinationId && destination.SerialNumber == serial &&
+                destination.BackupDirectory == mockRoot(firstRoot) && !Directory.Exists(destination.BackupDirectory),
+                "separate volume discovery is metadata-only and excludes source");
+            var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, destination, access);
+            Check(preview.Destination == destination && preview.FreeBytes == sourceFree && preview.BackupFreeBytes == destinationFree &&
+                preview.BackupDirectory == destination.BackupDirectory, "separate destination is bound to preview with two volume snapshots");
+            var selection = preview.Candidates.Where(c => c.Path == compressed || c.Path == random).ToArray();
+            Check(selection.Length == 2, "separate-volume fixture selection");
+            mappedId = Guid.NewGuid();
+            try
+            {
+                StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
+                throw new InvalidOperationException("Stale destination accepted.");
+            }
+            catch (InvalidOperationException e) { Check(e.Message.StartsWith("Backup destination is unavailable or has changed."), "stale mapped volume refused"); }
+            mappedId = destinationId;
+            currentRoot = secondRoot;
+            try
+            {
+                StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
+                throw new InvalidOperationException("Reassigned destination accepted.");
+            }
+            catch (InvalidOperationException e) { Check(e.Message.StartsWith("Backup destination is unavailable or has changed."), "selected destination letter reassignment refused"); }
+            currentRoot = firstRoot;
+            var noSource = StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
+            Check(noSource.Items.Length == 2 && noSource.Items.All(i => i.State == "Skipped") && !Directory.Exists(destination.BackupDirectory) &&
+                File.Exists(compressed) && File.Exists(random), "low local journal space prevents any destination preparation");
+            sourceFree = 16L * 1024 * 1024;
+            destinationFree = 0;
+            var noDestination = StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
+            Check(noDestination.Items.All(i => i.State == "Skipped") && !Directory.EnumerateFileSystemEntries(destination.BackupDirectory).Any() &&
+                noDestination.Items.All(i => !File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare"))) && File.Exists(compressed) && File.Exists(random),
+                "destination low headroom prevents archive and preparation records");
+            destinationFree = 512L * 1024 * 1024;
+            var result = StorageCleanup.Apply(scope, preview, selection, CancellationToken.None, access.FreeBytes, access);
+            Check(result.UsesSeparateVolume && result.DestinationRoot == firstRoot && result.FreeBytesBefore == sourceFree &&
+                result.BackupFreeBytesBefore == destinationFree && result.Items.All(i => i.State == "Removed") &&
+                result.Items.Single(i => i.Path == random).BackupBytes >= randomBytes.Length &&
+                !File.Exists(compressed) && !File.Exists(random), "separate destination removes compressible and incompressible selected files");
+            Check(result.Items.All(i => File.Exists(i.BackupPath) && File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare")) &&
+                File.Exists(Path.Combine(localBackup, i.ItemId + ".json")) && i.ArchiveVolumeId == destinationId),
+                "external archives and local durable preparation and ready journals retained");
+            connected = false;
+            var offline = StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId)).ToArray();
+            Check(offline.Length == 2 && offline.All(i => i.State == "BackupUnavailable" && i.ArchiveVolumeUnavailable &&
+                i.BackupPath == null && NoRecoveryActions(i)), "disconnected destination reports unavailable without fallback");
+            Check(StorageCleanup.Restore(scope, result.Items.Single(i => i.Path == random), access).State == "BackupUnavailable" &&
+                !File.Exists(random), "reviewed restore refuses disconnected destination without mutation");
+            connected = true;
+            mappedSerial = serial + 1;
+            Check(StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId))
+                .All(i => i.ArchiveVolumeUnavailable), "matching GUID with changed volume serial refused");
+            mappedSerial = serial;
+            var snapshots = new[] { read(firstRoot), new FileSystemCheckSnapshot { Root = secondRoot, Kind = DriveType.Fixed,
+                FileSystem = "NTFS", VolumeId = destinationId, SerialNumber = serial, CapacityBytes = 1024L * 1024 * 1024, DeviceMapping = "duplicate" } };
+            Check(StorageCleanup.ResolveArchiveVolume(destinationId, serial, snapshots) == null, "ambiguous volume identity refused");
+            Directory.Move(mockRoot(firstRoot), mockRoot(secondRoot));
+            currentRoot = secondRoot;
+            var reconnected = StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId)).ToArray();
+            Check(reconnected.Length == 2 && reconnected.All(i => i.CanRestore && !i.ArchiveVolumeUnavailable &&
+                i.BackupPath.StartsWith(mockRoot(secondRoot), StringComparison.OrdinalIgnoreCase)), "same volume reconnected through changed drive letter");
+            string temporarilyMissing = mockRoot(secondRoot) + "-missing";
+            Directory.Move(mockRoot(secondRoot), temporarilyMissing);
+            try
+            {
+                Check(StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId))
+                    .All(i => i.State == "BackupUnavailable" && i.ArchiveVolumeUnavailable && NoRecoveryActions(i)),
+                    "missing private root on connected correct volume remains unavailable");
+            }
+            finally { Directory.Move(temporarilyMissing, mockRoot(secondRoot)); }
+            var randomHistory = reconnected.Single(i => i.Path == random);
+            var restored = StorageCleanup.Restore(scope, randomHistory, access);
+            Check(restored.State == "Restored" && File.ReadAllBytes(random).SequenceEqual(randomBytes), "external incompressible original restored exactly");
+            connected = false;
+            var offlineRestored = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == randomHistory.ItemId);
+            Check(offlineRestored.State == "BackupUnavailable" && offlineRestored.ArchiveVolumeUnavailable && NoRecoveryActions(offlineRestored),
+                "offline finalized restored backup cannot be released");
+            connected = true;
+            var releaseReview = StorageCleanup.ReviewRestoredBackup(scope,
+                StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == randomHistory.ItemId), access);
+            var release = StorageCleanup.ReleaseRestoredBackup(scope, releaseReview, access);
+            Check(release.State == "Released" && release.ArchiveReleasedBytes == randomHistory.BackupBytes &&
+                release.BackupFreeBytesBefore == destinationFree && !File.Exists(releaseReview.BackupPath) &&
+                File.ReadAllBytes(random).SequenceEqual(randomBytes), "external release verifies and deletes only redundant archive");
+            connected = false;
+            var offlineReleased = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == randomHistory.ItemId);
+            Check(offlineReleased.State == "Released" && offlineReleased.ArchiveVolumeUnavailable && NoRecoveryActions(offlineReleased),
+                "final release evidence remains visible while destination offline");
+            connected = true;
+            var compressibleHistory = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.Path == compressed);
+            Check(StorageCleanup.Restore(scope, compressibleHistory, access).State == "Restored" &&
+                File.ReadAllText(compressed) == new string('c', 16384), "external compressible original restored exactly");
+            File.WriteAllText(Path.Combine(localBackup, compressibleHistory.ItemId + ".json"), "{damaged ready journal");
+            var damagedReady = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == compressibleHistory.ItemId);
+            Check(damagedReady.State == "Uncertain" && damagedReady.ArchivePresent && damagedReady.ArchiveVolumeId == destinationId &&
+                damagedReady.BackupPath.StartsWith(mockRoot(secondRoot), StringComparison.OrdinalIgnoreCase) && NoRecoveryActions(damagedReady),
+                "corrupt external ready journal retains safe preparation-based archive location");
+            string preparationId = Guid.NewGuid().ToString("N");
+            var preparation = new ExternalPreparation { ItemId = preparationId, SessionId = Guid.NewGuid().ToString("N"),
+                VolumeId = destinationId, SerialNumber = serial, CreatedUtc = DateTime.UtcNow };
+            File.WriteAllText(Path.Combine(localBackup, preparationId + ".prepare"), new JavaScriptSerializer().Serialize(preparation));
+            File.WriteAllBytes(Path.Combine(mockRoot(secondRoot), preparationId + ".gz"), new byte[] { 1, 2, 3 });
+            var pending = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == preparationId);
+            Check(pending.State == "Uncertain" && pending.ArchivePresent && pending.BackupBytes == 3 && NoRecoveryActions(pending),
+                "interrupted external preparation visible without completed journal or recovery actions");
+            connected = false;
+            var pendingOffline = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == preparationId);
+            Check(pendingOffline.State == "BackupUnavailable" && pendingOffline.ArchiveVolumeUnavailable && NoRecoveryActions(pendingOffline),
+                "interrupted preparation remains discoverable without destination volume");
+        }
+        finally
+        {
+            foreach (string directory in new[] { mockRoot(firstRoot), mockRoot(secondRoot) })
+                if (Directory.Exists(directory))
+                {
+                    foreach (string file in Directory.EnumerateFiles(directory)) File.Delete(file);
+                    Directory.Delete(directory);
+                }
+        }
+    }
     internal static void Run()
     {
         string scope = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cleanup-fixture-" + Guid.NewGuid().ToString("N"));
@@ -411,6 +573,7 @@ internal static class StorageCleanupTests
             Check(orphanRow.State == "Uncertain" && orphanRow.ArchivePresent && orphanRow.Path == orphan &&
                 NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
             TestHistoryCancellation(scope, historyRoot);
+            TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

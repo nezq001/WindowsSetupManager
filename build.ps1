@@ -33,7 +33,11 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) {throw "Driver broker test compilation failed"}
     & .\build\DriverBrokerTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Driver broker tests failed"}
-    & (Join-Path $PSScriptRoot "tests\vendor-archive.ps1")
+    # This test loads the app assembly through reflection. Its own process releases
+    # the executable before the installer and portable archive are created.
+    $testShell = (Get-Process -Id $PID).Path
+    & $testShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "tests\vendor-archive.ps1") -ApplicationPath (Join-Path $PSScriptRoot "build\WindowsSetupManager.exe")
+    if ($LASTEXITCODE -ne 0) {throw "Vendor archive tests failed"}
 }
 if ($Package) {
     New-Item -ItemType Directory -Force dist | Out-Null

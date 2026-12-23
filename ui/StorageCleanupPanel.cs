@@ -13,6 +13,10 @@ namespace Wsm
     public partial class Shell
     {
         private StorageCleanupPreview cleanupPreview;
+        private StorageCleanupDestination cleanupDestination;
+        private bool cleanupDestinationUnavailable;
+        private Task<StorageCleanupDestination[]> cleanupDestinationRead;
+        private string cleanupDestinationNote;
         private readonly HashSet<StorageCleanupCandidate> cleanupSelected = new HashSet<StorageCleanupCandidate>();
         private CancellationTokenSource cleanupScan;
         private StorageCleanupScanProgress cleanupLatestProgress;
@@ -72,20 +76,24 @@ namespace Wsm
                 "The scan checks the current user's temporary files, DirectX shader cache and Explorer thumbnail cache, at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
             card.Children.Add(Txt(T(@"Для эскизов проверяются только файлы thumbcache_*.db непосредственно в %LOCALAPPDATA%\Microsoft\Windows\Explorer. Заблокированные файлы пропускаются, Проводник продолжает работу.",
                 @"Thumbnail cleanup checks only thumbcache_*.db files directly in %LOCALAPPDATA%\Microsoft\Windows\Explorer. Locked files are skipped and Explorer keeps running."), 13, Muted, false));
-            var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") + @"%LOCALAPPDATA%\WindowsSetupManager\CleanupBackups", 12, Muted, false);
+            var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") +
+                (cleanupDestination == null ? StorageCleanup.BackupDirectory : cleanupDestination.BackupDirectory), 12, Muted, false);
             backup.Margin = new Thickness(0, 8, 0, 4);
             card.Children.Add(backup);
+            RenderCleanupDestinationControls(card);
             if (!StorageCleanup.CanMutate) card.Children.Add(Txt(T("Для очистки и восстановления перезапустите Winquora с обычными пользовательскими правами.", "To clean or restore files, restart Winquora with standard user privileges."), 13, Accent, true));
             card.Children.Add(Txt(T("Копии занимают место на диске. Объём удалённых файлов не равен гарантированному приросту свободного места.",
                 "Backups occupy disk space. Removed file size does not guarantee an increase in available disk space."), 13, Muted, false));
-            card.Children.Add(Txt(T("Файл останется на месте, если сжатая копия с журналом не позволит сэкономить место.",
+            if (cleanupDestination == null) card.Children.Add(Txt(T("Файл останется на месте, если сжатая копия с журналом не позволит сэкономить место.",
                 "A file is retained if the compressed copy and journal would not save space."), 13, Muted, false));
+            else card.Children.Add(Txt(T("Освобождаемое место на исходном томе и место, занятое копиями на другом томе, учитываются отдельно.",
+                "Space released on the source volume and space occupied by backups on the other volume are accounted for separately."), 13, Muted, false));
             card.Children.Add(Txt(T("Перед созданием каждой копии проверяется свободное место на томе резервных копий. При недостатке места или невозможности его проверить файл пропускается.",
                 "Available space on the backup volume is checked before creating each backup. Files are skipped when space is insufficient or cannot be verified."), 13, Muted, false));
             var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             card.Children.Add(tools);
             var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
-            scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null;
+            scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null && !cleanupDestinationUnavailable;
             tools.Children.Add(scan);
             if (cleanupScan != null)
             {
@@ -140,7 +148,7 @@ namespace Wsm
 
         private async void StartCleanupScan()
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || cleanupDestinationUnavailable) return;
             var source = new CancellationTokenSource();
             cleanupScan = source;
             EventHandler cancelOnClose = delegate { source.Cancel(); };
@@ -159,7 +167,8 @@ namespace Wsm
                     if (current == "storage" && String.IsNullOrWhiteSpace(search.Text) && cleanupScanProgressText != null)
                         cleanupScanProgressText.Text = CleanupProgressText(state);
                 });
-                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer));
+                var destination = cleanupDestination;
+                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination));
                 source.Token.ThrowIfCancellationRequested();
                 cleanupPreview = preview;
                 cleanupScannedAt = DateTime.Now;
@@ -170,6 +179,7 @@ namespace Wsm
             }
             catch (Exception error)
             {
+                if (cleanupDestination != null && IsCleanupDestinationUnavailable(error)) cleanupDestinationUnavailable = true;
                 cleanupScanNote = T("Не удалось выполнить сканирование. ", "Scan failed. ") + error.GetBaseException().Message;
             }
             finally
@@ -182,6 +192,146 @@ namespace Wsm
                 if (!closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text)) Render();
                 else if (!closed) UpdateStatus();
             }
+        }
+
+        private void RenderCleanupDestinationControls(StackPanel card)
+        {
+            var tools = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
+            card.Children.Add(Txt(cleanupDestination == null ?
+                T("Текущий выбор: локальное хранилище по умолчанию", "Current selection: default local archive") :
+                T("Текущий выбор: отдельный том ", "Current selection: separate volume ") + cleanupDestination.Root, 13, Fg, true));
+            if (cleanupDestination != null)
+            {
+                card.Children.Add(Txt(cleanupDestinationUnavailable ?
+                    T("Выбранный том недоступен или изменился. Выберите том заново или вернитесь к локальному хранилищу.",
+                        "The selected volume is unavailable or has changed. Choose a volume again or return to the default local archive.") :
+                    T("Доступно на томе при выборе: ", "Available on volume when selected: ") + CleanupSize(cleanupDestination.FreeBytes),
+                    13, cleanupDestinationUnavailable ? Accent : Muted, cleanupDestinationUnavailable));
+            }
+            var choose = Btn(T("Выбрать другой том для копий…", "Choose backup volume…"), ChooseCleanupDestination, false);
+            choose.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null;
+            tools.Children.Add(choose);
+            if (cleanupDestination != null)
+            {
+                var local = Btn(T("Локальное хранилище по умолчанию", "Use default local archive"), () => SetCleanupDestination(null), false);
+                local.IsEnabled = choose.IsEnabled;
+                tools.Children.Add(local);
+            }
+            card.Children.Add(tools);
+            if (cleanupDestinationRead != null)
+                card.Children.Add(Txt(T("Проверка доступных томов NTFS…", "Checking available NTFS volumes…"), 13, Accent, true));
+            else if (!String.IsNullOrEmpty(cleanupDestinationNote))
+                card.Children.Add(Txt(cleanupDestinationNote, 13, Muted, false));
+        }
+
+        private static bool SameCleanupDestination(StorageCleanupDestination first, StorageCleanupDestination second)
+        {
+            return first != null && second != null && first.VolumeId == second.VolumeId && first.SerialNumber == second.SerialNumber &&
+                String.Equals(first.Root, second.Root, StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(first.BackupDirectory, second.BackupDirectory, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsCleanupDestinationUnavailable(Exception error)
+        {
+            return error.GetBaseException().Message.StartsWith("Backup destination is unavailable or has changed.", StringComparison.Ordinal);
+        }
+
+        private void SetCleanupDestination(StorageCleanupDestination destination)
+        {
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null) return;
+            cleanupDestination = destination;
+            cleanupDestinationUnavailable = false;
+            cleanupDestinationNote = null;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Хранилище копий выбрано. Выполните новое сканирование.",
+                "Backup destination selected. Scan files again.");
+            Render();
+        }
+
+        private async void ChooseCleanupDestination()
+        {
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null) return;
+            cleanupDestinationNote = null;
+            var read = Task.Run(() => StorageCleanup.BackupDestinations());
+            cleanupDestinationRead = read;
+            Render();
+            int token = revision;
+            StorageCleanupDestination[] options = null;
+            try
+            {
+                options = await read;
+                if (cleanupDestination != null && !options.Any(option => SameCleanupDestination(option, cleanupDestination)))
+                {
+                    cleanupDestinationUnavailable = true;
+                    cleanupPreview = null;
+                    cleanupSelected.Clear();
+                }
+            }
+            catch (Exception error)
+            {
+                cleanupDestinationNote = T("Не удалось проверить тома. ", "Unable to check volumes. ") + error.GetBaseException().Message;
+                if (cleanupDestination != null)
+                {
+                    cleanupDestinationUnavailable = true;
+                    cleanupPreview = null;
+                    cleanupSelected.Clear();
+                }
+            }
+            finally
+            {
+                cleanupDestinationRead = null;
+            }
+            bool onStorage = !closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text);
+            bool active = onStorage && revision == token;
+            if (onStorage) Render();
+            else if (!closed) UpdateStatus();
+            if (active && options != null) ShowCleanupDestinationPicker(options);
+        }
+
+        private void ShowCleanupDestinationPicker(StorageCleanupDestination[] options)
+        {
+            var dialog = new Window { Owner = this, Title = T("Хранилище резервных копий", "Backup destination"),
+                Width = Math.Min(700, Width - 60), Height = 460, MinWidth = 440, MinHeight = 320,
+                Background = Bg, Foreground = Fg, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var layout = new DockPanel { Margin = new Thickness(18) };
+            dialog.Content = layout;
+            var heading = Txt(T("Выберите локальное хранилище или отдельный доступный фиксированный том NTFS. Папка для копий определяется Winquora и будет создана только при подтверждённой очистке.",
+                "Choose the local archive or a separate available fixed NTFS volume. Winquora defines the backup folder and creates it only during confirmed cleanup."), 13, Muted, false);
+            if (options.Length == 0) heading.Text += Environment.NewLine +
+                T("Других доступных фиксированных томов NTFS не обнаружено.", "No other available fixed NTFS volumes were found.");
+            DockPanel.SetDock(heading, Dock.Top);
+            layout.Children.Add(heading);
+            var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
+            DockPanel.SetDock(actions, Dock.Bottom);
+            layout.Children.Add(actions);
+            var cancel = Btn(T("Отмена", "Cancel"), () => { dialog.DialogResult = false; }, false);
+            cancel.IsCancel = true;
+            actions.Children.Add(cancel);
+            var list = new ListBox { Background = Bg, Foreground = Fg, BorderBrush = Line, Margin = new Thickness(0, 10, 0, 0) };
+            AutomationProperties.SetName(list, T("Доступные хранилища копий", "Available backup destinations"));
+            var apply = Btn(T("Выбрать хранилище", "Use selected destination"), () => { dialog.DialogResult = true; }, true);
+            apply.IsEnabled = false;
+            actions.Children.Add(apply);
+            list.SelectionChanged += delegate { apply.IsEnabled = list.SelectedItem != null; };
+            list.Items.Add(CleanupDestinationRow(T("Локальное хранилище по умолчанию", "Default local archive"),
+                StorageCleanup.BackupDirectory, null));
+            foreach (var option in options)
+                list.Items.Add(CleanupDestinationRow(option.Root + "  ·  NTFS  ·  " + T("Доступно ", "Available ") + CleanupSize(option.FreeBytes),
+                    option.BackupDirectory, option));
+            layout.Children.Add(list);
+            if (dialog.ShowDialog() == true && list.SelectedItem != null)
+                SetCleanupDestination((StorageCleanupDestination)((ListBoxItem)list.SelectedItem).Tag);
+        }
+
+        private ListBoxItem CleanupDestinationRow(string title, string path, StorageCleanupDestination destination)
+        {
+            var content = new StackPanel { Margin = new Thickness(5, 4, 5, 4) };
+            content.Children.Add(Txt(title, 14, Fg, true));
+            content.Children.Add(Txt(path, 12, Muted, false));
+            var row = new ListBoxItem { Content = content, Tag = destination };
+            AutomationProperties.SetName(row, title + " " + path);
+            return row;
         }
 
         private string CleanupProgressText(StorageCleanupScanProgress state)
@@ -200,14 +350,19 @@ namespace Wsm
         {
             var preview = cleanupPreview;
             var candidates = preview.Candidates;
+            bool separateVolume = preview.Destination != null;
+            long backupFree = separateVolume ? preview.BackupFreeBytes : preview.FreeBytes;
             var summary = new StackPanel();
             summary.Children.Add(Txt(String.Format(T("Найдено {0} файлов · {1}", "{0} files found · {1}"),
                 candidates.Length, CleanupSize(preview.TotalBytes)), 17, Fg, true));
             summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
             summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
-            summary.Children.Add(Txt(T("Доступно на томе резервных копий при сканировании: ", "Available on backup volume at scan: ") +
+            summary.Children.Add(Txt(T("Папка резервных копий: ", "Backup folder: ") + preview.BackupDirectory, 12, Muted, false));
+            if (separateVolume) summary.Children.Add(Txt(T("Доступно на исходном томе при сканировании: ", "Available on source volume at scan: ") +
                 CleanupSize(preview.FreeBytes), 13, Muted, false));
+            summary.Children.Add(Txt(T("Доступно на томе резервных копий при сканировании: ", "Available on backup volume at scan: ") +
+                CleanupSize(backupFree), 13, Muted, false));
             if (preview.IsLimited) summary.Children.Add(Txt(T("Достигнут предел сканирования. Список неполный.", "The scan reached a limit. Results are partial."), 13, Accent, true));
             summary.Children.Add(Txt(T("Выберите файлы вручную. Перед очисткой их состояние будет проверено повторно.",
                 "Select files manually. Their state will be checked again before cleanup."), 13, Muted, false));
@@ -217,6 +372,8 @@ namespace Wsm
             summary.Children.Add(selectedText);
             var workspaceText = Txt("", 13, Muted, false);
             summary.Children.Add(workspaceText);
+            var sourceWorkspaceText = Txt("", 13, Muted, false);
+            if (separateVolume) summary.Children.Add(sourceWorkspaceText);
             var spaceWarning = Txt("", 13, Accent, true);
             summary.Children.Add(spaceWarning);
             var review = Btn(T("Просмотр и очистка…", "Review and clean…"), ConfirmCleanup, true);
@@ -229,9 +386,18 @@ namespace Wsm
                 long required = StorageCleanup.EstimateWorkspaceBytes(cleanupSelected);
                 workspaceText.Text = T("Оценка необходимого места для наибольшей временной копии и резерва: ",
                     "Estimated space required for largest temporary backup and reserve: ") + CleanupSize(required);
-                spaceWarning.Text = required > 0 ? CleanupWorkspaceWarning(preview.FreeBytes, required) : String.Empty;
+                var warning = required > 0 ? CleanupWorkspaceWarning(backupFree, required) : String.Empty;
+                if (separateVolume)
+                {
+                    long sourceRequired = required > 0 ? StorageCleanup.ExternalJournalWorkspaceBytes : 0;
+                    sourceWorkspaceText.Text = T("Необходимый резерв исходного тома для журнала: ", "Required source-volume journal reserve: ") + CleanupSize(sourceRequired);
+                    string sourceWarning = sourceRequired > 0 ? CleanupSourceWorkspaceWarning(preview.FreeBytes, sourceRequired) : String.Empty;
+                    if (!String.IsNullOrEmpty(sourceWarning)) warning += (warning.Length == 0 ? String.Empty : Environment.NewLine) + sourceWarning;
+                }
+                spaceWarning.Text = warning;
                 spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                review.IsEnabled = cleanupSelected.Count > 0 && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
+                review.IsEnabled = cleanupSelected.Count > 0 && cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
+                    !cleanupDestinationUnavailable && StorageCleanup.CanMutate;
             };
             body.Children.Add(Surface(summary));
 
@@ -319,10 +485,20 @@ namespace Wsm
             return String.Empty;
         }
 
+        private string CleanupSourceWorkspaceWarning(long available, long required)
+        {
+            if (available < 0) return T("Доступное место на исходном томе не удалось измерить. Оно проверяется перед записью журнала.",
+                "Available space on the source volume could not be measured. It is checked before writing the journal.");
+            if (available < required) return T("Доступное место на исходном томе меньше требуемого резерва для журнала. Файлы будут пропущены, если резерв недоступен.",
+                "Available space on the source volume is below the required journal reserve. Files will be skipped if the reserve is unavailable.");
+            return String.Empty;
+        }
+
         private void ConfirmCleanup()
         {
             var preview = cleanupPreview;
-            if (preview == null || cleanupSelected.Count == 0 || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate) return;
+            if (preview == null || cleanupSelected.Count == 0 || cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
+                cleanupDestinationUnavailable || !StorageCleanup.CanMutate) return;
             var selected = preview.Candidates.Where(cleanupSelected.Contains).ToArray();
             var detail = new StringBuilder();
             detail.AppendLine(String.Format(T("Файлов: {0} · Объём: {1}", "Files: {0} · Size: {1}"), selected.Length,
@@ -334,12 +510,26 @@ namespace Wsm
                 "Backups are retained in this folder and occupy storage space. Actual free-space change can differ from the removed file size."));
             detail.AppendLine(preview.BackupDirectory);
             long required = StorageCleanup.EstimateWorkspaceBytes(selected);
-            detail.AppendLine(T("Доступно на томе копий при сканировании: ", "Available on backup volume at scan: ") + CleanupSize(preview.FreeBytes));
+            bool separateVolume = preview.Destination != null;
+            long backupFree = separateVolume ? preview.BackupFreeBytes : preview.FreeBytes;
+            if (separateVolume)
+            {
+                detail.AppendLine(T("Исходный том и отдельный том копий учитываются независимо. Архивы занимают место на выбранном томе.",
+                    "The source volume and separate backup volume are accounted for independently. Backups occupy space on the selected volume."));
+                detail.AppendLine(T("Выбранный том копий: ", "Selected backup volume: ") + preview.Destination.Root + " · " +
+                    preview.Destination.VolumeId.ToString("D"));
+                detail.AppendLine(T("Доступно на исходном томе при сканировании: ", "Available on source volume at scan: ") + CleanupSize(preview.FreeBytes));
+                detail.AppendLine(T("Требуемый резерв для журнала на исходном томе: ", "Required source-volume journal reserve: ") +
+                    CleanupSize(StorageCleanup.ExternalJournalWorkspaceBytes));
+                string sourceWarning = CleanupSourceWorkspaceWarning(preview.FreeBytes, StorageCleanup.ExternalJournalWorkspaceBytes);
+                if (!String.IsNullOrEmpty(sourceWarning)) detail.AppendLine(sourceWarning);
+            }
+            detail.AppendLine(T("Доступно на томе копий при сканировании: ", "Available on backup volume at scan: ") + CleanupSize(backupFree));
             detail.AppendLine(T("Оценка необходимого временного свободного места (наибольший файл и резерв): ",
                 "Estimated temporary free space required (largest file and reserve): ") + CleanupSize(required));
             detail.AppendLine(T("Место проверяется до создания каждой резервной копии. При недостаточном или недоступном для проверки объёме файл будет пропущен.",
                 "Space is checked before each backup is created. Files are skipped when sufficient available space cannot be verified."));
-            string warning = CleanupWorkspaceWarning(preview.FreeBytes, required);
+            string warning = CleanupWorkspaceWarning(backupFree, required);
             if (!String.IsNullOrEmpty(warning)) detail.AppendLine(warning);
             detail.AppendLine();
             foreach (var item in selected) detail.AppendLine(CleanupSize(item.SizeBytes) + "  ·  " + item.Path);
@@ -376,7 +566,10 @@ namespace Wsm
                 dialog.Loaded+=async delegate{
                     try{result=await Task.Run(()=>operation(cancellationSource.Token));}
                     catch(OperationCanceledException){result=T("Операция отменена. Проверьте журнал восстановления.","Operation cancelled. Review the recovery journal.");}
-                    catch(Exception error){result=error.GetBaseException().Message;}
+                    catch(Exception error){
+                        if(cleanupDestination!=null && IsCleanupDestinationUnavailable(error)) cleanupDestinationUnavailable=true;
+                        result=error.GetBaseException().Message;
+                    }
                     finally{
                         if(cancellationSource.IsCancellationRequested)result=T("Запрошена отмена. Завершённые действия отражены в журнале.","Cancellation requested. Completed actions are recorded in the journal.")+"\n\n"+result;
                         finished=true;dialog.Close();
@@ -397,23 +590,46 @@ namespace Wsm
             if(result.IsCancelled)report.AppendLine(T("Очередь остановлена по запросу.","Queue stopped on request."));
             report.AppendLine(T("Удалено из исходных папок: ", "Removed from source folders: ") + CleanupSize(result.RemovedBytes));
             report.AppendLine(T("Размер сохранённых копий: ", "Retained backup size: ") + CleanupSize(result.BackupBytes));
-            report.AppendLine(T("Свободное место до: ", "Free space before: ") + CleanupSize(result.FreeBytesBefore));
-            report.AppendLine(T("Свободное место после: ", "Free space after: ") + CleanupSize(result.FreeBytesAfter));
-            if (result.FreeBytesBefore >= 0 && result.FreeBytesAfter >= 0)
+            if (result.UsesSeparateVolume)
             {
-                long change = result.FreeBytesAfter - result.FreeBytesBefore;
-                report.AppendLine(T("Изменение свободного места: ", "Free-space change: ") +
-                    (change >= 0 ? "+" : "−") + CleanupSize(Math.Abs(change)));
+                report.AppendLine(T("Том резервных копий: ", "Backup volume: ") + result.DestinationRoot);
+                AppendCleanupSpaceReport(report, T("Свободное место на исходном томе", "Available space on source volume"),
+                    result.FreeBytesBefore, result.FreeBytesAfter);
+                AppendCleanupSpaceReport(report, T("Свободное место на томе копий", "Available space on backup volume"),
+                    result.BackupFreeBytesBefore, result.BackupFreeBytesAfter);
             }
+            else AppendCleanupSpaceReport(report, T("Свободное место", "Free space"), result.FreeBytesBefore, result.FreeBytesAfter);
             report.AppendLine(T("Результат по каждому файлу:", "Per-file results:"));
             foreach (var item in result.Items) AppendCleanupHistoryItem(report, item);
             return report.ToString();
+        }
+
+        private void AppendCleanupSpaceReport(StringBuilder report, string label, long before, long after)
+        {
+            report.AppendLine(label + T(" до: ", " before: ") + CleanupSize(before));
+            report.AppendLine(label + T(" после: ", " after: ") + CleanupSize(after));
+            if (before >= 0 && after >= 0)
+            {
+                long change = after - before;
+                report.AppendLine(label + T(" — изменение: ", " change: ") + (change >= 0 ? "+" : "−") + CleanupSize(Math.Abs(change)));
+            }
+        }
+
+        private string CleanupArchiveVolumeText(StorageCleanupHistoryItem item)
+        {
+            if (!item.ArchiveVolumeId.HasValue) return String.Empty;
+            return (item.ArchiveVolumeUnavailable ?
+                T("Том архива недоступен: ", "Archive volume unavailable: ") :
+                T("Том архива: ", "Archive volume: ")) + item.ArchiveVolumeId.Value.ToString("D") +
+                (item.ArchiveVolumeSerial.HasValue ? " · " + item.ArchiveVolumeSerial.Value.ToString("X8") : String.Empty);
         }
 
         private void AppendCleanupHistoryItem(StringBuilder report, StorageCleanupHistoryItem item)
         {
             report.AppendLine();
             report.AppendLine(CleanupState(item.State) + " · " + CleanupSize(item.SizeBytes) + " · " + item.Path);
+            string archiveVolume = CleanupArchiveVolumeText(item);
+            if (!String.IsNullOrEmpty(archiveVolume)) report.AppendLine(archiveVolume);
             if (!String.IsNullOrEmpty(item.BackupPath)) report.AppendLine(CleanupBackupLabel(item) + item.BackupPath);
             if (!String.IsNullOrEmpty(item.Message)) report.AppendLine(item.Message);
         }
@@ -520,12 +736,13 @@ namespace Wsm
         {
             const int pageSize = 8;
             int page = 0;
-            var restorable = items.Where(item => item.CanRestore && item.State != "BackupUnavailable").ToArray();
+            var restorable = items.Where(item => item.CanRestore && item.State != "BackupUnavailable" && !item.ArchiveVolumeUnavailable).ToArray();
             panel.Children.Add(Txt(String.Format(T("Доступно для восстановления: {0} из {1}", "Available to restore: {0} of {1}"), restorable.Length, items.Length), 13, Accent, true));
             var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
             panel.Children.Add(tools);
             var all = Btn(T("Восстановить файлы сеанса…", "Restore session files…"), () => ConfirmCleanupRestore(restorable), true);
-            all.IsEnabled = restorable.Length > 0 && cleanupScan == null && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
+            all.IsEnabled = restorable.Length > 0 && cleanupScan == null && cleanupReleaseReviewPath == null &&
+                cleanupDestinationRead == null && StorageCleanup.CanMutate;
             tools.Children.Add(all);
             Action redraw = null;
             var previous = Btn("‹", delegate { page--; redraw(); }, false);
@@ -547,6 +764,9 @@ namespace Wsm
                     var row = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
                     row.Children.Add(Txt(CleanupState(item.State) + "  ·  " + CleanupSize(item.SizeBytes), 13, Accent, true));
                     row.Children.Add(Txt(item.Path, 13, Fg, false));
+                    string archiveVolume = CleanupArchiveVolumeText(item);
+                    if (!String.IsNullOrEmpty(archiveVolume)) row.Children.Add(Txt(archiveVolume, 12,
+                        item.ArchiveVolumeUnavailable ? Accent : Muted, false));
                     if (!String.IsNullOrEmpty(item.BackupPath))
                     {
                         row.Children.Add(Txt(CleanupBackupLabel(item) + item.BackupPath, 12, Muted, false));
@@ -555,18 +775,18 @@ namespace Wsm
                             + CleanupSize(item.BackupBytes), 12, Muted, false));
                     }
                     if (!String.IsNullOrEmpty(item.Message)) row.Children.Add(Txt(item.Message, 12, Muted, false));
-                    if (item.CanRestore && item.State != "BackupUnavailable")
+                    if (item.CanRestore && item.State != "BackupUnavailable" && !item.ArchiveVolumeUnavailable)
                     {
                         var restore = Btn(T("Восстановить…", "Restore…"), () => ConfirmCleanupRestore(new[] { item }), false);
-                        restore.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
+                        restore.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null && StorageCleanup.CanMutate;
                         restore.HorizontalAlignment = HorizontalAlignment.Left;
                         restore.Margin = new Thickness(0, 4, 0, 0);
                         row.Children.Add(restore);
                     }
-                    if (item.CanReviewRelease && (item.State == "Restored" || item.State == "ReleasePending"))
+                    if (item.CanReviewRelease && !item.ArchiveVolumeUnavailable && (item.State == "Restored" || item.State == "ReleasePending"))
                     {
                         var release = Btn(T("Удалить архив восстановления…", "Release restored backup…"), () => ReviewCleanupBackupRelease(item), false);
-                        release.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && StorageCleanup.CanMutate;
+                        release.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null && StorageCleanup.CanMutate;
                         release.HorizontalAlignment = HorizontalAlignment.Left;
                         release.Margin = new Thickness(0, 4, 0, 0);
                         row.Children.Add(release);
@@ -582,8 +802,8 @@ namespace Wsm
 
         private void ConfirmCleanupRestore(StorageCleanupHistoryItem[] items)
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || items.Length == 0 ||
-                items.Any(item => !item.CanRestore || item.State == "BackupUnavailable")) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || !StorageCleanup.CanMutate || items.Length == 0 ||
+                items.Any(item => !item.CanRestore || item.State == "BackupUnavailable" || item.ArchiveVolumeUnavailable)) return;
             var detail = new StringBuilder();
             detail.AppendLine(T("Восстановление вернёт файлы по исходным путям, если пути и резервные копии пройдут проверку. Существующие файлы не будут перезаписаны.",
                 "Restore returns files to their original paths after validating the paths and backups. Existing files will never be overwritten."));
@@ -592,6 +812,8 @@ namespace Wsm
                 detail.AppendLine();
                 detail.AppendLine(T("Восстановить: ", "Restore: ") + item.Path);
                 detail.AppendLine(T("Из копии: ", "From backup: ") + item.BackupPath);
+                string archiveVolume = CleanupArchiveVolumeText(item);
+                if (!String.IsNullOrEmpty(archiveVolume)) detail.AppendLine(archiveVolume);
             }
             string title = T("Подтвердить восстановление", "Confirm restore");
             if (!PreviewConfirm(title, detail.ToString(), T("Восстановить", "Restore"))) return;
@@ -622,7 +844,7 @@ namespace Wsm
 
         private async void ReviewCleanupBackupRelease(StorageCleanupHistoryItem item)
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || !item.CanReviewRelease ||
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || !StorageCleanup.CanMutate || !item.CanReviewRelease || item.ArchiveVolumeUnavailable ||
                 (item.State != "Restored" && item.State != "ReleasePending")) return;
             cleanupReleaseReviewPath = item.BackupPath ?? item.Path ?? String.Empty;
             Render();
@@ -664,7 +886,7 @@ namespace Wsm
 
         private void ConfirmCleanupBackupRelease(StorageCleanupHistoryItem item)
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || !StorageCleanup.CanMutate || !item.CanReleaseBackup) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || !StorageCleanup.CanMutate || !item.CanReleaseBackup || item.ArchiveVolumeUnavailable) return;
             var detail = new StringBuilder();
             detail.AppendLine(T("Оригинал и резервная копия прошли проверку.", "The original and backup passed verification."));
             detail.AppendLine();
@@ -674,6 +896,8 @@ namespace Wsm
             detail.AppendLine(T("Исходный файл: ", "Original file: ") + item.Path);
             detail.AppendLine();
             detail.AppendLine(T("Архив для удаления: ", "Archive to release: ") + item.BackupPath);
+            string archiveVolume = CleanupArchiveVolumeText(item);
+            if (!String.IsNullOrEmpty(archiveVolume)) detail.AppendLine(archiveVolume);
             detail.AppendLine(T("Размер архива по журналу: ", "Recorded archive size: ") + CleanupSize(item.BackupBytes));
             string title = T("Подтвердить удаление архива восстановления", "Confirm restored backup release");
             if (!PreviewConfirm(title, detail.ToString(), T("Удалить архив", "Release archive"))) return;
@@ -684,16 +908,16 @@ namespace Wsm
                 var report = new StringBuilder();
                 report.AppendLine(T("Объём удалённого архива: ", "Archive bytes released: ") + CleanupSize(result.ArchiveReleasedBytes) +
                     " (" + result.ArchiveReleasedBytes.ToString("N0") + T(" байт)", " bytes)"));
-                report.AppendLine(T("Свободное место до: ", "Free space before: ") + CleanupSize(result.FreeBytesBefore));
-                report.AppendLine(T("Свободное место после: ", "Free space after: ") + CleanupSize(result.FreeBytesAfter));
-                if (result.FreeBytesBefore >= 0 && result.FreeBytesAfter >= 0)
+                if (result.ArchiveVolumeId.HasValue)
                 {
-                    long change = result.FreeBytesAfter - result.FreeBytesBefore;
-                    report.AppendLine(T("Изменение свободного места: ", "Free-space change: ") +
-                        (change >= 0 ? "+" : "−") + CleanupSize(Math.Abs(change)));
+                    AppendCleanupSpaceReport(report, T("Свободное место на исходном томе", "Available space on source volume"),
+                        result.FreeBytesBefore, result.FreeBytesAfter);
+                    AppendCleanupSpaceReport(report, T("Свободное место на томе копий", "Available space on backup volume"),
+                        result.BackupFreeBytesBefore, result.BackupFreeBytesAfter);
                 }
-                report.AppendLine(T("Свободное место измерено на томе резервной копии. На результат также может влиять активность других программ.",
-                    "Available space is measured on the backup volume. Activity from other applications may also affect it."));
+                else AppendCleanupSpaceReport(report, T("Свободное место", "Free space"), result.FreeBytesBefore, result.FreeBytesAfter);
+                report.AppendLine(T("На измеренное свободное место также может влиять активность других программ.",
+                    "Activity from other applications may also affect measured available space."));
                 AppendCleanupHistoryItem(report, result);
                 return report.ToString();
             });

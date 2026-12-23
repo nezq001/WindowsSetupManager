@@ -9,9 +9,9 @@ internal static class ServiceRuntimeTests
     private sealed class Store : IServiceRuntimeStore
     {
         internal ServiceRuntimeBackup Record;
-        internal bool FailSave,LoseSave,FailVerify,LoseVerify,FailRemove;
-        internal Action AfterSave;
-        public ServiceRuntimeBackup Load(string name){return Record;}
+        internal bool FailSave,LoseSave,FailVerify,LoseVerify,FailRemove,LoseRestoreIntent;
+        internal Action AfterSave,BeforeLoad,AfterBeginRestore;
+        public ServiceRuntimeBackup Load(string name){if(BeforeLoad!=null)BeforeLoad();return Record;}
         public void Save(ServiceRuntimeBackup backup)
         {
             if(FailSave)throw new IOException("Fixture backup write failed.");
@@ -25,6 +25,12 @@ internal static class ServiceRuntimeTests
             if(!backup.Matches(Record))throw new InvalidOperationException("Fixture backup changed.");
             if(!LoseVerify)Record=backup.WithVerifiedTarget(observation);
         }
+        public void BeginRestore(ServiceRuntimeBackup backup)
+        {
+            if(!backup.Matches(Record))throw new InvalidOperationException("Fixture backup changed.");
+            if(!LoseRestoreIntent)Record=backup.WithRestorePending();
+            if(AfterBeginRestore!=null)AfterBeginRestore();
+        }
         public void Remove(ServiceRuntimeBackup backup)
         {
             if(FailRemove)throw new IOException("Fixture journal finalization failed.");
@@ -37,6 +43,8 @@ internal static class ServiceRuntimeTests
         internal ServiceBackup Record;
         public ServiceBackup Load(string name){return Record;}
         public void Save(ServiceBackup backup){Record=backup;}
+        public void VerifyTarget(ServiceBackup backup){Record=backup.WithVerifiedTarget();}
+        public void BeginRestore(ServiceBackup backup){Record=backup.WithRestorePending();}
         public void Remove(ServiceBackup backup){Record=null;}
     }
     private sealed class Service : IServiceRuntimeSession,IServiceConfiguration
@@ -46,12 +54,12 @@ internal static class ServiceRuntimeTests
         internal string[] DependentsList=new string[0];
         internal int Transitions,ModeWrites;
         internal bool FailBeforeTransition,FailAfterTransition;
-        internal Action BeforeTransition,AfterTransition;
+        internal Action BeforeTransition,AfterTransition,BeforeObserve;
         internal ServiceRuntimeObservation TransitionResult;
         public ServiceSnapshot Read(){return Configuration;}
         public string Description(){return "Fixture service";}
         public string[] Dependents(){return DependentsList;}
-        public ServiceRuntimeObservation Observe(){return Observation;}
+        public ServiceRuntimeObservation Observe(){if(BeforeObserve!=null)BeforeObserve();return Observation;}
         public void SetMode(ServiceStartupMode target){ModeWrites++;Configuration=Configuration.WithMode(target);}
         public void Transition(ServiceRuntimeState target)
         {
@@ -108,13 +116,21 @@ internal static class ServiceRuntimeTests
         catch(TimeoutException){Console.WriteLine("PASS service runtime: "+name);return;}
         throw new InvalidOperationException("Accepted: "+name);
     }
+    private static void Cancelled(Action action,string name)
+    {
+        try{action();}
+        catch(OperationCanceledException){Console.WriteLine("PASS service runtime: "+name);return;}
+        throw new InvalidOperationException("Cancellation ignored: "+name);
+    }
     private static void Apply(Backend backend,Store store,ServiceRuntimeObservation observation,ServiceRuntimeState target)
     {
         ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,backend.Target.Configuration,observation,target,TimeSpan.Zero);
     }
     private static void Restore(Backend backend,Store store)
     {
-        ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,TimeSpan.Zero);
+        var intent=Status(backend,store)=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+        ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,backend.Target.Configuration,
+            backend.Target.Observation,intent,TimeSpan.Zero);
     }
     private static string Status(Backend backend,Store store)
     {
@@ -155,6 +171,17 @@ internal static class ServiceRuntimeTests
         backend.Services["RpcSs"].Configuration=Configuration("RpcSs",new[]{"Missing"});
         Reject(()=>Apply(backend,store,stopped,ServiceRuntimeState.Running),"missing dependency refused");
         backend.Services["RpcSs"].Configuration=Configuration("RpcSs",new[]{"DcomLaunch"});
+        backend.Services["DcomLaunch"].Configuration=Configuration("DcomLaunch",new[]{"MapsBroker"});
+        Reject(()=>Apply(backend,store,stopped,ServiceRuntimeState.Running),"cyclic dependency back to selected service refused");
+        backend.Services["DcomLaunch"].Configuration=Configuration("DcomLaunch",new[]{"RpcSs"});
+        Reject(()=>Apply(backend,store,stopped,ServiceRuntimeState.Running),"cyclic transitive dependency refused");
+        backend.Services["DcomLaunch"].Configuration=Configuration("DcomLaunch",new string[0]);
+        int dependencyReads=0;
+        backend.Services["RpcSs"].BeforeObserve=()=>{
+            if(++dependencyReads==2)backend.Services["RpcSs"].Observation=Stopped();
+        };
+        Reject(()=>Apply(backend,store,stopped,ServiceRuntimeState.Running),"direct dependency rechecked after graph traversal");
+        backend.Services["RpcSs"].BeforeObserve=null;backend.Services["RpcSs"].Observation=Running(1);
 
         service.Observation=new ServiceRuntimeObservation{State=ServiceRuntimeState.Paused};
         Reject(()=>Apply(backend,store,service.Observation,ServiceRuntimeState.Running),"paused state refused");
@@ -173,7 +200,8 @@ internal static class ServiceRuntimeTests
         var startup=new StartupStore();
         Reject(()=>ServiceManager.ApplyCore(backend,startup,original,ServiceStartupMode.Automatic,name=>true),"runtime backup blocks startup-mode apply");
         startup.Record=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=original,Target=ServiceStartupMode.Automatic};
-        Reject(()=>ServiceManager.RestoreCore(backend,startup,startup.Record,name=>true),"runtime backup blocks startup-mode restoration");
+        Reject(()=>ServiceManager.RestoreCore(backend,startup,startup.Record,original,ServiceRestoreIntent.FinalizeOriginal,name=>true),
+            "runtime backup blocks startup-mode restoration");
         Check(service.ModeWrites==0,"startup interlock causes no configuration writes");
 
         store.FailSave=true;
@@ -196,6 +224,12 @@ internal static class ServiceRuntimeTests
         Restore(backend,store);
         store.AfterSave=null;
 
+        store.BeforeLoad=()=>{if(store.Record!=null)backend.Services["RpcSs"].Observation=Stopped();};
+        Reject(()=>Apply(backend,store,stopped,ServiceRuntimeState.Running),"dependency changed at startup journal readback blocks runtime control");
+        Check(store.Record!=null&&service.Transitions==0,"late journal dependency conflict retains intent without control");
+        store.BeforeLoad=null;backend.Services["RpcSs"].Observation=Running(1);
+        Restore(backend,store);
+
         bool startupAppeared=false;
         store.AfterSave=()=>startupAppeared=true;
         Reject(()=>ServiceRuntimeManager.ApplyCore(backend,store,name=>startupAppeared,original,stopped,ServiceRuntimeState.Running,TimeSpan.Zero),"startup interlock rechecked after backup");
@@ -205,7 +239,7 @@ internal static class ServiceRuntimeTests
 
         service.BeforeTransition=()=>Check(store.Record!=null&&store.Record.Configuration.Matches(original),"durable original runtime intent precedes control request");
         Apply(backend,store,stopped,ServiceRuntimeState.Running);
-        Check(Status(backend,store)=="Changed"&&store.Record.Original.State==ServiceRuntimeState.Stopped&&
+        Check(Status(backend,store)=="Changed"&&store.Record.Version==2&&store.Record.Original.State==ServiceRuntimeState.Stopped&&
             store.Record.VerifiedTarget.MatchesPreview(service.Observation),"start verified and process observation recorded");
         Reject(()=>Apply(backend,store,service.Observation,ServiceRuntimeState.Stopped),"existing runtime backup blocks another change");
         var verified=service.Observation;
@@ -217,8 +251,16 @@ internal static class ServiceRuntimeTests
         service.Observation=verified;
         int before=service.Transitions;
         startupAppeared=true;
-        Reject(()=>ServiceRuntimeManager.RestoreCore(backend,store,name=>startupAppeared,store.Record,TimeSpan.Zero),"startup backup blocks runtime rollback");
+        Reject(()=>ServiceRuntimeManager.RestoreCore(backend,store,name=>startupAppeared,store.Record,original,verified,
+            ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero),"startup backup blocks runtime rollback");
         Check(service.Transitions==before,"runtime interlock preserves current running service");
+        Reject(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,stopped,
+            ServiceRestoreIntent.FinalizeOriginal,TimeSpan.Zero),"finalize-only runtime approval cannot turn into a stop request");
+        Check(service.Transitions==before&&store.Record!=null,"changed finalize-only runtime preview preserves running service");
+        store.LoseRestoreIntent=true;
+        Reject(()=>Restore(backend,store),"runtime inverse intent readback required before control");
+        Check(service.Transitions==before&&!store.Record.RestorePending,"missing runtime inverse marker causes no process control");
+        store.LoseRestoreIntent=false;
         Restore(backend,store);
         Check(service.Observation.State==ServiceRuntimeState.Stopped&&store.Record==null,"start rolled back to stopped");
 
@@ -229,13 +271,21 @@ internal static class ServiceRuntimeTests
         Reject(()=>Restore(backend,store),"rollback never starts stopped prerequisites");
         Check(store.Record!=null&&service.Observation.State==ServiceRuntimeState.Stopped,"blocked restart retains recovery intent");
         backend.Services["RpcSs"].Observation=Running(1);
+        int journalReads=0;
+        store.BeforeLoad=()=>{if(++journalReads==2)backend.Services["RpcSs"].Observation=Stopped();};
+        before=service.Transitions;
+        Reject(()=>Restore(backend,store),"dependency changed at rollback journal readback blocks restart");
+        Check(service.Transitions==before&&store.Record!=null,"rollback journal race retains stopped service and backup");
+        store.BeforeLoad=null;backend.Services["RpcSs"].Observation=Running(1);
         Restore(backend,store);
         Check(store.Record==null&&service.Observation.State==ServiceRuntimeState.Running,"stopped service restarted for rollback");
 
         Apply(backend,store,service.Observation,ServiceRuntimeState.Stopped);
+        var approvedStopped=service.Observation;
         service.Observation=Running(700);
         before=service.Transitions;
-        Restore(backend,store);
+        ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,approvedStopped,
+            ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero);
         Check(service.Transitions==before&&store.Record==null,"natural return to original running state finalizes without touching new process");
 
         service.Observation=stopped;
@@ -317,6 +367,115 @@ internal static class ServiceRuntimeTests
         Reject(()=>Restore(backend,store),"restored configuration alone does not verify uncertain target");
         service.Observation=stopped;
         Restore(backend,store);
+
+        // Cancel before a journal, after its durable save, and after an
+        // accepted SCM request. The fake backend never runs a real service.
+        before=service.Transitions;
+        Cancelled(()=>ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,original,stopped,
+            ServiceRuntimeState.Running,TimeSpan.Zero,new CancellationToken(true)),"pre-cancelled runtime apply");
+        Check(store.Record==null&&service.Transitions==before,"pre-cancellation creates no runtime journal or control");
+        using(var cancellation=new CancellationTokenSource()){
+            backend.Services["RpcSs"].BeforeObserve=()=>cancellation.Cancel();
+            Cancelled(()=>ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,original,stopped,
+                ServiceRuntimeState.Running,TimeSpan.Zero,cancellation.Token),"cancel during dependency preflight");
+            backend.Services["RpcSs"].BeforeObserve=null;
+            Check(store.Record==null&&service.Transitions==before,"preflight cancellation creates no runtime journal or control");
+        }
+        using(var cancellation=new CancellationTokenSource()){
+            store.AfterSave=()=>cancellation.Cancel();
+            Cancelled(()=>ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,original,stopped,
+                ServiceRuntimeState.Running,TimeSpan.Zero,cancellation.Token),"cancel after durable forward intent");
+            store.AfterSave=null;
+            Check(store.Record!=null&&Status(backend,store)=="Original"&&service.Transitions==before,
+                "cancellation after forward intent precedes native control");
+            using(var finalizeCancellation=new CancellationTokenSource()){
+                int finalizeReads=0;
+                store.BeforeLoad=()=>{if(++finalizeReads==2)finalizeCancellation.Cancel();};
+                Cancelled(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,stopped,
+                    ServiceRestoreIntent.FinalizeOriginal,TimeSpan.Zero,finalizeCancellation.Token),
+                    "cancel during original-state finalization checks");
+                Check(store.Record!=null&&service.Transitions==before,"canceled finalization preserves backup without service control");
+                store.BeforeLoad=null;
+            }
+            Restore(backend,store);
+        }
+        using(var cancellation=new CancellationTokenSource()){
+            service.AfterTransition=()=>cancellation.Cancel();
+            Cancelled(()=>ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,original,stopped,
+                ServiceRuntimeState.Running,TimeSpan.Zero,cancellation.Token),"cancel after accepted start request");
+            service.AfterTransition=null;
+            Check(store.Record!=null&&store.Record.VerifiedTarget==null&&Status(backend,store)=="Unverified"&&service.Transitions==before+1,
+                "accepted canceled runtime start retains unverified original intent");
+            Reject(()=>Restore(backend,store),"canceled accepted start cannot cause an unverified reverse");
+            service.Observation=stopped;Restore(backend,store);
+        }
+        using(var cancellation=new CancellationTokenSource()){
+            service.TransitionResult=new ServiceRuntimeObservation{State=ServiceRuntimeState.StartPending};
+            service.BeforeObserve=()=>{if(service.Observation.State==ServiceRuntimeState.StartPending)cancellation.Cancel();};
+            Cancelled(()=>ServiceRuntimeManager.ApplyCore(backend,store,NoStartup,original,stopped,
+                ServiceRuntimeState.Running,TimeSpan.FromSeconds(2),cancellation.Token),"cancel during pending start wait");
+            service.BeforeObserve=null;service.TransitionResult=null;
+            Check(Status(backend,store)=="Pending","canceled pending state remains journaled");
+            service.Observation=Running(760);
+            Check(Status(backend,store)=="Unverified","settled canceled start remains unverified");
+            Reject(()=>Restore(backend,store),"settled canceled start cannot receive another control");
+            service.Observation=stopped;Restore(backend,store);
+        }
+
+        Apply(backend,store,stopped,ServiceRuntimeState.Running);
+        var approvedRunning=service.Observation;before=service.Transitions;
+        Cancelled(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,approvedRunning,
+            ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero,new CancellationToken(true)),"cancel before reverse intent");
+        Check(!store.Record.RestorePending&&service.Transitions==before,"pre-canceled reverse preserves verified forward intent");
+        using(var cancellation=new CancellationTokenSource()){
+            store.AfterBeginRestore=()=>cancellation.Cancel();
+            Cancelled(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,approvedRunning,
+                ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero,cancellation.Token),"cancel after durable reverse intent before control");
+            store.AfterBeginRestore=null;
+            Check(store.Record.RestorePending&&Status(backend,store)=="Unverified"&&service.Transitions==before,
+                "reverse cancellation after journal intent leaves current target untouched");
+            Reject(()=>Restore(backend,store),"pending inverse journal blocks repeated reverse");
+            service.Observation=stopped;Restore(backend,store);
+        }
+        Apply(backend,store,stopped,ServiceRuntimeState.Running);
+        approvedRunning=service.Observation;before=service.Transitions;
+        using(var cancellation=new CancellationTokenSource()){
+            service.TransitionResult=new ServiceRuntimeObservation{State=ServiceRuntimeState.StopPending};
+            service.AfterTransition=()=>cancellation.Cancel();
+            Cancelled(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,store.Record,original,approvedRunning,
+                ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero,cancellation.Token),"cancel after accepted reverse control");
+            service.AfterTransition=null;service.TransitionResult=null;
+            Check(store.Record.RestorePending&&Status(backend,store)=="Pending"&&service.Transitions==before+1,
+                "canceled inverse request retains durable pending marker");
+            service.Observation=approvedRunning;
+            Check(Status(backend,store)=="Unverified","return to verified forward target does not clear uncertain reverse intent");
+            Reject(()=>Restore(backend,store),"canceled inverse cannot issue another stop against reverted target");
+            service.Observation=stopped;
+            before=service.Transitions;
+            Restore(backend,store);
+            Check(store.Record==null&&service.Transitions==before,"observed original finalizes canceled inverse without a second control");
+        }
+
+        service.Observation=Running(950);
+        Apply(backend,store,service.Observation,ServiceRuntimeState.Stopped);
+        store.FailRemove=true;
+        Reject(()=>Restore(backend,store),"inverse cleanup failure retains runtime reverse marker");
+        Check(store.Record.RestorePending&&Status(backend,store)=="Original","inverse original can be finalized after journal failure");
+        service.Observation=stopped;
+        Check(Status(backend,store)=="Unverified","external stopped target after failed inverse finalization is unverified");
+        before=service.Transitions;
+        Reject(()=>Restore(backend,store),"external target cannot repeat inverse after finalization failure");
+        Check(service.Transitions==before,"ambiguous inverse blocks additional process control");
+        service.Observation=Running(951);store.FailRemove=false;Restore(backend,store);
+
+        service.Observation=Running(960);
+        store.Record=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=original,
+            Original=stopped,Target=ServiceRuntimeState.Running,VerifiedTarget=service.Observation};
+        Check(Status(backend,store)=="Changed","legacy verified runtime v1 target remains reviewable");
+        store.AfterBeginRestore=()=>Check(store.Record.Version==2&&store.Record.RestorePending,"legacy runtime reverse is durably promoted to v2");
+        Restore(backend,store);
+        store.AfterBeginRestore=null;
+        Check(store.Record==null&&service.Observation.State==ServiceRuntimeState.Stopped,"legacy verified runtime backup can be restored");
 
         // Native read-only SCM probe. No runtime control rights are requested.
         using(var native=new NativeServiceBackend().OpenRuntime("EventLog",false)){

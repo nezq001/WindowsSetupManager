@@ -34,9 +34,39 @@ namespace Wsm
         public bool IsLimited { get; internal set; }
         public long TotalBytes { get; internal set; }
         public long FreeBytes { get; internal set; }
+        public long BackupFreeBytes { get; internal set; }
+        public StorageCleanupDestination Destination { get; internal set; }
         public string BackupDirectory { get; internal set; }
         internal string Scope;
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows) { candidates = rows; }
+    }
+    public sealed class StorageCleanupDestination
+    {
+        internal readonly FileSystemCheckSnapshot Snapshot;
+        internal StorageCleanupDestination(FileSystemCheckSnapshot snapshot, string directory, long free)
+        {
+            Snapshot = new FileSystemCheckSnapshot { Root = snapshot.Root, Kind = snapshot.Kind, FileSystem = snapshot.FileSystem,
+                VolumeId = snapshot.VolumeId, SerialNumber = snapshot.SerialNumber, CapacityBytes = snapshot.CapacityBytes,
+                DeviceMapping = snapshot.DeviceMapping };
+            BackupDirectory = directory;
+            FreeBytes = free;
+        }
+        public string Root { get { return Snapshot.Root; } }
+        public Guid VolumeId { get { return Snapshot.VolumeId; } }
+        public uint SerialNumber { get { return Snapshot.SerialNumber; } }
+        public string BackupDirectory { get; private set; }
+        public long FreeBytes { get; private set; }
+    }
+    // The scoped test backend substitutes volume discovery and native paths only.
+    // File data, identity, ACL, locking and journal operations remain real.
+    internal sealed class CleanupDestinationAccess
+    {
+        internal Func<string[]> Roots;
+        internal Func<string, FileSystemCheckSnapshot> ReadVolume;
+        internal Func<string, string> DirectoryFor;
+        internal Func<FileSystemCheckSnapshot, string, string> NativePath;
+        internal Action<SafeFileHandle, FileSystemCheckSnapshot, string> VerifyVolume;
+        internal Func<string, long> FreeBytes;
     }
     public sealed class StorageCleanupScanProgress
     {
@@ -50,7 +80,7 @@ namespace Wsm
     }
     public sealed class StorageCleanupHistoryItem
     {
-        public StorageCleanupHistoryItem() { FreeBytesBefore = -1; FreeBytesAfter = -1; }
+        public StorageCleanupHistoryItem() { FreeBytesBefore = -1; FreeBytesAfter = -1; BackupFreeBytesBefore = -1; BackupFreeBytesAfter = -1; }
         public string SessionId { get; set; }
         public string ItemId { get; set; }
         public string Path { get; set; }
@@ -68,10 +98,18 @@ namespace Wsm
         public long ArchiveReleasedBytes { get; set; }
         public long FreeBytesBefore { get; set; }
         public long FreeBytesAfter { get; set; }
+        public long BackupFreeBytesBefore { get; set; }
+        public long BackupFreeBytesAfter { get; set; }
+        public Guid? ArchiveVolumeId { get; set; }
+        public uint? ArchiveVolumeSerial { get; set; }
+        public bool ArchiveVolumeUnavailable { get; set; }
         public string Hash { get; set; }
         public string BackupHash { get; set; }
         public CleanupFileIdentity Identity { get; set; }
         internal ReleaseEvidence Review;
+        internal string NativeBackupPath;
+        internal FileSystemCheckSnapshot ArchiveVolume;
+        internal CleanupDestinationAccess DestinationAccess;
     }
     internal sealed class ReleaseEvidence
     {
@@ -89,6 +127,14 @@ namespace Wsm
                 Archive != null && Archive.Matches(other.Archive) && Archive.SecurityDescriptor == other.Archive.SecurityDescriptor;
         }
     }
+    internal sealed class ExternalPreparation
+    {
+        public string ItemId { get; set; }
+        public string SessionId { get; set; }
+        public Guid VolumeId { get; set; }
+        public uint SerialNumber { get; set; }
+        public DateTime CreatedUtc { get; set; }
+    }
     public sealed class StorageCleanupResult
     {
         public string SessionId { get; internal set; }
@@ -97,6 +143,10 @@ namespace Wsm
         public long BackupBytes { get; internal set; }
         public long FreeBytesBefore { get; internal set; }
         public long FreeBytesAfter { get; internal set; }
+        public long BackupFreeBytesBefore { get; internal set; }
+        public long BackupFreeBytesAfter { get; internal set; }
+        public bool UsesSeparateVolume { get; internal set; }
+        public string DestinationRoot { get; internal set; }
         public bool IsCancelled { get; internal set; }
         public int SelectedCount { get; internal set; }
     }
@@ -120,12 +170,21 @@ namespace Wsm
         private const int AgeDays = 14, MaxFiles = 2000, MaxVisited = 20000;
         private const long MaxFileBytes = 128L * 1024 * 1024, MaxBytes = 1024L * 1024 * 1024;
         private const long WorkspaceReserve = 32L * 1024 * 1024, WorkspaceFixedOverhead = 1024L * 1024;
+        public const long ExternalJournalWorkspaceBytes = 4L * 1024 * 1024;
         private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000;
         private const uint Attributes = 0x80, ShareRead = 1, ShareWrite = 2;
         private const uint OpenExisting = 3, CreateNew = 1, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
         private const uint DirectoryAttribute = 0x10, ReparseAttribute = 0x400;
         private const uint AllowedFileAttributes = 0x80 | 0x20 | 0x100;
         private static readonly object MutationLock = new object();
+        private static readonly CleanupDestinationAccess LocalAccess = new CleanupDestinationAccess {
+            Roots = () => DriveInfo.GetDrives().Select(d => d.Name).ToArray(),
+            ReadVolume = FileSystemCheck.ReadVolumeIdentity,
+            DirectoryFor = root => Path.Combine(root, "Winquora-Cleanup-" + CurrentSid()),
+            NativePath = VolumeNativePath,
+            VerifyVolume = VerifyVolumeHandle,
+            FreeBytes = FreeBytes
+        };
         private static string LocalDirectory { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         public static string BackupDirectory { get { return BackupRoot(LocalDirectory); } }
         public static bool CanMutate
@@ -137,6 +196,9 @@ namespace Wsm
         public static StorageCleanupPreview Preview(CancellationToken cancel) { return Preview(LocalDirectory, cancel); }
         public static StorageCleanupPreview Preview(CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress)
         { return Preview(LocalDirectory, cancel, progress); }
+        public static StorageCleanupPreview Preview(CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress, StorageCleanupDestination destination)
+        { return Preview(LocalDirectory, cancel, progress, destination, LocalAccess); }
+        public static StorageCleanupDestination[] BackupDestinations() { return BackupDestinations(LocalDirectory, LocalAccess); }
         public static StorageCleanupResult Apply(StorageCleanupPreview preview, IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel)
         { RequireNormalUser(); return Apply(LocalDirectory, preview, selected, cancel); }
         public static StorageCleanupHistoryItem[] History() { return History(LocalDirectory); }
@@ -150,7 +212,12 @@ namespace Wsm
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel)
         { return Preview(scope, cancel, null); }
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress)
+        { return Preview(scope, cancel, progress, null, LocalAccess); }
+        internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            StorageCleanupDestination destination, CleanupDestinationAccess access)
         {
+            cancel.ThrowIfCancellationRequested();
+            if (destination != null) ValidateDestination(scope, destination, access);
             var rows = new List<StorageCleanupCandidate>();
             int visited = 0, skipped = 0;
             long total = 0;
@@ -233,9 +300,137 @@ namespace Wsm
                 }
             }
             cancel.ThrowIfCancellationRequested();
+            if (destination != null) ValidateDestination(scope, destination, access);
+            long free = access.FreeBytes(scope);
             report(lastCategory, true, true);
-            return new StorageCleanupPreview(rows.ToArray()) { Scope = scope, BackupDirectory = BackupRoot(scope),
-                IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = visited, FreeBytes = FreeBytes(scope) };
+            return new StorageCleanupPreview(rows.ToArray()) { Scope = scope, Destination = destination,
+                BackupDirectory = destination == null ? BackupRoot(scope) : destination.BackupDirectory,
+                IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = visited, FreeBytes = free,
+                BackupFreeBytes = destination == null ? free : ObservedDestinationFree(destination.Snapshot, access) };
+        }
+        private static string CurrentSid()
+        { using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value; }
+        private static bool EligibleBackupVolume(FileSystemCheckSnapshot volume)
+        {
+            try
+            {
+                return volume != null && volume.Kind == DriveType.Fixed && volume.VolumeId != Guid.Empty &&
+                    volume.CapacityBytes > 0 && String.Equals(volume.FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase) &&
+                    volume.Root == FileSystemCheck.CanonicalRoot(volume.Root);
+            }
+            catch (ArgumentException) { return false; }
+        }
+        private static FileSystemCheckSnapshot[] AvailableVolumes(CleanupDestinationAccess access, CancellationToken cancel = default(CancellationToken))
+        {
+            var volumes = new List<FileSystemCheckSnapshot>();
+            cancel.ThrowIfCancellationRequested();
+            foreach (string root in access.Roots().Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                cancel.ThrowIfCancellationRequested();
+                try
+                {
+                    var volume = access.ReadVolume(root);
+                    if (EligibleBackupVolume(volume) && String.Equals(volume.Root, root, StringComparison.OrdinalIgnoreCase))
+                        volumes.Add(volume);
+                }
+                catch (Exception e) { if (!Expected(e)) throw; }
+            }
+            cancel.ThrowIfCancellationRequested();
+            return volumes.ToArray();
+        }
+        internal static StorageCleanupDestination[] BackupDestinations(string scope, CleanupDestinationAccess access)
+        {
+            try
+            {
+                var source = access.ReadVolume(Path.GetPathRoot(scope));
+                if (!EligibleBackupVolume(source)) return new StorageCleanupDestination[0];
+                return AvailableVolumes(access).Where(v => v.VolumeId != source.VolumeId)
+                    .GroupBy(v => v.VolumeId).Where(g => g.Count() == 1).Select(g => g.Single())
+                    .OrderBy(v => v.Root).Select(v => new StorageCleanupDestination(v, access.DirectoryFor(v.Root), access.FreeBytes(v.Root))).ToArray();
+            }
+            catch (Exception e)
+            {
+                if (!Expected(e)) throw;
+                return new StorageCleanupDestination[0];
+            }
+        }
+        private static FileSystemCheckSnapshot ValidateDestination(string scope, StorageCleanupDestination destination, CleanupDestinationAccess access)
+        {
+            try
+            {
+                var source = access.ReadVolume(Path.GetPathRoot(scope));
+                var current = access.ReadVolume(destination.Root);
+                if (!EligibleBackupVolume(source) || !EligibleBackupVolume(current) || source.VolumeId == current.VolumeId ||
+                    !destination.Snapshot.Matches(current) || destination.BackupDirectory != access.DirectoryFor(current.Root))
+                    throw new IOException("Volume identity or selected drive letter changed.");
+                return current;
+            }
+            catch (Exception e)
+            {
+                if (!Expected(e)) throw;
+                throw new InvalidOperationException("Backup destination is unavailable or has changed. Refresh the destination list.", e);
+            }
+        }
+        internal static FileSystemCheckSnapshot ResolveArchiveVolume(Guid volumeId, uint serial, IEnumerable<FileSystemCheckSnapshot> volumes)
+        {
+            var matching = volumes.Where(v => EligibleBackupVolume(v) && v.VolumeId == volumeId && v.SerialNumber == serial).ToArray();
+            return matching.Length == 1 ? matching[0] : null;
+        }
+        private static void SetArchiveLocation(string scope, StorageCleanupHistoryItem item, FileSystemCheckSnapshot volume,
+            CleanupDestinationAccess access)
+        {
+            item.DestinationAccess = access;
+            item.ArchiveVolume = volume;
+            item.ArchiveVolumeUnavailable = item.ArchiveVolumeId.HasValue && volume == null;
+            item.BackupPath = item.ArchiveVolumeUnavailable ? null : volume == null ? ArchivePath(scope, item) :
+                Path.Combine(access.DirectoryFor(volume.Root), item.ItemId + ".gz");
+            item.NativeBackupPath = item.BackupPath == null || volume == null ? item.BackupPath : access.NativePath(volume, item.BackupPath);
+        }
+        private static void EnsureCurrentArchiveVolume(StorageCleanupHistoryItem item)
+        {
+            if (item.ArchiveVolumeId.HasValue && (item.ArchiveVolume == null ||
+                !item.ArchiveVolume.Matches(item.DestinationAccess.ReadVolume(item.ArchiveVolume.Root))))
+                throw new IOException("Backup volume mapping changed or is unavailable.");
+        }
+        private static long ObservedDestinationFree(FileSystemCheckSnapshot volume, CleanupDestinationAccess access)
+        {
+            try
+            {
+                if (volume == null || !volume.Matches(access.ReadVolume(volume.Root))) return -1;
+                long bytes = access.FreeBytes(volume.Root);
+                return volume.Matches(access.ReadVolume(volume.Root)) ? bytes : -1;
+            }
+            catch (Exception e) { if (!Expected(e)) throw; return -1; }
+        }
+        private static string VolumeNativePath(FileSystemCheckSnapshot volume, string path)
+        {
+            if (!String.Equals(Path.GetPathRoot(path), volume.Root, StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase) ||
+                path.Substring(volume.Root.Length).IndexOf(':') >= 0)
+                throw new IOException("Backup path does not identify the selected volume.");
+            return @"\\?\Volume{" + volume.VolumeId.ToString("D") + @"}\" + path.Substring(volume.Root.Length);
+        }
+        private static CleanupFileIdentity InspectArchive(StorageCleanupHistoryItem item, SafeFileHandle handle)
+        {
+            var identity = Inspect(handle, item.BackupPath);
+            if (item.ArchiveVolumeId.HasValue)
+            {
+                EnsureCurrentArchiveVolume(item);
+                item.DestinationAccess.VerifyVolume(handle, item.ArchiveVolume, item.BackupPath);
+            }
+            return identity;
+        }
+        private static bool ArchivePathPresent(StorageCleanupHistoryItem item)
+        {
+            if (!item.ArchiveVolumeId.HasValue) return PathPresent(item.BackupPath);
+            EnsureCurrentArchiveVolume(item);
+            uint attributes = NativeFileAttributes(item.NativeBackupPath);
+            if (attributes != UInt32.MaxValue) return true;
+            int error = Marshal.GetLastWin32Error();
+            if (error == 2) return false;
+            // Missing path/volume is different from a missing archive on a
+            // verified connected volume whose private root is held open.
+            throw new Win32Exception(error);
         }
         // Items are backed up one at a time. Include conservative gzip growth,
         // filesystem/journal bookkeeping and a reserve for other disk users.
@@ -262,29 +457,45 @@ namespace Wsm
         { return Apply(scope, preview, selected, cancel, FreeBytes); }
         internal static StorageCleanupResult Apply(string scope, StorageCleanupPreview preview,
             IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel, Func<string, long> availableSpace)
+        { return Apply(scope, preview, selected, cancel, availableSpace, LocalAccess); }
+        internal static StorageCleanupResult Apply(string scope, StorageCleanupPreview preview,
+            IEnumerable<StorageCleanupCandidate> selected, CancellationToken cancel, Func<string, long> availableSpace, CleanupDestinationAccess access)
         {
             if (preview == null || selected == null || !String.Equals(scope, preview.Scope, StringComparison.Ordinal))
                 throw new InvalidOperationException("A current cleanup preview is required.");
             var approved = new HashSet<StorageCleanupCandidate>(preview.Candidates);
             var selection = selected.Distinct().ToArray();
             if (selection.Any(x => x == null || !approved.Contains(x))) throw new InvalidOperationException("Unknown preview selection.");
-            var result = new StorageCleanupResult { SessionId = Guid.NewGuid().ToString("N"), FreeBytesBefore = FreeBytes(scope) };
+            var destination = preview.Destination;
+            var volume = destination == null ? null : ValidateDestination(scope, destination, access);
+            var result = new StorageCleanupResult { SessionId = Guid.NewGuid().ToString("N"), FreeBytesBefore = access.FreeBytes(scope),
+                UsesSeparateVolume = volume != null, DestinationRoot = volume == null ? Path.GetPathRoot(scope) : volume.Root };
+            result.BackupFreeBytesBefore = volume == null ? result.FreeBytesBefore : ObservedDestinationFree(volume, access);
             var items = new List<StorageCleanupHistoryItem>();
             lock (MutationLock)
             using (var processLock = new ProcessGuard())
             {
                 if (selection.Length > 0 && !cancel.IsCancellationRequested)
                 {
-                    EnsureBackupRoot(scope);
-                    using (var guard = new DirectoryGuard(BackupRoot(scope)))
+                    if (destination != null) volume = ValidateDestination(scope, destination, access);
+                    bool localSpace = volume == null || availableSpace(BackupRoot(scope)) >= ExternalJournalWorkspaceBytes;
+                    if (localSpace)
+                    {
+                        EnsureBackupRoot(scope);
+                        if (volume != null) EnsureExternalRoot(destination, volume, access);
+                    }
+                    using (var guard = localSpace ? new DirectoryGuard(BackupRoot(scope)) : null)
+                    using (var external = localSpace && volume != null ? new ExternalDirectoryGuard(volume, destination.BackupDirectory, access) : null)
                     foreach (var candidate in selection)
                     {
                         if (cancel.IsCancellationRequested) break;
                         var item = new StorageCleanupHistoryItem { SessionId = result.SessionId, ItemId = Guid.NewGuid().ToString("N"),
                             Path = candidate.Path, Category = candidate.Category, SizeBytes = candidate.SizeBytes, CreatedUtc = DateTime.UtcNow,
                             Identity = candidate.Identity, Hash = candidate.Hash, State = "Skipped" };
-                        item.BackupPath = ArchivePath(scope, item);
-                        RemoveOne(scope, item, cancel, availableSpace);
+                        if (volume != null) { item.ArchiveVolumeId = volume.VolumeId; item.ArchiveVolumeSerial = volume.SerialNumber; }
+                        SetArchiveLocation(scope, item, volume, access);
+                        if (!localSpace) item.Message = "Insufficient or unavailable local journal workspace.";
+                        else RemoveOne(scope, item, cancel, availableSpace);
                         items.Add(item);
                     }
                 }
@@ -292,7 +503,8 @@ namespace Wsm
             result.Items = items.ToArray();
             result.BackupBytes = items.Sum(i => i.BackupBytes);
             result.RemovedBytes = items.Where(i => i.State == "Removed").Sum(i => i.SizeBytes);
-            result.FreeBytesAfter = FreeBytes(scope);
+            result.FreeBytesAfter = access.FreeBytes(scope);
+            result.BackupFreeBytesAfter = volume == null ? result.FreeBytesAfter : ObservedDestinationFree(volume, access);
             result.IsCancelled = cancel.IsCancellationRequested;
             result.SelectedCount = selection.Length;
             return result;
@@ -312,23 +524,37 @@ namespace Wsm
                         if (HashStream(source, item.SizeBytes, cancel) != item.Hash)
                             throw new IOException("File content changed after preview.");
                         source.Position = 0;
-                        if (!HasWorkspace(availableSpace(BackupRoot(scope)), item.SizeBytes))
+                        if (!HasWorkspace(availableSpace(item.ArchiveVolume == null ? BackupRoot(scope) : item.ArchiveVolume.Root), item.SizeBytes))
                             throw new IOException("Insufficient or unavailable backup-volume free space. Required workspace: " +
                                 WorkspaceBytes(item.SizeBytes).ToString() + " bytes.");
                         cancel.ThrowIfCancellationRequested();
-                        using (var archiveHandle = OpenNative(item.BackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
+                        if (item.ArchiveVolume != null)
+                        {
+                            EnsureCurrentArchiveVolume(item);
+                            if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
+                                throw new IOException("Insufficient or unavailable local journal workspace.");
+                        }
+                        using (var preparation = item.ArchiveVolume == null ? null : WritePreparation(scope, item))
+                        using (var archiveHandle = OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse))
                         using (var archive = new FileStream(archiveHandle, FileAccess.ReadWrite))
                         {
                             try
                             {
+                                if (item.ArchiveVolume != null)
+                                {
+                                    VerifyPath(archiveHandle, item.BackupPath);
+                                    item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
+                                    PrivateFileSecurity(archive);
+                                }
                                 using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
                                     CopyChecked(source, gzip, item.SizeBytes, cancel);
                                 archive.Flush(true);
                                 item.BackupBytes = archive.Length;
                                 // The archive and journal reside on the source volume. Skip when even
                                 // the compressed payload plus conservative bookkeeping would cost more.
-                                if (item.BackupBytes + 4096 >= item.SizeBytes) throw new IOException("Compressed backup would not save storage.");
-                                Inspect(archiveHandle, item.BackupPath);
+                                if (item.ArchiveVolume == null && item.BackupBytes + 4096 >= item.SizeBytes)
+                                    throw new IOException("Compressed backup would not save storage.");
+                                InspectArchive(item, archiveHandle);
                                 archive.Position = 0;
                                 using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
                                     if (HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
@@ -338,6 +564,12 @@ namespace Wsm
                                 PrivateFileSecurity(archive);
                                 if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                     throw new IOException("File changed after preview.");
+                                if (item.ArchiveVolume != null)
+                                {
+                                    EnsureCurrentArchiveVolume(item);
+                                    if (availableSpace(BackupRoot(scope)) < ExternalJournalWorkspaceBytes)
+                                        throw new IOException("Insufficient or unavailable local journal workspace.");
+                                }
                                 item.State = "BackupReady";
                                 item.CanRestore = true;
                                 using (var journal = WriteJournal(scope, item))
@@ -347,6 +579,8 @@ namespace Wsm
                                     cancel.ThrowIfCancellationRequested();
                                     if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                         throw new IOException("File changed after backup.");
+                                    EnsureCurrentArchiveVolume(item);
+                                    InspectArchive(item, archiveHandle);
                                     MarkDelete(handle);
                                     // Hold both verified backup and durable journal open until the source handle closes.
                                     source.Dispose();
@@ -375,6 +609,8 @@ namespace Wsm
         internal static StorageCleanupHistoryItem[] History(string scope)
         { return History(scope, CancellationToken.None); }
         internal static StorageCleanupHistoryItem[] History(string scope, CancellationToken cancel)
+        { return History(scope, cancel, LocalAccess); }
+        internal static StorageCleanupHistoryItem[] History(string scope, CancellationToken cancel, CleanupDestinationAccess access)
         {
             cancel.ThrowIfCancellationRequested();
             string root = BackupRoot(scope);
@@ -401,6 +637,7 @@ namespace Wsm
                         VerifyPrivateBackup(scope);
                         var items = new List<StorageCleanupHistoryItem>();
                         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var volumes = new Lazy<FileSystemCheckSnapshot[]>(() => AvailableVolumes(access, cancel));
                         cancel.ThrowIfCancellationRequested();
                         foreach (string path in Directory.EnumerateFileSystemEntries(root, "*.json"))
                         {
@@ -410,7 +647,7 @@ namespace Wsm
                                 !ValidId(id) || !known.Add(id)) continue;
                             try
                             {
-                                var item = ReadJournal(scope, path);
+                                var item = ReadJournal(scope, path, access, () => volumes.Value);
                                 Reconcile(scope, item, cancel);
                                 items.Add(item);
                             }
@@ -418,6 +655,38 @@ namespace Wsm
                             {
                                 if (!Expected(e) && !(e is FormatException) && !(e is OverflowException) && !(e is InvalidCastException)) throw;
                                 cancel.ThrowIfCancellationRequested();
+                                // A local external preparation can locate an
+                                // archive even when the later ready journal is corrupt.
+                                string preparationPath = Path.Combine(root, id + ".prepare");
+                                StorageCleanupHistoryItem unavailable = null;
+                                try
+                                {
+                                    if (PathPresent(preparationPath))
+                                    {
+                                        unavailable = PreparationHistory(scope, id, preparationPath, access, () => volumes.Value);
+                                        unavailable.Path = path;
+                                        unavailable.Message = "Completed journal is unreadable. External preparation identifies only the archive location.";
+                                    }
+                                }
+                                catch (Exception preparationError)
+                                {
+                                    if (!Expected(preparationError) && !(preparationError is FormatException) &&
+                                        !(preparationError is OverflowException) && !(preparationError is InvalidCastException)) throw;
+                                }
+                                items.Add(unavailable ?? UnavailableHistoryItem(scope, id, path));
+                            }
+                        }
+                        cancel.ThrowIfCancellationRequested();
+                        foreach (string path in Directory.EnumerateFileSystemEntries(root, "*.prepare"))
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            string id = Path.GetFileNameWithoutExtension(path);
+                            if (!String.Equals(Path.GetExtension(path), ".prepare", StringComparison.OrdinalIgnoreCase) ||
+                                !ValidId(id) || !known.Add(id)) continue;
+                            try { items.Add(PreparationHistory(scope, id, path, access, () => volumes.Value)); }
+                            catch (Exception e)
+                            {
+                                if (!Expected(e) && !(e is FormatException) && !(e is OverflowException) && !(e is InvalidCastException)) throw;
                                 items.Add(UnavailableHistoryItem(scope, id, path));
                             }
                         }
@@ -438,6 +707,45 @@ namespace Wsm
                 }
             }
             finally { Monitor.Exit(MutationLock); }
+        }
+        private static StorageCleanupHistoryItem PreparationHistory(string scope, string id, string path,
+            CleanupDestinationAccess access, Func<FileSystemCheckSnapshot[]> volumes)
+        {
+            var preparation = new JavaScriptSerializer().Deserialize<ExternalPreparation>(ReadPrivateRecord(path));
+            if (preparation == null || !String.Equals(id, preparation.ItemId, StringComparison.OrdinalIgnoreCase) ||
+                !ValidId(preparation.SessionId) || preparation.VolumeId == Guid.Empty)
+                throw new IOException("Invalid external backup preparation.");
+            var item = new StorageCleanupHistoryItem { ItemId = id, SessionId = preparation.SessionId, Category = "Unknown",
+                Path = path, CreatedUtc = preparation.CreatedUtc, ArchiveVolumeId = preparation.VolumeId,
+                ArchiveVolumeSerial = preparation.SerialNumber, State = "Uncertain",
+                Message = "External archive preparation has no completed journal. Original path cannot be verified." };
+            SetArchiveLocation(scope, item, ResolveArchiveVolume(preparation.VolumeId, preparation.SerialNumber, volumes()), access);
+            try
+            {
+                using (var guard = OpenArchiveGuard(item))
+                {
+                    item.ArchivePresent = ArchivePathPresent(item);
+                    if (!item.ArchivePresent) item.State = "BackupUnavailable";
+                    else
+                    {
+                        using (var handle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
+                        using (var stream = new FileStream(handle, FileAccess.Read))
+                        {
+                            item.BackupBytes = InspectArchive(item, handle).Size;
+                            PrivateFileSecurity(stream);
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                if (!Expected(e)) throw;
+                item.State = "BackupUnavailable";
+                item.ArchiveVolumeUnavailable = true;
+                item.BackupPath = null;
+                item.NativeBackupPath = null;
+            }
+            return item;
         }
         private static StorageCleanupHistoryItem UnavailableHistoryItem(string scope, string id, string journal)
         {
@@ -486,6 +794,8 @@ namespace Wsm
             return item;
         }
         internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested)
+        { return Restore(scope, requested, LocalAccess); }
+        internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested, CleanupDestinationAccess access)
         {
             if (requested == null || !ValidId(requested.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
             lock (MutationLock)
@@ -493,13 +803,16 @@ namespace Wsm
             using (var backups = new DirectoryGuard(BackupRoot(scope)))
             {
                 VerifyPrivateBackup(scope);
-                var item = ReadJournal(scope, JournalPath(scope, requested));
-                if (!ReviewedJournalMatches(item, requested))
+                var item = ReadJournal(scope, JournalPath(scope, requested), access);
+                if (!ReviewedJournalMatches(item, requested) &&
+                    !(item.ArchiveVolumeUnavailable && ReviewedJournalIdentityMatches(item, requested)))
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
                 Reconcile(scope, item);
                 if (!item.CanRestore) return item;
                 try
                 {
+                  using (var archiveGuard = OpenArchiveGuard(item))
+                  {
                     VerifyArchive(item, CancellationToken.None);
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     {
@@ -525,6 +838,7 @@ namespace Wsm
                                     if (HashStream(output, item.SizeBytes, CancellationToken.None) != item.Hash)
                                         throw new IOException("Restored content did not match the backup.");
                                     SetOriginalMetadata(handle, item.Identity);
+                                    EnsureCurrentArchiveVolume(item);
                                     Rename(handle, item.Path);
                                     VerifyPath(handle, item.Path);
                                 }
@@ -537,6 +851,7 @@ namespace Wsm
                     item.CanRestore = false;
                     WriteMarker(scope, item, "restored");
                     Reconcile(scope, item);
+                  }
                 }
                 catch (Exception e)
                 {
@@ -558,12 +873,23 @@ namespace Wsm
             item.CanReleaseBackup = false;
             item.ArchiveReleasedBytes = 0;
             item.Review = null;
+            IDisposable archiveGuard;
+            try { archiveGuard = OpenArchiveGuard(item); }
+            catch (Exception e)
+            {
+                if (!Expected(e) || !item.ArchiveVolumeId.HasValue) throw;
+                ExternalUnavailable(scope, item);
+                cancel.ThrowIfCancellationRequested();
+                return;
+            }
+            using (archiveGuard)
             try
             {
-                item.ArchivePresent = PathPresent(item.BackupPath);
+                item.ArchivePresent = ArchivePathPresent(item);
                 if (MarkerExists(scope, item, "restored"))
                 {
                     ReconcileRestored(scope, item);
+                    if (!ArchiveVolumeCurrent(item)) ExternalUnavailable(scope, item);
                     cancel.ThrowIfCancellationRequested();
                     return;
                 }
@@ -590,14 +916,37 @@ namespace Wsm
             catch (Exception e)
             {
                 if (!Expected(e)) throw;
-                item.State = "Conflict"; item.Message = e.Message;
+                if (!ArchiveVolumeCurrent(item)) ExternalUnavailable(scope, item);
+                else { item.State = "Conflict"; item.Message = e.Message; }
             }
             cancel.ThrowIfCancellationRequested();
         }
+        private static bool ArchiveVolumeCurrent(StorageCleanupHistoryItem item)
+        {
+            try { EnsureCurrentArchiveVolume(item); return true; }
+            catch (Exception e) { if (!Expected(e)) throw; return false; }
+        }
+        private static void ExternalUnavailable(string scope, StorageCleanupHistoryItem item)
+        {
+            item.ArchiveVolumeUnavailable = true;
+            item.BackupPath = null;
+            item.NativeBackupPath = null;
+            item.ArchivePresent = false;
+            item.CanRestore = false;
+            item.CanReviewRelease = false;
+            item.CanReleaseBackup = false;
+            item.Review = null;
+            bool released = MarkerExists(scope, item, "restored") && MarkerExists(scope, item, "released");
+            item.State = released ? "Released" : "BackupUnavailable";
+            item.Message = released ? "Completed release recorded. Backup volume is unavailable." : "Backup volume or its private directory is unavailable.";
+        }
         private static bool ReviewedJournalMatches(StorageCleanupHistoryItem item, StorageCleanupHistoryItem reviewed)
+        { return item.BackupPath == reviewed.BackupPath && ReviewedJournalIdentityMatches(item, reviewed); }
+        private static bool ReviewedJournalIdentityMatches(StorageCleanupHistoryItem item, StorageCleanupHistoryItem reviewed)
         {
             return item.SessionId == reviewed.SessionId && item.Path == reviewed.Path &&
-                item.Category == reviewed.Category && item.BackupPath == reviewed.BackupPath &&
+                item.Category == reviewed.Category &&
+                item.ArchiveVolumeId == reviewed.ArchiveVolumeId && item.ArchiveVolumeSerial == reviewed.ArchiveVolumeSerial &&
                 item.Hash == reviewed.Hash && item.BackupHash == reviewed.BackupHash && item.SizeBytes == reviewed.SizeBytes &&
                 item.BackupBytes == reviewed.BackupBytes && item.Identity.Matches(reviewed.Identity) &&
                 item.Identity.SecurityDescriptor == reviewed.Identity.SecurityDescriptor;
@@ -624,7 +973,7 @@ namespace Wsm
                     return;
                 }
                 item.State = "BackupUnavailable";
-                using (var archiveHandle = OpenOrdinary(item.BackupPath, Read, ShareRead))
+                using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
                 using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                 {
                     var archiveIdentity = ReleaseArchiveIdentity(item, archiveHandle, archive);
@@ -651,6 +1000,8 @@ namespace Wsm
             }
         }
         internal static StorageCleanupHistoryItem ReviewRestoredBackup(string scope, StorageCleanupHistoryItem reviewed)
+        { return ReviewRestoredBackup(scope, reviewed, LocalAccess); }
+        internal static StorageCleanupHistoryItem ReviewRestoredBackup(string scope, StorageCleanupHistoryItem reviewed, CleanupDestinationAccess access)
         {
             if (reviewed == null || !ValidId(reviewed.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
             lock (MutationLock)
@@ -658,18 +1009,20 @@ namespace Wsm
             using (var backups = new DirectoryGuard(BackupRoot(scope)))
             {
                 VerifyPrivateBackup(scope);
-                var item = ReadJournal(scope, JournalPath(scope, reviewed));
-                if (!ReviewedJournalMatches(item, reviewed))
+                var item = ReadJournal(scope, JournalPath(scope, reviewed), access);
+                if (!ReviewedJournalMatches(item, reviewed) &&
+                    !(item.ArchiveVolumeUnavailable && ReviewedJournalIdentityMatches(item, reviewed)))
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
                 Reconcile(scope, item);
                 if (!item.CanReviewRelease) return item;
                 try
                 {
                     var intent = ReadReleaseIntent(scope, item);
+                    using (var archiveGuard = OpenArchiveGuard(item))
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
                     using (var original = new FileStream(originalHandle, FileAccess.Read))
-                    using (var archiveHandle = OpenOrdinary(item.BackupPath, Read, ShareRead))
+                    using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
                     using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                     {
                         var originalIdentity = VerifyRestoredOriginal(item, originalHandle, original);
@@ -699,6 +1052,8 @@ namespace Wsm
             }
         }
         internal static StorageCleanupHistoryItem ReleaseRestoredBackup(string scope, StorageCleanupHistoryItem reviewed)
+        { return ReleaseRestoredBackup(scope, reviewed, LocalAccess); }
+        internal static StorageCleanupHistoryItem ReleaseRestoredBackup(string scope, StorageCleanupHistoryItem reviewed, CleanupDestinationAccess access)
         {
             if (reviewed == null || !ValidId(reviewed.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
             lock (MutationLock)
@@ -706,12 +1061,19 @@ namespace Wsm
             using (var backups = new DirectoryGuard(BackupRoot(scope)))
             {
                 VerifyPrivateBackup(scope);
-                var item = ReadJournal(scope, JournalPath(scope, reviewed));
-                if (!ReviewedJournalMatches(item, reviewed))
+                var item = ReadJournal(scope, JournalPath(scope, reviewed), access);
+                if (!ReviewedJournalMatches(item, reviewed) &&
+                    !(item.ArchiveVolumeUnavailable && ReviewedJournalIdentityMatches(item, reviewed)))
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
                 Reconcile(scope, item);
-                item.FreeBytesBefore = FreeBytes(scope);
-                if (item.State == "Released") { item.FreeBytesAfter = FreeBytes(scope); return item; }
+                item.FreeBytesBefore = access.FreeBytes(scope);
+                item.BackupFreeBytesBefore = item.ArchiveVolumeId.HasValue ? ObservedDestinationFree(item.ArchiveVolume, access) : item.FreeBytesBefore;
+                if (item.State == "Released")
+                {
+                    item.FreeBytesAfter = access.FreeBytes(scope);
+                    item.BackupFreeBytesAfter = item.ArchiveVolumeId.HasValue ? ObservedDestinationFree(item.ArchiveVolume, access) : item.FreeBytesAfter;
+                    return item;
+                }
                 if (!MarkerExists(scope, item, "restored") || !reviewed.CanReleaseBackup ||
                     !item.CanReviewRelease || reviewed.Review == null)
                     throw new InvalidOperationException("The reviewed restored file or backup has changed or is unavailable. Refresh the history.");
@@ -720,10 +1082,11 @@ namespace Wsm
                 string failure = null;
                 try
                 {
+                    using (var archiveGuard = OpenArchiveGuard(item))
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     using (var originalHandle = OpenOrdinary(item.Path, Read, 0))
                     using (var original = new FileStream(originalHandle, FileAccess.Read))
-                    using (var archiveHandle = OpenOrdinary(item.BackupPath, Read | Delete, 0))
+                    using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read | Delete, 0))
                     using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                     {
                         string archiveHash;
@@ -739,13 +1102,13 @@ namespace Wsm
                             var finalOriginal = VerifyRestoredOriginal(item, originalHandle, original);
                             if (!evidence.Original.Matches(finalOriginal) ||
                                 finalOriginal.SecurityDescriptor != evidence.Original.SecurityDescriptor ||
-                                !evidence.Archive.Matches(Inspect(archiveHandle, item.BackupPath)) ||
+                                !evidence.Archive.Matches(InspectArchive(item, archiveHandle)) ||
                                 PrivateFileSecurity(archive) != evidence.Archive.SecurityDescriptor ||
                                 !MarkerExists(scope, item, "restored"))
                                 throw new IOException("The restored file or backup changed during release.");
                             MarkDelete(archiveHandle);
                             archive.Dispose();
-                            if (PathPresent(item.BackupPath)) throw new IOException("Archive removal could not be confirmed.");
+                            if (ArchivePathPresent(item)) throw new IOException("Archive removal could not be confirmed.");
                             removed = true;
                         }
                         WriteMarker(scope, item, "released");
@@ -760,7 +1123,8 @@ namespace Wsm
                 Reconcile(scope, item);
                 if (item.State != "Released" && !String.IsNullOrEmpty(failure)) item.Message = failure;
                 item.ArchiveReleasedBytes = removed ? item.BackupBytes : 0;
-                item.FreeBytesAfter = FreeBytes(scope);
+                item.FreeBytesAfter = access.FreeBytes(scope);
+                item.BackupFreeBytesAfter = item.ArchiveVolumeId.HasValue ? ObservedDestinationFree(item.ArchiveVolume, access) : item.FreeBytesAfter;
                 return item;
             }
         }
@@ -792,13 +1156,13 @@ namespace Wsm
             using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
                 if (HashStream(gzip, item.SizeBytes, CancellationToken.None) != item.Hash)
                     throw new IOException("Backup verification failed.");
-            if (!identity.Matches(Inspect(handle, item.BackupPath)) || PrivateFileSecurity(archive) != identity.SecurityDescriptor)
+            if (!identity.Matches(InspectArchive(item, handle)) || PrivateFileSecurity(archive) != identity.SecurityDescriptor)
                 throw new IOException("Backup archive changed during verification.");
             return identity;
         }
         private static CleanupFileIdentity ReleaseArchiveIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream archive)
         {
-            var identity = Inspect(handle, item.BackupPath);
+            var identity = InspectArchive(item, handle);
             identity.SecurityDescriptor = PrivateFileSecurity(archive);
             if (identity.Size != item.BackupBytes) throw new IOException("Backup size changed.");
             return identity;
@@ -883,8 +1247,14 @@ namespace Wsm
         }
         private static FileStream OpenArchive(StorageCleanupHistoryItem item)
         {
-            SafeFileHandle handle = OpenOrdinary(item.BackupPath, Read, ShareRead);
-            try { Inspect(handle, item.BackupPath); return new FileStream(handle, FileAccess.Read); }
+            SafeFileHandle handle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead);
+            try
+            {
+                InspectArchive(item, handle);
+                var stream = new FileStream(handle, FileAccess.Read);
+                try { PrivateFileSecurity(stream); return stream; }
+                catch { stream.Dispose(); throw; }
+            }
             catch { handle.Dispose(); throw; }
         }
         private static void VerifyArchive(StorageCleanupHistoryItem item, CancellationToken cancel)
@@ -962,18 +1332,93 @@ namespace Wsm
                 Directory.CreateDirectory(app);
                 using (var appGuard = new DirectoryGuard(app))
                 {
-                    var security = new DirectorySecurity();
-                    security.SetAccessRuleProtection(true, false);
-                    using (var identity = WindowsIdentity.GetCurrent())
-                    {
-                        security.SetOwner(identity.User);
-                        security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
-                            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                    }
-                    Directory.CreateDirectory(BackupRoot(scope), security);
+                    Directory.CreateDirectory(BackupRoot(scope), PrivateDirectorySecurity());
                     using (var backup = new DirectoryGuard(BackupRoot(scope))) VerifyPrivateBackup(scope);
                 }
             }
+        }
+        private static DirectorySecurity PrivateDirectorySecurity()
+        {
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(true, false);
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                security.SetOwner(identity.User);
+                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            }
+            return security;
+        }
+        private static void EnsureExternalRoot(StorageCleanupDestination destination, FileSystemCheckSnapshot volume, CleanupDestinationAccess access)
+        {
+            string directory = destination.BackupDirectory;
+            string nativePath = access.NativePath(volume, directory);
+            // Native GUID path creation prevents a reassigned drive letter from
+            // sending even the directory creation to a different volume.
+            byte[] descriptor = PrivateDirectorySecurity().GetSecurityDescriptorBinaryForm();
+            GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+            try
+            {
+                var attributes = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)),
+                    SecurityDescriptor = pinned.AddrOfPinnedObject() };
+                if (!CreateDirectoryNative(nativePath, ref attributes))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error != 183) throw new Win32Exception(error);
+                }
+            }
+            finally { pinned.Free(); }
+            using (var guard = new ExternalDirectoryGuard(volume, directory, access)) { }
+        }
+        private sealed class ExternalDirectoryGuard : IDisposable
+        {
+            private readonly DirectoryGuard directories;
+            private SafeFileHandle rootHandle;
+            internal ExternalDirectoryGuard(FileSystemCheckSnapshot volume, string directory, CleanupDestinationAccess access)
+            {
+                if (!volume.Matches(access.ReadVolume(volume.Root))) throw new IOException("Backup volume mapping changed.");
+                directories = new DirectoryGuard(directory);
+                try
+                {
+                    rootHandle = OpenNative(access.NativePath(volume, directory), Attributes | 0x20000, ShareRead | ShareWrite,
+                        OpenExisting, OpenReparse | BackupSemantics);
+                    if ((Info(rootHandle).Attributes & (DirectoryAttribute | ReparseAttribute)) != DirectoryAttribute)
+                        throw new IOException("Backup directory is redirected or invalid.");
+                    VerifyPath(rootHandle, directory);
+                    access.VerifyVolume(rootHandle, volume, directory);
+                    VerifyPrivateDirectory(ReadDirectorySecurity(rootHandle));
+                    if (!volume.Matches(access.ReadVolume(volume.Root))) throw new IOException("Backup volume mapping changed.");
+                }
+                catch { Dispose(); throw; }
+            }
+            public void Dispose()
+            {
+                if (rootHandle != null) rootHandle.Dispose();
+                directories.Dispose();
+            }
+        }
+        private static IDisposable OpenArchiveGuard(StorageCleanupHistoryItem item)
+        {
+            if (!item.ArchiveVolumeId.HasValue) return null;
+            if (item.ArchiveVolume == null || item.BackupPath == null) throw new IOException("Backup volume is unavailable.");
+            return new ExternalDirectoryGuard(item.ArchiveVolume, Path.GetDirectoryName(item.BackupPath), item.DestinationAccess);
+        }
+        private static DirectorySecurity ReadDirectorySecurity(SafeFileHandle handle)
+        {
+            IntPtr owner, group, dacl, sacl, descriptor;
+            uint error = GetSecurityInfo(handle, 1, 5, out owner, out group, out dacl, out sacl, out descriptor);
+            if (error != 0) throw new Win32Exception((int)error);
+            try
+            {
+                uint size = GetSecurityDescriptorLength(descriptor);
+                if (size == 0 || size > 65536) throw new IOException("Invalid backup directory security descriptor.");
+                var bytes = new byte[size];
+                Marshal.Copy(descriptor, bytes, 0, bytes.Length);
+                var security = new DirectorySecurity();
+                security.SetSecurityDescriptorBinaryForm(bytes, AccessControlSections.Owner | AccessControlSections.Access);
+                return security;
+            }
+            finally { LocalFree(descriptor); }
         }
         private static string SourceSecurity(FileStream stream)
         {
@@ -987,8 +1432,9 @@ namespace Wsm
             return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
         private static void VerifyPrivateBackup(string scope)
+        { VerifyPrivateDirectory(Directory.GetAccessControl(BackupRoot(scope))); }
+        private static void VerifyPrivateDirectory(DirectorySecurity security)
         {
-            var security = Directory.GetAccessControl(BackupRoot(scope));
             using (var identity = WindowsIdentity.GetCurrent())
             {
                 if (!identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) || !security.AreAccessRulesProtected)
@@ -1033,42 +1479,70 @@ namespace Wsm
         private static string JournalPath(string scope, StorageCleanupHistoryItem item) { return Path.Combine(BackupRoot(scope), item.ItemId + ".json"); }
         private static string MarkerPath(string scope, StorageCleanupHistoryItem item, string state) { return Path.Combine(BackupRoot(scope), item.ItemId + "." + state); }
         private static FileStream WriteJournal(string scope, StorageCleanupHistoryItem item)
+        { return WritePrivateRecord(JournalPath(scope, item), item); }
+        private static FileStream WritePreparation(string scope, StorageCleanupHistoryItem item)
         {
-            byte[] json = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(item));
-            var handle = OpenNative(JournalPath(scope, item), Read | Write | Delete, 0, CreateNew, OpenReparse);
+            var preparation = new ExternalPreparation { ItemId = item.ItemId, SessionId = item.SessionId,
+                VolumeId = item.ArchiveVolumeId.Value, SerialNumber = item.ArchiveVolumeSerial.Value, CreatedUtc = item.CreatedUtc };
+            return WritePrivateRecord(MarkerPath(scope, item, "prepare"), preparation);
+        }
+        private static FileStream WritePrivateRecord(string path, object record)
+        {
+            byte[] json = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record));
+            if (json.Length == 0 || json.Length > 32768) throw new IOException("Invalid cleanup journal size.");
+            var handle = OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
             var file = new FileStream(handle, FileAccess.ReadWrite);
             try
             {
                 file.Write(json, 0, json.Length);
                 file.Flush(true);
-                Inspect(handle, JournalPath(scope, item));
+                if (Inspect(handle, path).Size != json.Length) throw new IOException("Cleanup journal size changed.");
                 PrivateFileSecurity(file);
+                file.Position = 0;
+                byte[] readback = new byte[json.Length];
+                int offset = 0;
+                while (offset < readback.Length)
+                {
+                    int count = file.Read(readback, offset, readback.Length - offset);
+                    if (count == 0) throw new IOException("Cleanup journal readback ended early.");
+                    offset += count;
+                }
+                if (!json.SequenceEqual(readback)) throw new IOException("Cleanup journal readback differs from the written record.");
                 return file;
             }
             catch { try { MarkDelete(handle); } finally { file.Dispose(); } throw; }
         }
-        private static StorageCleanupHistoryItem ReadJournal(string scope, string path)
+        private static string ReadPrivateRecord(string path)
         {
-            string json;
             using (var handle = OpenOrdinary(path, Read, ShareRead))
             using (var stream = new FileStream(handle, FileAccess.Read))
             {
                 if (Inspect(handle, path).Size > 32768) throw new IOException("Invalid cleanup journal.");
                 PrivateFileSecurity(stream);
-                using (var reader = new StreamReader(stream, Encoding.UTF8)) json = reader.ReadToEnd();
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
             }
-            var item = new JavaScriptSerializer().Deserialize<StorageCleanupHistoryItem>(json);
+        }
+        private static StorageCleanupHistoryItem ReadJournal(string scope, string path, CleanupDestinationAccess access,
+            Func<FileSystemCheckSnapshot[]> volumes = null)
+        {
+            var item = new JavaScriptSerializer().Deserialize<StorageCleanupHistoryItem>(ReadPrivateRecord(path));
             if (item == null || !ValidId(item.ItemId) || !ValidId(item.SessionId) ||
                 !String.Equals(path, JournalPath(scope, item), StringComparison.OrdinalIgnoreCase) ||
                 item.Identity == null || String.IsNullOrEmpty(item.Identity.SecurityDescriptor) || item.SizeBytes <= 0 || item.SizeBytes > MaxFileBytes ||
                 item.Identity.Size != item.SizeBytes || !ValidHash(item.Hash) || (item.BackupHash != null && !ValidHash(item.BackupHash)) ||
-                item.BackupBytes <= 0 || item.State != "BackupReady")
+                item.BackupBytes <= 0 || item.State != "BackupReady" ||
+                item.ArchiveVolumeId.HasValue != item.ArchiveVolumeSerial.HasValue ||
+                item.ArchiveVolumeId == Guid.Empty)
                 throw new IOException("Invalid cleanup journal.");
             EnsureAllowed(scope, item.Path, item.Category);
-            item.BackupPath = ArchivePath(scope, item);
+            var volume = item.ArchiveVolumeId.HasValue ? ResolveArchiveVolume(item.ArchiveVolumeId.Value,
+                item.ArchiveVolumeSerial.Value, volumes == null ? AvailableVolumes(access) : volumes()) : null;
+            SetArchiveLocation(scope, item, volume, access);
             item.Message = "";
             item.FreeBytesBefore = -1;
             item.FreeBytesAfter = -1;
+            item.BackupFreeBytesBefore = -1;
+            item.BackupFreeBytesAfter = -1;
             return item;
         }
         private static void WriteMarker(string scope, StorageCleanupHistoryItem item, string state)
@@ -1187,6 +1661,16 @@ namespace Wsm
             if (size == 0 || size >= result.Capacity || !String.Equals(result.ToString(), @"\\?\" + expected, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Canonical path could not be verified.");
         }
+        private static void VerifyVolumeHandle(SafeFileHandle handle, FileSystemCheckSnapshot volume, string path)
+        {
+            if (Info(handle).Volume != volume.SerialNumber) throw new IOException("Backup volume serial changed.");
+            var result = new StringBuilder(32768);
+            uint size = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 1);
+            string expected = LocalAccess.NativePath(volume, path);
+            if (size == 0 || size >= result.Capacity ||
+                !String.Equals(result.ToString(), expected, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Backup volume or canonical path changed.");
+        }
         private static void VerifySingleStream(SafeFileHandle handle)
         {
             IntPtr buffer = Marshal.AllocHGlobal(65536);
@@ -1250,6 +1734,20 @@ namespace Wsm
         }
         [StructLayout(LayoutKind.Sequential)]
         private struct BasicInfo { public long Created, Accessed, Modified, Changed; public uint Attributes; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SecurityAttributes
+        { public int Length; public IntPtr SecurityDescriptor; [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle; }
+        [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern bool CreateDirectoryNative(string path, ref SecurityAttributes attributes);
+        [DllImport("advapi32.dll")]
+        private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint information, out IntPtr owner,
+            out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);
+        [DllImport("advapi32.dll")]
+        private static extern uint GetSecurityDescriptorLength(IntPtr descriptor);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+        [DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern uint NativeFileAttributes(string path);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]

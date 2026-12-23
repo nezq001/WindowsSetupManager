@@ -24,6 +24,9 @@ jobs:
       - name: Verify public storage cleanup and recovery as isolated standard user
         shell: powershell
         run: ./tests/cleanup-user-lab.ps1
+      - name: Verify separate-volume cleanup, disconnection and restoration on disposable VHD
+        shell: powershell
+        run: ./tests/cleanup-user-lab.ps1 -SeparateVolume
       - name: Verify native read-only filesystem check on disposable runner
         shell: powershell
         run: ./tests/filesystem-lab.ps1

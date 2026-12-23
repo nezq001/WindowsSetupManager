@@ -87,20 +87,80 @@ internal static class CleanupPublicLab
         }
     }
 
+    private static int SeparateVolumeFixture(string local,Guid id,string phase,string expectedRoot)
+    {
+        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")return 2;
+        string folder=Path.Combine(local,"Temp","winquora-external-fixture-"+id.ToString("N"));
+        string file=Path.Combine(folder,"old-incompressible.tmp");
+        var expected=new byte[65536];new Random(8675309).NextBytes(expected);
+        if(phase=="prepare"){
+            if(Directory.Exists(folder)||Directory.Exists(StorageCleanup.BackupDirectory))
+                throw new InvalidOperationException("Fresh separate-volume fixture profile required.");
+            var destination=StorageCleanup.BackupDestinations().Single(d=>String.Equals(d.Root,expectedRoot,StringComparison.OrdinalIgnoreCase));
+            Check(!Directory.Exists(destination.BackupDirectory),"separate-volume discovery is read-only");
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(file,expected);
+            File.SetCreationTimeUtc(file,DateTime.UtcNow.AddDays(-30));
+            File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddDays(-30));
+            var preview=StorageCleanup.Preview(CancellationToken.None,null,destination);
+            var choice=preview.Candidates.Single(c=>String.Equals(c.Path,file,StringComparison.OrdinalIgnoreCase));
+            Check(preview.Destination.VolumeId==destination.VolumeId&&preview.BackupDirectory==destination.BackupDirectory&&
+                preview.BackupFreeBytes>0&&preview.FreeBytes>0&&!Directory.Exists(destination.BackupDirectory)&&
+                !Directory.Exists(StorageCleanup.BackupDirectory),"separate-volume preview binds exact volume and remains read-only");
+            var result=StorageCleanup.Apply(preview,new[]{choice},CancellationToken.None);
+            var removed=result.Items.Single();
+            Check(result.UsesSeparateVolume&&result.DestinationRoot==destination.Root&&result.RemovedBytes==expected.Length&&
+                result.BackupBytes>=expected.Length&&removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),
+                "incompressible selected file removed only after archive on separate volume");
+            var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
+            Check(history.ArchiveVolumeId==destination.VolumeId&&history.ArchiveVolumeSerial==destination.SerialNumber&&
+                !history.ArchiveVolumeUnavailable&&history.CanRestore&&history.BackupPath.StartsWith(destination.BackupDirectory+"\\",StringComparison.OrdinalIgnoreCase),
+                "separate-volume journal binds archive to native volume identity");
+            return 0;
+        }
+        var recorded=StorageCleanup.History().Single(i=>String.Equals(i.Path,file,StringComparison.OrdinalIgnoreCase));
+        if(!recorded.ArchiveVolumeId.HasValue||!recorded.ArchiveVolumeSerial.HasValue)throw new InvalidOperationException("Separate archive identity missing.");
+        if(phase=="offline"){
+            Check(recorded.ArchiveVolumeUnavailable&&recorded.State=="BackupUnavailable"&&recorded.BackupPath==null&&
+                !recorded.CanRestore&&!recorded.CanReviewRelease&&!recorded.CanReleaseBackup&&!File.Exists(file),
+                "detached separate volume retains unavailable journal and blocks mutations");
+            Check(StorageCleanup.Restore(recorded).State=="BackupUnavailable"&&!File.Exists(file),
+                "public restoration does not fall back to another archive location");
+            return 0;
+        }
+        if(phase!="restore")return 2;
+        Check(!recorded.ArchiveVolumeUnavailable&&recorded.CanRestore&&recorded.BackupPath.StartsWith(expectedRoot,StringComparison.OrdinalIgnoreCase)&&
+            File.Exists(recorded.BackupPath),"reattached volume resolves verified archive at changed drive letter");
+        Check(StorageCleanup.Restore(recorded).State=="Restored"&&File.ReadAllBytes(file).SequenceEqual(expected),
+            "separate-volume native restoration returns exact original bytes");
+        var candidate=StorageCleanup.History().Single(i=>i.ItemId==recorded.ItemId);
+        var review=StorageCleanup.ReviewRestoredBackup(candidate);
+        Check(review.CanReleaseBackup&&File.Exists(review.BackupPath),"restored external archive verified for release");
+        var released=StorageCleanup.ReleaseRestoredBackup(review);
+        Check(released.State=="Released"&&!File.Exists(review.BackupPath)&&File.ReadAllBytes(file).SequenceEqual(expected),
+            "redundant external archive released while preserving restored source");
+        Check(StorageCleanup.History().Single(i=>i.ItemId==recorded.ItemId).State=="Released","external release recorded durably");
+        File.Delete(file);Directory.Delete(folder);
+        Console.WriteLine("PASS hosted standard-user cleanup: separate-volume fixture finalized");
+        return 0;
+    }
+
     public static int Main(string[] args)
     {
         if(args.Length==1&&args[0]=="--assert-elevated-guard")return ElevatedGuard();
         Guid id;
-        if(args.Length!=2||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
+        if((args.Length!=2&&args.Length!=4)||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
             !String.Equals(Environment.UserName,args[0],StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(args[1],"N",out id)||id==Guid.Empty)
             return 2;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if(!StorageCleanup.CanMutate||String.IsNullOrEmpty(profile)||String.IsNullOrEmpty(local)||
             !Path.GetFileName(profile).StartsWith(args[0],StringComparison.OrdinalIgnoreCase)||
-            !Path.GetFullPath(local).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)||
-            Directory.Exists(StorageCleanup.BackupDirectory))
+            !Path.GetFullPath(local).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("A fresh, isolated standard-user profile is required.");
+        if(args.Length==4)return SeparateVolumeFixture(local,id,args[2],args[3]);
+        if(Directory.Exists(StorageCleanup.BackupDirectory))throw new InvalidOperationException("Fresh fixture profile required.");
         Check(true,"normal-token permission gate and isolated profile");
         string fixture=Path.Combine(local,"Temp","winquora-cleanup-fixture-"+id.ToString("N"));
         Directory.CreateDirectory(fixture);

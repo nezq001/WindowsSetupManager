@@ -13,6 +13,7 @@ using Microsoft.Win32;
 namespace Wsm
 {
     public enum ServiceStartupMode { Boot=0, System=1, Automatic=2, Manual=3, Disabled=4 }
+    public enum ServiceRestoreIntent { FinalizeOriginal, ReverseVerifiedTarget }
 
     public sealed class ServiceSnapshot
     {
@@ -50,6 +51,32 @@ namespace Wsm
         public string Id {get;set;}
         public ServiceSnapshot Original {get;set;}
         public ServiceStartupMode Target {get;set;}
+        public bool VerifiedTarget {get;set;}
+        public bool RestorePending {get;set;}
+
+        internal bool Matches(ServiceBackup other)
+        {
+            return other!=null&&Version==other.Version&&Id==other.Id&&Target==other.Target&&
+                VerifiedTarget==other.VerifiedTarget&&RestorePending==other.RestorePending&&Original.Matches(other.Original);
+        }
+        internal ServiceBackup WithVerifiedTarget()
+        {
+            var copy=(ServiceBackup)MemberwiseClone();
+            copy.VerifiedTarget=true;
+            return copy;
+        }
+        internal ServiceBackup WithRestorePending()
+        {
+            var copy=(ServiceBackup)MemberwiseClone();
+            copy.RestorePending=true;
+            return copy;
+        }
+        internal string RecoveryStatus(ServiceSnapshot configuration)
+        {
+            if(Original.Matches(configuration))return "Original";
+            if(!Original.WithMode(Target).Matches(configuration))return "Conflict";
+            return Version==2&&VerifiedTarget&&!RestorePending?"Changed":"Unverified";
+        }
     }
 
     public sealed class ServiceEntry
@@ -70,9 +97,7 @@ namespace Wsm
         {
             get {
                 if(Backup==null)return "";
-                if(Backup.Original.Matches(Configuration))return "Original";
-                if(Backup.Original.WithMode(Backup.Target).Matches(Configuration))return "Changed";
-                return "Conflict";
+                return Backup.RecoveryStatus(Configuration);
             }
         }
     }
@@ -94,6 +119,8 @@ namespace Wsm
     {
         ServiceBackup Load(string name);
         void Save(ServiceBackup backup);
+        void VerifyTarget(ServiceBackup backup);
+        void BeginRestore(ServiceBackup backup);
         void Remove(ServiceBackup backup);
     }
 
@@ -130,7 +157,9 @@ namespace Wsm
         private static void ValidateBackup(ServiceBackup backup,string name)
         {
             Guid id;
-            if(backup==null || backup.Version!=1 || !Guid.TryParseExact(backup.Id,"N",out id) ||
+            if(backup==null || (backup.Version!=1&&backup.Version!=2) || (backup.Version==1&&(backup.VerifiedTarget||backup.RestorePending)) ||
+                (backup.RestorePending&&!backup.VerifiedTarget) ||
+                !Guid.TryParseExact(backup.Id,"N",out id) ||
                 id==Guid.Empty || !Supported(backup.Original) ||
                 !String.Equals(name,backup.Original.Name,StringComparison.OrdinalIgnoreCase) ||
                 !ValidMode(backup.Target) || backup.Target==backup.Original.Mode)
@@ -172,9 +201,9 @@ namespace Wsm
                                 using(var runtime=backend.OpenRuntime(entry.Name,false)){
                                     entry.RuntimeObservation=runtime.Observe();
                                     entry.State=entry.RuntimeObservation.State.ToString();
-                                    ServiceRuntimeManager.CheckReady(backend,runtime,entry.Configuration,entry.RuntimeObservation);
+                                    ServiceRuntimeManager.CheckReady(backend,runtime,entry.Configuration,entry.RuntimeObservation,cancellation);
                                 }
-                            }catch(Exception error){entry.RuntimeUnavailable=error.GetBaseException().Message;}
+                            }catch(Exception error){cancellation.ThrowIfCancellationRequested();entry.RuntimeUnavailable=error.GetBaseException().Message;}
                         }
                     }
                     entries.Add(entry);
@@ -219,8 +248,14 @@ namespace Wsm
         }
         public static string Restore(ServiceBackup preview,bool en)
         {
+            // Legacy callers may finalize an already-original configuration.
+            // A reverse write requires explicit approval of the observed target.
+            return Restore(preview,preview==null?null:preview.Original,ServiceRestoreIntent.FinalizeOriginal,en);
+        }
+        public static string Restore(ServiceBackup preview,ServiceSnapshot approvedCurrent,ServiceRestoreIntent intent,bool en)
+        {
             return Locked(()=>{
-                RestoreCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview,ServiceRuntimeManager.HasBackup);
+                RestoreCore(new NativeServiceBackend(),new RegistryServiceBackups(),preview,approvedCurrent,intent,ServiceRuntimeManager.HasBackup);
                 return en?"Original startup configuration verified and backup finalized.":"Исходный тип запуска проверен. Восстановление завершено.";
             });
         }
@@ -242,44 +277,71 @@ namespace Wsm
             using(var service=backend.Open(preview.Name,true)){
                 if(store.Load(preview.Name)!=null)throw new InvalidOperationException("Restore the existing service backup first.");
                 CheckCurrent(service,preview,target,true);
-                var backup=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=preview,Target=target};
+                var backup=new ServiceBackup{Version=2,Id=Guid.NewGuid().ToString("N"),Original=preview,Target=target};
                 store.Save(backup);
                 RequireNoRuntimeBackup(hasRuntimeBackup,preview.Name);
+                if(!backup.Matches(store.Load(preview.Name)))
+                    throw new IOException("Service backup differs from the saved recovery intent.");
                 CheckCurrent(service,preview,target,true);
                 service.SetMode(target);
                 if(!preview.WithMode(target).Matches(service.Read()))
                     throw new IOException("Service configuration readback differs from the preview. The backup has been retained.");
+                store.VerifyTarget(backup);
+                if(!backup.WithVerifiedTarget().Matches(store.Load(preview.Name)))
+                    throw new IOException("Verified startup configuration could not be read from the recovery journal.");
             }
         }
 
         private static void CheckCurrent(IServiceConfiguration service,ServiceSnapshot expected,ServiceStartupMode target,bool requireReversibleDisable=false)
         {
             if(!expected.Matches(service.Read()))throw new InvalidOperationException("Service configuration changed. Refresh and review the backup.");
-            if((target==ServiceStartupMode.Disabled||(requireReversibleDisable&&expected.Mode==ServiceStartupMode.Disabled)) &&
-                (!String.IsNullOrEmpty(expected.LoadGroup)||service.Dependents().Length!=0))
-                throw new InvalidOperationException("Dependents or load-order group membership prevent a safe reversible disable operation.");
+            if(target==ServiceStartupMode.Disabled||(requireReversibleDisable&&expected.Mode==ServiceStartupMode.Disabled)){
+                var dependents=service.Dependents();
+                if(!String.IsNullOrEmpty(expected.LoadGroup)||dependents==null||dependents.Length!=0)
+                    throw new InvalidOperationException("Dependents or load-order group membership prevent a safe reversible disable operation.");
+                if(!expected.Matches(service.Read()))throw new InvalidOperationException("Service configuration changed during dependency verification. Refresh the preview.");
+            }
         }
 
-        internal static void RestoreCore(IServiceBackend backend,IServiceBackupStore store,ServiceBackup preview,Func<string,bool> hasRuntimeBackup=null)
+        internal static void RestoreCore(IServiceBackend backend,IServiceBackupStore store,ServiceBackup preview,
+            ServiceSnapshot approvedCurrent,ServiceRestoreIntent intent,Func<string,bool> hasRuntimeBackup=null)
         {
             if(preview==null || preview.Original==null)throw new InvalidOperationException("Invalid service backup selection.");
             ValidateBackup(preview,preview.Original.Name);
+            string approvedStatus=preview.RecoveryStatus(approvedCurrent);
+            if(!((intent==ServiceRestoreIntent.FinalizeOriginal&&approvedStatus=="Original")||
+                (intent==ServiceRestoreIntent.ReverseVerifiedTarget&&approvedStatus=="Changed")))
+                throw new InvalidOperationException("Service recovery intent or approved configuration is invalid. Refresh the list.");
             RequireNoRuntimeBackup(hasRuntimeBackup,preview.Original.Name);
             var backup=store.Load(preview.Original.Name);
             ValidateBackup(backup,preview.Original.Name);
-            if(backup.Id!=preview.Id || backup.Target!=preview.Target || !backup.Original.Matches(preview.Original))
+            if(!backup.Matches(preview))
                 throw new InvalidOperationException("Service backup changed. Refresh the list.");
             using(var service=backend.Open(backup.Original.Name,true)){
                 var current=service.Read();
                 if(!backup.Original.Matches(current)){
-                    var expected=backup.Original.WithMode(backup.Target);
-                    CheckCurrent(service,expected,backup.Original.Mode);
+                    if(intent!=ServiceRestoreIntent.ReverseVerifiedTarget||backup.RecoveryStatus(current)!="Changed"||
+                        !approvedCurrent.Matches(current))
+                        throw new InvalidOperationException("Service configuration changed since recovery was approved. Refresh the list.");
                     RequireNoRuntimeBackup(hasRuntimeBackup,backup.Original.Name);
+                    if(!backup.Matches(store.Load(backup.Original.Name)))
+                        throw new InvalidOperationException("Service backup changed during recovery.");
+                    CheckCurrent(service,approvedCurrent,backup.Original.Mode);
+                    store.BeginRestore(backup);
+                    backup=backup.WithRestorePending();
+                    RequireNoRuntimeBackup(hasRuntimeBackup,backup.Original.Name);
+                    if(!backup.Matches(store.Load(backup.Original.Name)))
+                        throw new IOException("Service startup reverse intent could not be verified.");
+                    CheckCurrent(service,approvedCurrent,backup.Original.Mode);
                     service.SetMode(backup.Original.Mode);
                 }
+                if(!backup.Matches(store.Load(backup.Original.Name)))
+                    throw new InvalidOperationException("Service backup changed during recovery.");
                 if(!backup.Original.Matches(service.Read()))
                     throw new IOException("Original service configuration could not be verified.");
                 store.Remove(backup);
+                if(store.Load(backup.Original.Name)!=null)
+                    throw new IOException("Service recovery journal could not be finalized.");
             }
         }
 
@@ -302,15 +364,32 @@ namespace Wsm
             }
             public void Save(ServiceBackup backup)
             {
-                ValidateBackup(backup,backup.Original.Name);
+                Write(null,backup);
+            }
+            public void VerifyTarget(ServiceBackup backup)
+            {
+                if(backup.Version!=2||backup.VerifiedTarget)throw new InvalidOperationException("Invalid target verification record.");
+                Write(backup,backup.WithVerifiedTarget());
+            }
+            public void BeginRestore(ServiceBackup backup)
+            {
+                if(backup.Version!=2||!backup.VerifiedTarget||backup.RestorePending)
+                    throw new InvalidOperationException("Invalid startup reverse intent.");
+                Write(backup,backup.WithRestorePending());
+            }
+            private void Write(ServiceBackup expected,ServiceBackup backup)
+            {
+                string name=backup.Original.Name;
+                ValidateBackup(backup,name);
                 using(var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))
                 using(var journal=root.CreateSubKey(JournalPath)){
-                    if(Load(backup.Original.Name)!=null)throw new InvalidOperationException("Service backup already exists.");
-                    journal.SetValue(backup.Original.Name,Serializer().Serialize(backup),RegistryValueKind.String);
+                    var current=Load(name);
+                    if(expected==null?current!=null:!expected.Matches(current))
+                        throw new InvalidOperationException("Service backup changed.");
+                    journal.SetValue(name,Serializer().Serialize(backup),RegistryValueKind.String);
                     Flush(journal);
                 }
-                var readback=Load(backup.Original.Name);
-                if(readback==null || readback.Id!=backup.Id || readback.Target!=backup.Target || !readback.Original.Matches(backup.Original))
+                if(!backup.Matches(Load(name)))
                     throw new IOException("Service backup readback failed.");
             }
             public void Remove(ServiceBackup backup)
@@ -318,7 +397,7 @@ namespace Wsm
                 using(var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))
                 using(var journal=root.OpenSubKey(JournalPath,true)){
                     var current=Load(backup.Original.Name);
-                    if(current==null || current.Id!=backup.Id || current.Target!=backup.Target || !current.Original.Matches(backup.Original))
+                    if(!backup.Matches(current))
                         throw new InvalidOperationException("Service backup changed.");
                     journal.DeleteValue(backup.Original.Name,true);
                     Flush(journal);

@@ -44,8 +44,9 @@ internal static class ServiceLab
             ServiceManager.Apply(initial.Configuration,ServiceStartupMode.Disabled,true);
             var changed=Fixture(name,marker,binary);
             Check(changed.Configuration.Mode==ServiceStartupMode.Disabled,"native startup change readback");
-            Check(changed.Backup!=null&&changed.Backup.Original.Mode==ServiceStartupMode.Manual&&changed.BackupStatus=="Changed","durable original configuration and rollback availability");
-            ServiceManager.Restore(changed.Backup,true);
+            Check(changed.Backup!=null&&changed.Backup.Version==2&&changed.Backup.VerifiedTarget&&
+                changed.Backup.Original.Mode==ServiceStartupMode.Manual&&changed.BackupStatus=="Changed","durable original configuration and verified target");
+            ServiceManager.Restore(changed.Backup,changed.Configuration,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var restored=Fixture(name,marker,binary);
             Check(restored.Configuration.Mode==ServiceStartupMode.Manual&&restored.Backup==null,"original startup type restored and journal finalized");
             Check(restored.Configuration.BinaryPath==initial.Configuration.BinaryPath&&restored.Configuration.Account==initial.Configuration.Account&&
@@ -57,7 +58,7 @@ internal static class ServiceLab
             Reject(()=>ServiceRuntimeManager.Apply(startupPending.Configuration,startupPending.RuntimeObservation,ServiceRuntimeState.Running,true),
                 "startup backup blocks native runtime changes");
             Check(Fixture(name,marker,binary).State=="Stopped","startup interlock leaves fixture stopped");
-            ServiceManager.Restore(startupPending.Backup,true);
+            ServiceManager.Restore(startupPending.Backup,startupPending.Configuration,ServiceRestoreIntent.ReverseVerifiedTarget,true);
 
             var beforeStart=Fixture(name,marker,binary);
             ServiceRuntimeManager.Apply(beforeStart.Configuration,beforeStart.RuntimeObservation,ServiceRuntimeState.Running,true);
@@ -68,7 +69,7 @@ internal static class ServiceLab
                 "native StartServiceW, running observation and durable runtime backup");
             Reject(()=>ServiceManager.Apply(started.Configuration,ServiceStartupMode.Automatic,true),"runtime backup blocks native startup-mode changes");
             Check(Fixture(name,marker,binary).Configuration.Mode==ServiceStartupMode.Manual,"runtime interlock preserves startup mode");
-            ServiceRuntimeManager.Restore(started.RuntimeBackup,true);
+            ServiceRuntimeManager.Restore(started.RuntimeBackup,started.Configuration,started.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var afterStartUndo=Fixture(name,marker,binary);
             Check(afterStartUndo.State=="Stopped"&&afterStartUndo.RuntimeBackup==null,"native ControlService STOP rolls back a start");
 
@@ -86,7 +87,7 @@ internal static class ServiceLab
             var stopped=Fixture(name,marker,binary);
             Check(stopped.State=="Stopped"&&stopped.RuntimeBackup!=null&&stopped.RuntimeBackupStatus=="Changed"&&
                 stopped.RuntimeBackup.Original.State==ServiceRuntimeState.Running,"native ControlService STOP and durable original running state");
-            ServiceRuntimeManager.Restore(stopped.RuntimeBackup,true);
+            ServiceRuntimeManager.Restore(stopped.RuntimeBackup,stopped.Configuration,stopped.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var afterStopUndo=Fixture(name,marker,binary);
             Check(afterStopUndo.State=="Running"&&afterStopUndo.RuntimeBackup==null&&afterStopUndo.Backup==null&&
                 afterStopUndo.Configuration.Mode==ServiceStartupMode.Manual,"native StartServiceW rolls back a stop without changing startup settings");
@@ -96,11 +97,14 @@ internal static class ServiceLab
         {
             var current=Fixture(name,marker,binary);
             if(current.RuntimeBackup!=null&&(current.RuntimeBackupStatus=="Changed"||current.RuntimeBackupStatus=="Original")){
-                ServiceRuntimeManager.Restore(current.RuntimeBackup,true);
+                var intent=current.RuntimeBackupStatus=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+                ServiceRuntimeManager.Restore(current.RuntimeBackup,current.Configuration,current.RuntimeObservation,intent,true);
                 current=Fixture(name,marker,binary);
             }
-            if(current.Backup!=null&&current.RuntimeBackup==null&&current.BackupStatus!="Conflict")
-                ServiceManager.Restore(current.Backup,true);
+            if(current.Backup!=null&&current.RuntimeBackup==null&&(current.BackupStatus=="Original"||current.BackupStatus=="Changed")){
+                var intent=current.BackupStatus=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+                ServiceManager.Restore(current.Backup,current.Configuration,intent,true);
+            }
         }
     }
 }

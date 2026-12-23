@@ -381,6 +381,12 @@ namespace Wsm
                 state=RecoveryStatus.FinalizeReview;
                 detail=T("Исходная конфигурация уже присутствует. Проверьте её и завершите восстановление в модуле служб.",
                     "Original configuration is already present. Review and finalize recovery in Services.");
+            }else if(entry.BackupStatus=="Unverified"){
+                state=RecoveryStatus.Unresolved;
+                detail=backup.RestorePending?T("Предыдущее обратное изменение типа запуска не подтверждено. Проверьте исходный тип запуска в службах Windows и обновите сведения.",
+                    "The previous reverse startup change was not confirmed. Review the original startup mode in Windows Services and refresh."):
+                    T("Изменённый тип запуска не был подтверждён в журнале. Верните исходный тип запуска в службах Windows и обновите сведения.",
+                        "The target startup mode was not recorded as verified. Restore the original startup mode in Windows Services and refresh.");
             }else if(entry.BackupStatus=="Changed"){
                 bool disableBlocked=backup.Original.Mode==ServiceStartupMode.Disabled&&
                     (!String.IsNullOrEmpty(entry.Configuration.LoadGroup)||entry.Dependents==null||entry.Dependents.Length!=0);
@@ -421,8 +427,10 @@ namespace Wsm
                     "The original state is already observed. Review and finalize recovery in Services.");
             }else if(entry.RuntimeBackupStatus=="Unverified"){
                 state=RecoveryStatus.Unresolved;
-                detail=T("Целевое состояние не подтверждено журналом. Восстановите исходное состояние через оснастку «Службы» Windows и обновите перечень.",
-                    "The target state was not recorded as verified. Restore the original state in Windows Services and refresh.");
+                detail=backup.RestorePending?T("Предыдущий обратный запрос службы не подтверждён. Проверьте исходное состояние в службах Windows и обновите сведения.",
+                    "The previous reverse service request was not confirmed. Review the original state in Windows Services and refresh."):
+                    T("Целевое состояние не подтверждено журналом. Восстановите исходное состояние через оснастку «Службы» Windows и обновите перечень.",
+                        "The target state was not recorded as verified. Restore the original state in Windows Services and refresh.");
             }else if(entry.RuntimeBackupStatus=="Pending"){
                 state=RecoveryStatus.Unresolved;
                 detail=T("Служба меняет состояние. Дождитесь устойчивого состояния и обновите перечень.",
@@ -455,7 +463,12 @@ namespace Wsm
                 if(entry==null)continue;
                 RecoveryStatus state;
                 RecoveryText observation,detail;
-                if(entry.State=="Conflict"&&entry.ArchivePresent){
+                if(entry.ArchiveVolumeUnavailable&&entry.State!="Released"){
+                    state=RecoveryStatus.Unavailable;
+                    observation=T("Том резервной копии недоступен","Backup volume unavailable");
+                    detail=T("Подключите исходный том резервной копии и обновите сведения. Другой том не используется для восстановления.",
+                        "Reconnect the original backup volume and refresh the history. Recovery requires the recorded volume.");
+                }else if(entry.State=="Conflict"&&entry.ArchivePresent){
                     state=RecoveryStatus.Conflict;
                     observation=T("Конфликт исходного файла или архива","Original file or archive conflict");
                     detail=T("Проверьте исходный файл и резервную копию в очистке накопителей. Существующий файл сохраняется.",

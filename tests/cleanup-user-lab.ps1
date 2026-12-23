@@ -1,5 +1,5 @@
 # Run the public cleanup API only in a freshly created, disposable standard-user profile on a hosted Windows runner.
-param([switch]$BlockNetwork)
+param([switch]$BlockNetwork,[switch]$SeparateVolume)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -20,6 +20,40 @@ $password = ConvertTo-SecureString ('aA9!' + [Guid]::NewGuid().ToString('N') + '
 $account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winquora standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)
 $ruleName = 'Winquora-Cleanup-Fixture-Block-' + $id
 $createdRule = $false
+$volumeFixture = $null
+function Invoke-StandardUserFixture([string]$Arguments,[string]$Marker) {
+    $start = [System.Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $runner
+    $start.Arguments = $Arguments
+    $start.WorkingDirectory = $folder
+    $start.UserName = $name
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $password
+    $start.LoadUserProfile = $true
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    if ($SeparateVolume) {
+        $start.EnvironmentVariables['GITHUB_ACTIONS'] = $env:GITHUB_ACTIONS
+        $start.EnvironmentVariables['RUNNER_ENVIRONMENT'] = $env:RUNNER_ENVIRONMENT
+    }
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $null = $process.Handle
+        if (!$process.WaitForExit(120000)) { $process.Kill(); $process.WaitForExit(); throw 'Standard-user cleanup lab timed out' }
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        if ($stdout) { Write-Output $stdout }
+        if ($stderr) { Write-Output $stderr }
+        if ($process.ExitCode -ne 0) { throw "Standard-user cleanup lab failed with exit code $($process.ExitCode)" }
+        if ($stdout -notlike ('*PASS hosted standard-user cleanup: ' + $Marker + '*')) {
+            throw 'Standard-user cleanup lab did not emit its verification result'
+        }
+    } finally { $process.Dispose() }
+}
 try {
     $users = Get-LocalGroup -SID ([System.Security.Principal.SecurityIdentifier]'S-1-5-32-545')
     if (-not (Get-LocalGroupMember -Group $users | Where-Object { $_.SID -eq $account.SID })) { Add-LocalGroupMember -Group $users -Member $account }
@@ -48,34 +82,25 @@ try {
         }
         Write-Output 'PASS: outbound block rule verified for the standard-user cleanup fixture executable.'
     }
-    $start = [System.Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $runner
-    $start.Arguments = "$name $id"
-    $start.WorkingDirectory = $folder
-    $start.UserName = $name
-    $start.Domain = $env:COMPUTERNAME
-    $start.Password = $password
-    $start.LoadUserProfile = $true
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = [System.Diagnostics.Process]::Start($start)
-    try {
-        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-        $stderrTask = $process.StandardError.ReadToEndAsync()
-        $null = $process.Handle
-        if (!$process.WaitForExit(120000)) { $process.Kill(); $process.WaitForExit(); throw 'Standard-user cleanup lab timed out' }
-        $stdout = $stdoutTask.GetAwaiter().GetResult()
-        $stderr = $stderrTask.GetAwaiter().GetResult()
-        if ($stdout) { Write-Output $stdout }
-        if ($stderr) { Write-Output $stderr }
-        if ($process.ExitCode -ne 0) { throw "Standard-user cleanup lab failed with exit code $($process.ExitCode)" }
-        if ($stdout -notlike '*PASS hosted standard-user cleanup: disposable file fixture finalized*') {
-            throw 'Standard-user cleanup lab did not emit its final verification result'
-        }
-    } finally { $process.Dispose() }
+    if ($SeparateVolume) {
+        . (Join-Path $PSScriptRoot 'cleanup-volume-fixture.ps1')
+        $volumeFixture = New-CleanupFixtureVolume $folder $id $account.SID
+        Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root)" 'separate-volume journal binds archive to native volume identity'
+        Dismount-CleanupFixtureVolume $volumeFixture
+        Invoke-StandardUserFixture "$name $id offline $($volumeFixture.Root)" 'public restoration does not fall back to another archive location'
+        $newRoot = Mount-CleanupFixtureVolumeAtNewLetter $volumeFixture
+        Invoke-StandardUserFixture "$name $id restore $newRoot" 'separate-volume fixture finalized'
+    } else {
+        Invoke-StandardUserFixture "$name $id" 'disposable file fixture finalized'
+    }
 } finally {
-    try { if ($createdRule) { Remove-NetFirewallRule -Name $ruleName } }
-    finally { Remove-LocalUser -SID $account.SID; $password.Dispose() }
+    try {
+        if ($volumeFixture) {
+            Dismount-CleanupFixtureVolume $volumeFixture
+            Remove-Item -LiteralPath $volumeFixture.ImagePath -Force
+        }
+    } finally {
+        try { if ($createdRule) { Remove-NetFirewallRule -Name $ruleName } }
+        finally { Remove-LocalUser -SID $account.SID; $password.Dispose() }
+    }
 }

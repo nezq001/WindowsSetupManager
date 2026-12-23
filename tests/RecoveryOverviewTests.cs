@@ -40,7 +40,8 @@ internal static class RecoveryOverviewTests
         var current=original.WithMode(observation=="Original"?ServiceStartupMode.Manual:ServiceStartupMode.Disabled);
         if(observation=="Conflict")current.Account="Changed";
         return new ServiceEntry{Name=name,DisplayName=name,State="Stopped",Supported=true,Dependents=new string[0],
-            Configuration=current,Backup=new ServiceBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Original=original,Target=ServiceStartupMode.Disabled}};
+            Configuration=current,Backup=new ServiceBackup{Version=observation=="Unverified"?1:2,Id=Guid.NewGuid().ToString("N"),Original=original,
+                Target=ServiceStartupMode.Disabled,VerifiedTarget=observation!="Unverified"}};
     }
     private static ServiceRuntimeObservation Running()
     {
@@ -128,6 +129,16 @@ internal static class RecoveryOverviewTests
             services.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==2&&
             services.Items.Count(i=>i.Status==RecoveryStatus.Unavailable&&!i.Recorded)==1,
             "service startup/runtime backups, pending and unverified intent, and unknown journal presence");
+        var legacyStartup=StartupService("MapsBroker","Unverified");
+        var interruptedStartup=StartupService("Fax","Unverified");interruptedStartup.Backup.Version=2;
+        var legacyOriginal=StartupService("RetailDemo","Original");legacyOriginal.Backup.Version=1;legacyOriginal.Backup.VerifiedTarget=false;
+        var inverseStartup=StartupService("WMPNetworkSvc","Changed");inverseStartup.Backup.RestorePending=true;
+        var inverseRuntime=RuntimeService("XblAuthManager","Changed");inverseRuntime.RuntimeBackup.Version=2;inverseRuntime.RuntimeBackup.RestorePending=true;
+        var serviceRecords=Empty();serviceRecords.Services=token=>new[]{legacyStartup,interruptedStartup,legacyOriginal,inverseStartup,inverseRuntime};
+        var startupRecovery=Section(RecoveryOverview.Read(serviceRecords,CancellationToken.None),RecoveryModule.Services);
+        Check(startupRecovery.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==4&&
+            startupRecovery.Items.Count(i=>i.Status==RecoveryStatus.FinalizeReview)==1,
+            "legacy or interrupted service target and interrupted inverse requests require review while original state permits finalization");
         var storage=Section(snapshot,RecoveryModule.StorageCleanup);
         Check(storage.Items.Count(i=>i.Status==RecoveryStatus.RollbackReview)==2&&
             storage.Items.Count(i=>i.Status==RecoveryStatus.ArchiveReview)==2&&
@@ -137,6 +148,13 @@ internal static class RecoveryOverviewTests
             storage.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==2,
             "storage restore review, archive review, conflict, unavailable, completed and unresolved");
         Check(storage.Items.Count(i=>!i.Recorded)==1,"archive without readable session is not counted as a recorded transaction");
+        var detached=Storage("Removed",true,true,true);detached.ArchiveVolumeId=Guid.NewGuid();detached.ArchiveVolumeUnavailable=true;
+        var detachedReleased=Storage("Released",false,false,false);detachedReleased.ArchiveVolumeUnavailable=true;
+        var external=Empty();external.Storage=()=>new[]{detached,detachedReleased};
+        var externalSection=Section(RecoveryOverview.Read(external,CancellationToken.None),RecoveryModule.StorageCleanup);
+        Check(externalSection.Items.Count(i=>i.Status==RecoveryStatus.Unavailable)==1&&
+            externalSection.Items.Count(i=>i.Status==RecoveryStatus.Completed)==1,
+            "offline archive volume suppresses recovery actions while durable release remains completed");
 
         string report=RecoveryOverview.Report(snapshot,true,false);
         string russian=RecoveryOverview.Report(snapshot,false,false);

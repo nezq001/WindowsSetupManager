@@ -16,6 +16,7 @@ namespace Wsm
         private string selectedService="";
         private Task<ServiceEntry[]> serviceRead;
         private CancellationTokenSource serviceReadCancellation;
+        private CancellationTokenSource serviceRuntimeCancellation;
 
         private string ServiceMode(ServiceSnapshot snapshot)
         {
@@ -208,13 +209,21 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Сохранённый исходный тип запуска: ","Saved original startup mode: ")+ServiceMode(backup.Original),13,Fg,true));
                 panel.Children.Add(Txt(state=="Conflict"?T("Конфликт: настройки отличаются от резервной копии. Откат заблокирован.","Conflict: configuration differs from the backup. Rollback is blocked."):
                     state=="Original"?T("Исходная конфигурация уже присутствует. Можно завершить восстановление.","Original configuration is already present. Recovery can be finalized."):
+                    state=="Unverified"?(backup.RestorePending?
+                        T("Предыдущий запрос восстановления не был подтверждён. Восстановите исходный тип в оснастке Windows и обновите список.",
+                            "A previous recovery request was not confirmed. Restore the original mode in Windows Services and refresh the list."):
+                        T("Целевой тип запуска не подтверждён журналом. Восстановите исходный тип в оснастке Windows и обновите список.",
+                            "The target startup mode was not recorded as verified. Restore the original mode in Windows Services and refresh the list.")):
                     T("Изменение соответствует сохранённой копии. Доступен откат.","Change matches the saved backup. Rollback is available."),13,Muted,false));
-                if(entry.Supported&&elevated&&state!="Conflict"&&entry.RuntimeBackup==null){
+                if(entry.Supported&&elevated&&(state=="Original"||state=="Changed")&&entry.RuntimeBackup==null){
                     var rollback=Btn(T("Восстановить исходный тип запуска","Restore original startup mode"),delegate{
                         string title=T("Восстановить тип запуска?","Restore startup mode?");
-                        string summary=entry.Name+"\n"+ServiceMode(config)+" → "+ServiceMode(backup.Original)+"\n\n"+
+                        var intent=state=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+                        string summary=state=="Original"?entry.Name+"\n"+ServiceMode(backup.Original)+"\n\n"+
+                            T("Winquora проверит исходную конфигурацию и завершит восстановление.","Winquora will verify the original configuration and finalize recovery."):
+                            entry.Name+"\n"+ServiceMode(config)+" → "+ServiceMode(backup.Original)+"\n\n"+
                             T("Winquora проверит конфигурацию службы и резервную копию. Если служба изменилась, откат будет остановлен.","Winquora verifies the service configuration and backup. A conflicting change stops recovery.");
-                        if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceManager.Restore(backup,english));}
+                        if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceManager.Restore(backup,config,intent,english));}
                     },true);rollback.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(rollback);
                 }
             }else if(entry.Supported&&elevated&&entry.RuntimeBackup==null){
@@ -282,7 +291,11 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Исходное состояние: ","Saved original state: ")+ServiceState(backup.Original.State.ToString()),13,Fg,true));
                 string message=state=="Original"?T("Исходное состояние уже присутствует. Восстановление можно завершить.","Original state is already present. Recovery can be finalized."):
                     state=="Pending"?T("Служба переходит в другое состояние. Обновите список после завершения перехода.","Service state is changing. Refresh the list after the transition."):
-                    state=="Unverified"?T("Целевое состояние не было зафиксировано в резервной копии. Восстановите исходное состояние в оснастке Windows и обновите список.","The target observation was not recorded in the backup. Restore the original state in Windows Services and refresh the list."):
+                    state=="Unverified"?(backup.RestorePending?
+                        T("Предыдущий запрос восстановления не был подтверждён. Восстановите исходное состояние в оснастке Windows и обновите список.",
+                            "A previous recovery request was not confirmed. Restore the original state in Windows Services and refresh the list."):
+                        T("Целевое состояние не было зафиксировано в резервной копии. Восстановите исходное состояние в оснастке Windows и обновите список.",
+                            "The target observation was not recorded in the backup. Restore the original state in Windows Services and refresh the list.")):
                     state=="Changed"?T("Состояние соответствует ожидаемому изменению. Можно проверить возможность восстановления.","The state matches the expected change. Recovery conditions can be checked."):
                     T("Конфликт конфигурации, процесса или состояния. Резервная копия сохранена.","Configuration, process or state conflict. Recovery backup retained.");
                 panel.Children.Add(Txt(message,13,Muted,false));
@@ -293,7 +306,10 @@ namespace Wsm
                             ServiceState(backup.Original.State.ToString())+"\n\n"+
                             T("Winquora проверит исходную конфигурацию и состояние, затем завершит восстановление.","Winquora will verify the original configuration and state, then finalize recovery."):
                             ServiceRuntimePreview(entry,backup.Original.State,impact);
-                        if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceRuntimeManager.Restore(backup,english));}
+                        var intent=state=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
+                        if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;
+                            RunServiceRuntimeAction(title,intent==ServiceRestoreIntent.ReverseVerifiedTarget,
+                                cancellation=>ServiceRuntimeManager.Restore(backup,entry.Configuration,entry.RuntimeObservation,intent,english,cancellation));}
                     },true);
                     rollback.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(rollback);
                 }else if(state=="Changed"&&!String.IsNullOrEmpty(entry.RuntimeUnavailable))
@@ -308,10 +324,63 @@ namespace Wsm
                     string title=target==ServiceRuntimeState.Running?T("Запустить службу?","Start service?"):T("Остановить службу?","Stop service?");
                     string summary=ServiceRuntimePreview(entry,target,impact)+"\n\n"+
                         T("Перед запросом управления службой будет сохранено её исходное состояние.","The original runtime state will be saved before sending the service control request.");
-                    if(PreviewConfirm(title,summary,action)){bool english=en;RunAction(title,()=>ServiceRuntimeManager.Apply(entry.Configuration,entry.RuntimeObservation,target,english));}
+                    if(PreviewConfirm(title,summary,action)){bool english=en;RunServiceRuntimeAction(title,true,
+                        cancellation=>ServiceRuntimeManager.Apply(entry.Configuration,entry.RuntimeObservation,target,english,cancellation));}
                 },false);button.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(button);
             }else if(!String.IsNullOrEmpty(entry.RuntimeUnavailable))
                 panel.Children.Add(Txt(T("Запуск и остановка недоступны: ","Start and stop unavailable: ")+entry.RuntimeUnavailable,13,Muted,false));
+        }
+
+        private void RunServiceRuntimeAction(string title,bool mayControl,Func<CancellationToken,string> operation)
+        {
+            if(serviceRuntimeCancellation!=null||closed)return;
+            var cancellation=new CancellationTokenSource();
+            serviceRuntimeCancellation=cancellation;
+            var dialog=new Window{Owner=this,Title=title,Width=Math.Min(570,Width-50),Height=255,MinWidth=350,MinHeight=220,
+                Background=Bg,Foreground=Fg,WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=FontFamily};
+            var panel=new StackPanel{Margin=new Thickness(18)};
+            dialog.Content=panel;
+            panel.Children.Add(Txt(mayControl?T("Проверка запроса управления службой","Verifying service control request"):
+                T("Проверка исходного состояния и журнала","Checking original state and recovery journal"),17,Fg,true));
+            var status=Txt(mayControl?
+                T("Winquora проверяет службу и журнал. Windows может продолжать уже отправленный запрос, если прекратить ожидание.",
+                  "Winquora is checking the service and journal. Windows may continue a submitted request if you stop waiting."):
+                T("Winquora проверяет исходное состояние перед завершением восстановления.",
+                  "Winquora is verifying the original state before finalizing recovery."),14,Muted,false);
+            status.Margin=new Thickness(0,8,0,10);panel.Children.Add(status);
+            if(BrandDesign.Motion)panel.Children.Add(new ProgressBar{Height=5,IsIndeterminate=true,Foreground=Accent});
+            Button cancel=null;
+            Action requestCancellation=delegate{
+                cancellation.Cancel();
+                status.Text=T("Прекращение ожидания запрошено. Дождитесь завершения текущего запроса Windows.",
+                    "Stop waiting requested. Waiting for the current Windows call to return.");
+                if(cancel!=null)cancel.IsEnabled=false;
+            };
+            cancel=Btn(T("Прекратить ожидание","Stop waiting"),requestCancellation,false);
+            cancel.HorizontalAlignment=HorizontalAlignment.Left;cancel.Margin=new Thickness(0,10,0,0);panel.Children.Add(cancel);
+            bool finished=false;
+            string result=null;
+            dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs args){
+                if(!finished){args.Cancel=true;requestCancellation();}
+            };
+            dialog.Loaded+=async delegate{
+                try{result=await Task.Run(()=>operation(cancellation.Token));}
+                catch(OperationCanceledException){
+                    result=mayControl?
+                        T("Ожидание прекращено. Windows может продолжить уже отправленный запрос. Обновите список служб и проверьте сохранённую запись восстановления перед новым действием.",
+                          "Waiting stopped. Windows may continue a submitted request. Refresh the service list and review any saved recovery entry before another action."):
+                        T("Завершение восстановления отменено. Обновите список и проверьте исходное состояние и журнал.",
+                          "Recovery finalization was canceled. Refresh the list and review the original state and journal.");
+                }catch(Exception error){result=error.GetBaseException().Message;}
+                finally{finished=true;dialog.Close();}
+            };
+            UpdateStatus();
+            try{dialog.ShowDialog();}
+            finally{
+                serviceRuntimeCancellation=null;cancellation.Dispose();
+                if(!closed)UpdateStatus();
+            }
+            if(!closed&&result!=null){cache.Clear();ResetHomeAssessment();Render();ReportDialog(title,result);}
         }
     }
 }
