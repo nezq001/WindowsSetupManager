@@ -23,7 +23,7 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) {throw "Test compilation failed"}
     & .\build\CoreTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Core tests failed"}
-    & $compiler @options /target:exe /main:DriverBrokerTests /out:build/DriverBrokerTests.exe @shared @broker (Join-Path $PSScriptRoot "tests\DriverBrokerTests.cs") (Join-Path $PSScriptRoot "tests\VendorStageTests.cs")
+    & $compiler @options /target:exe /main:DriverBrokerTests /out:build/DriverBrokerTests.exe @shared @broker (Join-Path $PSScriptRoot "tests\DriverBrokerTests.cs") (Join-Path $PSScriptRoot "tests\VendorStageTests.cs") (Join-Path $PSScriptRoot "tests\DriverBackupTests.cs")
     if ($LASTEXITCODE -ne 0) {throw "Driver broker test compilation failed"}
     & .\build\DriverBrokerTests.exe
     if ($LASTEXITCODE -ne 0) {throw "Driver broker tests failed"}

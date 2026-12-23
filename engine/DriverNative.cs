@@ -17,6 +17,12 @@ namespace Wsm
         public string CurrentVersion, CurrentProvider, CurrentHash, Hash, Signer;
         public uint Rank;
         public int ProblemCode;
+
+        internal DriverCandidate WithOriginalInf(string inf) {
+            var copy=(DriverCandidate)MemberwiseClone();
+            copy.CurrentInf=inf;
+            return copy;
+        }
     }
 
     // Every selectable node is provided by SetupAPI's compatible class-driver list for one present device.
@@ -262,6 +268,23 @@ namespace Wsm
 
         public static void Validate(DriverCandidate selection,bool reverse) {
             ResolveSelection(selection,reverse,null);
+        }
+        // A missing original is recoverable from backup only while the recorded
+        // target is still the active, signed node on the same device.
+        internal static bool HasRollbackOriginal(DriverCandidate selection) {
+            bool foundOriginal=false;
+            Visit(selection.Instance,delegate(IntPtr set,ref Device device,string id) {
+                WithNodes(set,ref device,id,delegate(IntPtr devices,ref Device d,DriverCandidate active,List<Node> found) {
+                    var nodes=Unambiguous(found).ToList();
+                    var target=nodes.SingleOrDefault(n=>SamePackage(n.Data,selection.Inf,selection.Section,selection.Version,selection.Provider,selection.Hash));
+                    if(target==null || ActiveNode(nodes,active)!=target || !Equal(active.ClassGuid,selection.ClassGuid) ||
+                        !Equal(target.Data.Signer,selection.Signer) || target.Data.Rank!=selection.Rank)
+                        throw new InvalidOperationException("Active target driver changed. Rollback stopped.");
+                    foundOriginal=nodes.Any(n=>SamePackage(n.Data,selection.CurrentInf,selection.CurrentSection,
+                        selection.CurrentVersion,selection.CurrentProvider,selection.CurrentHash));
+                });
+            });
+            return foundOriginal;
         }
         private delegate bool Bind(IntPtr devices, ref Device device, ref Driver driver);
         private static bool Change(DriverCandidate selection,bool reverse) {

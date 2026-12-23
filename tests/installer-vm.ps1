@@ -20,6 +20,9 @@ $invalid = Start-Process -FilePath $broker -ArgumentList @('install','invalid') 
 if ($invalid.ExitCode -ne 87) {throw 'Broker accepted invalid selection'}
 $invalidVendor = Start-Process -FilePath $broker -ArgumentList @("stage-vendor","invalid") -WindowStyle Hidden -Wait -PassThru
 if ($invalidVendor.ExitCode -ne 87) {throw "Broker accepted invalid vendor ticket"}
+$invalidBatch = Start-Process -FilePath $broker -ArgumentList @("batch-backup","invalid") -WindowStyle Hidden -Wait -PassThru
+if ($invalidBatch.ExitCode -ne 87) {throw "Broker accepted invalid backup batch ticket"}
+if ((Get-Item $exe).VersionInfo.ProductVersion -cne (Get-Item $broker).VersionInfo.ProductVersion) {throw 'UI and broker release versions differ'}
 $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
 try {
     if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Installed UI startup failed'}

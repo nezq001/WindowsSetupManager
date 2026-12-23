@@ -9,11 +9,13 @@ internal static class DriverBrokerTests
     public static void Main(string[] args)
     {
         VendorStageTests.Run();
+        DriverBackupTests.Run();
         string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-cab-test-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
             if(args.Length==1) {
                 Cabinet.Extract(args[0],dir);
-                DriverStage.VerifyPackage(dir,"Monitor",@"MONITOR\DELD0DA");
+                string original=DriverStage.VerifyPackage(dir,"Monitor",@"MONITOR\DELD0DA");
+                DriverBackupTests.RealPackage(original);
                 bool refused=false;
                 try { DriverStage.VerifyPackage(dir,"Monitor",@"MONITOR\WSM_FAKE"); } catch(InvalidDataException){refused=true;}
                 if(!refused) throw new InvalidDataException("Unmatched Hardware ID accepted");

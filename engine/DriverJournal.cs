@@ -13,8 +13,9 @@ namespace Wsm
     public sealed class DriverJournalRecord
     {
         public Guid Id;
+        public Guid? BackupId;
         public long Sequence;
-        public string CreatedUtc, StartedUtc, BootUtc, Phase, Error;
+        public string CreatedUtc, StartedUtc, BootUtc, Phase, Error, RestoredInf;
         public bool NeedReboot;
         public DriverCandidate Selection;
 
@@ -150,7 +151,8 @@ namespace Wsm
             row.RollbackAvailable=false;
             if (!active.Present) { row.Status="Missing"; return; }
             bool target=IsActive(active,row.Selection,true);
-            bool original=IsActive(active,row.Selection,false);
+            bool original=IsActive(active,row.Selection,false) || (!String.IsNullOrEmpty(row.RestoredInf) &&
+                IsActive(active,row.Selection.WithOriginalInf(row.RestoredInf),false));
             if (!target && !original) { row.Status="Drift"; return; }
 
             // WMI may report slightly different boot times between queries. Require the new
@@ -172,31 +174,42 @@ namespace Wsm
             else row.Status=restarted?"InstalledAfterRestart":"Installed";
         }
 
-        internal Guid Install(DriverCandidate selection, Func<bool> install)
+        private void CheckInstall(DriverCandidate selection,DriverJournalRecord[] all,DateTime booted)
+        {
+            var latest=all.Where(r=>Same(r.Instance,selection.Instance)).OrderByDescending(r=>r.Sequence).FirstOrDefault();
+            var active=read(selection.Instance);
+            if (!IsActive(active,selection,false) || active.ProblemCode!=0)
+                throw new InvalidOperationException("The original driver or device health changed. Refresh the selection.");
+            if (latest!=null) {
+                Observe(latest,active,booted);
+                if (!Restarted(latest,booted) && (latest.NeedReboot || !IsAccepted(latest)))
+                    throw new InvalidOperationException("Restart and verify the preceding driver operation first.");
+            }
+        }
+
+        internal void ValidateInstall(DriverCandidate selection)
+        {
+            using (acquire()) CheckInstall(selection,store.Read(),boot());
+        }
+
+        internal Guid Install(DriverCandidate selection, Func<bool> install,Guid? backupId=null)
         {
             if (selection==null || install==null) throw new ArgumentNullException();
             using (acquire()) {
                 var all=store.Read();
-                var latest=all.Where(r=>Same(r.Instance,selection.Instance)).OrderByDescending(r=>r.Sequence).FirstOrDefault();
                 var booted=boot();
-                var active=read(selection.Instance);
-                if (!IsActive(active,selection,false)) throw new InvalidOperationException("The original driver changed. Refresh the selection.");
-                if (latest!=null) {
-                    Observe(latest,active,booted);
-                    if (!Restarted(latest,booted) && (latest.NeedReboot || !IsAccepted(latest)))
-                        throw new InvalidOperationException("Restart and verify the preceding driver operation first.");
-                }
+                CheckInstall(selection,all,booted);
                 string timestamp=Stamp(now());
                 var row=new DriverJournalRecord {
                     Id=Guid.NewGuid(),Sequence=checked(all.Select(r=>r.Sequence).DefaultIfEmpty().Max()+1),
-                    CreatedUtc=timestamp,StartedUtc=timestamp,BootUtc=Stamp(booted),Selection=selection,Phase="Installing"
+                    CreatedUtc=timestamp,StartedUtc=timestamp,BootUtc=Stamp(booted),Selection=selection,Phase="Installing",BackupId=backupId
                 };
                 Apply(row,install,"InstallAccepted","InstallFailed");
                 return row.Id;
             }
         }
 
-        internal void Rollback(Guid id, Func<DriverCandidate,bool> restore)
+        internal void Rollback(Guid id, Func<DriverCandidate,bool> restore,Func<DriverJournalRecord,string> prepare=null)
         {
             if (restore==null) throw new ArgumentNullException("restore");
             using (acquire()) {
@@ -208,8 +221,19 @@ namespace Wsm
                 Observe(row,read(row.Instance),booted);
                 if (!row.RollbackAvailable)
                     throw new InvalidOperationException("Rollback is unavailable: "+row.Status);
+                // Preparation may restore the verified original package to Driver Store
+                // with a new published INF. Keep the historical identity and persist
+                // the new name in the intent before binding it to the device.
+                if(prepare!=null) {
+                    string inf=prepare(row);
+                    if(String.IsNullOrEmpty(inf) || System.IO.Path.GetFileName(inf)!=inf ||
+                        !inf.EndsWith(".inf",StringComparison.OrdinalIgnoreCase) || Same(inf,row.TargetInf))
+                        throw new InvalidDataException("Invalid restored INF name.");
+                    row.RestoredInf=inf;
+                }
+                var selection=String.IsNullOrEmpty(row.RestoredInf)?row.Selection:row.Selection.WithOriginalInf(row.RestoredInf);
                 row.StartedUtc=Stamp(now()); row.BootUtc=Stamp(booted); row.Phase="RollingBack"; row.NeedReboot=false; row.Error=null;
-                Apply(row,()=>restore(row.Selection),"RollbackAccepted","RollbackFailed");
+                Apply(row,()=>restore(selection),"RollbackAccepted","RollbackFailed");
             }
         }
         private void Apply(DriverJournalRecord row,Func<bool> change,string accepted,string failed)
@@ -246,11 +270,14 @@ namespace Wsm
         public static DriverJournalRecord[] Records() { return Ledger().Records(); }
         public static DriverJournalRecord Get(Guid id) { return Records().Single(r=>r.Id==id); }
         public static bool CanRollback(DriverJournalRecord record) { return record!=null && record.RollbackAvailable; }
-        public static Guid Install(DriverCandidate candidate,Func<bool> install)
-        { return Ledger().Install(candidate,install); }
+        internal static void ValidateInstall(DriverCandidate candidate) { Ledger().ValidateInstall(candidate); }
+        public static Guid Install(DriverCandidate candidate,Func<bool> install,Guid? backupId=null)
+        { return Ledger().Install(candidate,install,backupId); }
         public static void Rollback(Guid id,Func<DriverCandidate,bool> rollback)
         { Ledger().Rollback(id,rollback); }
-        private static string Describe(string state,bool en)
+        internal static void Rollback(Guid id,Func<DriverCandidate,bool> rollback,Func<DriverJournalRecord,string> prepare)
+        { Ledger().Rollback(id,rollback,prepare); }
+        internal static string Describe(string state,bool en)
         {
             switch (state) {
                 case "Missing": return en?"Device is absent. Reconnect it and refresh.":"Устройство отсутствует. Подключите его и обновите отчёт.";
@@ -279,11 +306,15 @@ namespace Wsm
                 row.Instance+Environment.NewLine+
                 (en?"Original → selected INF: ":"Исходный → выбранный INF: ")+row.BeforeInf+" → "+row.TargetInf+
                 Environment.NewLine+Describe(row.Status,en)+
+                (!row.BackupId.HasValue?"":Environment.NewLine+(en?"Original driver backup: ":"Резервная копия исходного драйвера: ")+
+                    Path.Combine(DriverBatch.BackupRoot,row.BackupId.Value.ToString("N")))+
+                (String.IsNullOrEmpty(row.RestoredInf)||SameInf(row.RestoredInf,row.BeforeInf)?"":Environment.NewLine+(en?"Restored published INF: ":"Восстановленный INF: ")+row.RestoredInf)+
                 (String.IsNullOrEmpty(row.ActiveInf)?"":(en?"   Active: ":"   Активный: ")+row.ActiveInf)+
                 (row.ProblemCode.HasValue?"   PnP "+row.ProblemCode.Value:"")+
                 (String.IsNullOrEmpty(row.Error)?"":Environment.NewLine+row.Error)+
                 (String.IsNullOrEmpty(row.ObservationError)?"":Environment.NewLine+row.ObservationError)));
         }
+        private static bool SameInf(string a,string b) { return String.Equals(a,b,StringComparison.OrdinalIgnoreCase); }
         private static object[] Values(string query,params string[] fields)
         {
             var options=new EnumerationOptions { ReturnImmediately=true,Rewindable=false,Timeout=TimeSpan.FromSeconds(15) };

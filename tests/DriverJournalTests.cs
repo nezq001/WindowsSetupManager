@@ -122,6 +122,27 @@ public static class DriverJournalTests
         });
         f.Active.Version="3.0";
         Check(f.Row.Status=="Drift","active package version drift");
+        f=new Fixture();
+        Guid backup=Guid.NewGuid();
+        f.Ledger.ValidateInstall(f.First);
+        Check(f.Store.Writes==0,"batch journal preflight is read-only");
+        id=f.Ledger.Install(f.First,()=>{f.Target();return false;},backup);
+        Check(f.Row.BackupId==backup,"verified backup identity persisted with install intent");
+        f.Ledger.Rollback(id,c=>{
+            var intent=f.Store.Read().Single();
+            Check(intent.BeforeInf=="oem1.inf" && intent.RestoredInf=="oem91.inf" && intent.BackupId==backup &&
+                c.CurrentInf=="oem91.inf" && c.CurrentHash==f.First.CurrentHash,"restaged alias durable before native rollback");
+            f.Original();f.Active.Inf=c.CurrentInf;return true;
+        },r=>{
+            Check(r.BackupId==backup && r.BeforeInf=="oem1.inf","rollback prepares exact backed-up original identity");
+            return "oem91.inf";
+        });
+        f.RestartWindows();
+        Check(f.Row.Status=="RolledBackAfterRestart" && f.Row.BeforeInf=="oem1.inf" && f.Row.ActiveInf=="oem91.inf","restored alias verified after reboot without rewriting history");
+        f.Active.Hash="wrong";Check(f.Row.Status=="Drift","restored alias still requires exact INF content");
+        f=new Fixture();id=f.Ledger.Install(f.First,()=>{f.Target();return false;},backup);
+        Reject<IOException>(()=>f.Ledger.Rollback(id,c=>{throw new Exception("Unexpected native rollback");},r=>{throw new IOException("Backup corrupted");}),"failed backup recovery cannot bind");
+        Check(f.Row.Status=="Installed" && f.Row.RollbackAvailable,"failed backup recovery preserves previous journal state");
         Console.WriteLine("Passed "+count+" driver journal checks.");
         return count;
     }

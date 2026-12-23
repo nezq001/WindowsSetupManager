@@ -93,6 +93,38 @@ internal static class CoreTests
             }
             int completed=0;
             Check(DriverBatch.Execute(plan,c=>{completed++;return 0;})==0 && completed==2,"batch completes in order");
+            var events=new System.Collections.Generic.List<string>();
+            Action<DriverCandidate> validate=c=>events.Add("validate:"+c.Instance);
+            Action<DriverCandidate> verify=c=>events.Add("verify:"+c.Instance);
+            Action<DriverCandidate[]> backup=items=>{
+                Check(items.SequenceEqual(plan),"backup receives entire selected plan");
+                events.Add("backup");
+            };
+            Func<DriverCandidate,int> apply=c=>{events.Add("apply:"+c.Instance);return 0;};
+            Check(DriverBatch.ExecuteWithBackup(plan,validate,backup,verify,apply)==0 &&
+                events.IndexOf("backup")>events.IndexOf("validate:"+second.Instance) &&
+                events.IndexOf("verify:"+second.Instance)<events.IndexOf("apply:"+first.Instance) &&
+                events.LastIndexOf("apply:"+first.Instance)<events.LastIndexOf("apply:"+second.Instance),"all backups verified before first binding");
+            events.Clear();
+            Reject<IOException>(()=>DriverBatch.ExecuteWithBackup(plan,validate,items=>{throw new IOException("Disk full");},verify,apply),"backup failure aborts plan");
+            Check(!events.Any(e=>e.StartsWith("apply:")),"backup failure leaves all devices untouched");
+            events.Clear();
+            Reject<InvalidDataException>(()=>DriverBatch.ExecuteWithBackup(plan,validate,backup,c=>{
+                if(c==second)throw new InvalidDataException("Backup changed");
+            },apply),"second backup cannot be verified");
+            Check(!events.Any(e=>e.StartsWith("apply:")),"failed second verification leaves first untouched");
+            events.Clear();
+            Reject<InvalidOperationException>(()=>DriverBatch.ExecuteWithBackup(plan,c=>{
+                if(c==second && events.Contains("backup"))throw new InvalidOperationException("Stale device");
+            },backup,verify,apply),"revalidation after backup detects stale second device");
+            Check(!events.Any(e=>e.StartsWith("apply:")),"stale plan after backup prevents all binding");
+            foreach(int stop in new[]{1,1223,3010}) {
+                events.Clear();
+                Check(DriverBatch.ExecuteWithBackup(plan,validate,backup,verify,c=>{events.Add("apply:"+c.Instance);return stop;})==stop &&
+                    events.Count(e=>e.StartsWith("apply:"))==1 && events.Contains("verify:"+second.Instance),"backed-up batch stops on "+stop);
+            }
+            using(new DriverOperationLock())using(new DriverOperationLock())
+                Check(true,"broker batch lock supports nested per-device journal lock on the same thread");
             Check(DriverTicket.CanStageClass("Display") && DriverTicket.CanStageClass("Net") && DriverTicket.CanStageClass("System") &&
                 !DriverTicket.CanStageClass("Firmware") && !DriverTicket.CanStageClass("SCSIAdapter"),"expanded class allowlist");
             Check(DriverTicket.IsChipset(@"PCI\VEN_8086&DEV_1234",new[]{@"PCI\CC_0C0500"}) &&

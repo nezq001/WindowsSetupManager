@@ -56,12 +56,21 @@ namespace Wsm.Tests
                 new DriverCandidate { Instance="TEST-B", Name="Test device B", CurrentInf="oem3.inf", Inf="oem4.inf", Version="2.0", Provider="Fixture" }
             };
             typeof(Shell).GetField("driverCandidates", Private).SetValue(window, candidates);
+            Field<HashSet<string>>("batchSelection").Clear();
             Call("Go", "drivers");
             var panel = Field<StackPanel>("body");
             var list = Descendants<ComboBox>(panel).Single();
             Assert(list.Items.Count == 2, "Missing local package choices.");
-            Assert(Descendants<CheckBox>(panel).Count(c=>c.Tag is DriverCandidate)==2, "Missing batch checkboxes.");
-            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Install checked drivers":"Установить выбранные драйверы")), "Missing batch action.");
+            var checks=Descendants<CheckBox>(panel).Where(c=>c.Tag is DriverCandidate).ToArray();
+            Assert(checks.Length==2, "Missing batch checkboxes.");
+            var apply=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Verify, back up and update selected":"Проверить, сохранить и обновить выбранные"));
+            Assert(!apply.IsEnabled,"Update action enabled for empty selection.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"0 / 20"),"Missing initial selected count.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"original drivers backed up":"резервную копию исходных драйверов")),"Missing backup guarantee in the update panel.");
+            checks[0].IsChecked=true;checks[1].IsChecked=true;
+            Assert(Field<HashSet<string>>("batchSelection").Count==2&&Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"2 / 20"),"Live selected count did not track checked packages.");
+            checks[0].IsChecked=false;checks[1].IsChecked=false;
+            Assert(!apply.IsEnabled&&Field<HashSet<string>>("batchSelection").Count==0,"Clearing selection did not disable the batch action.");
             list.SelectedIndex = 1;
             Assert(Descendants<TextBlock>(panel).Any(t => t.Text.Contains("TEST-B") && t.Text.Contains("oem3.inf → oem4.inf")), "Selected device or INF is wrong.");
             Assert(Descendants<Button>(panel).Any(b => Equals(b.Content,english ? "Install selected package" : "Установить выбранный пакет")), "Missing installation preview entry point.");
@@ -73,10 +82,10 @@ namespace Wsm.Tests
             string hex = new String('a',64);
             string guid = "10b226b5-234d-4e93-a222-40cf92d3f873";
             Func<string,string,bool> valid = (op,id) => (bool)validate.Invoke(null,new object[]{op,id});
-            Assert(valid("install",hex) && valid("stage-vendor",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2"),"Valid driver identity rejected.");
+            Assert(valid("install",hex) && valid("stage-vendor",hex) && valid("rollback",guid.Replace("-","")) && valid("stage",guid+".2") && valid("batch-backup",hex+","+new String('b',64)),"Valid driver identity rejected.");
             Assert(!valid("stage-vendor",hex+" ") && !valid("stage-vendor",@"C:\driver.exe") && !valid("install",hex+" ") && !valid("rollback"," "+guid.Replace("-","")) &&
                 !valid("stage",guid+".02") && !valid("stage",guid+".2 /extra") &&
-                !valid("install",@"C:\driver.inf") && !valid("unknown",hex),"Unexpected driver identity accepted.");
+                !valid("install",@"C:\driver.inf") && !valid("batch-backup",hex+","+hex) && !valid("batch-backup",hex+", C:\\driver.inf") && !valid("unknown",hex),"Unexpected driver identity accepted.");
         }
 
         private static void VendorSelection(bool english)
@@ -156,7 +165,21 @@ namespace Wsm.Tests
             var key=typeof(Shell).Assembly.GetType("Wsm.DriverTicket").GetMethod("Key",BindingFlags.Public|BindingFlags.Static);
             string expected=(string)key.Invoke(null,new object[]{newest});
             Assert(batch.Count==1&&batch.Contains(expected),"The selector included an unconfirmed provider or duplicate device instead of the newest exact package.");
-            Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Count(c=>c.Tag is DriverCandidate&&c.IsChecked==true)==1,"Confirmed checkbox state did not appear.");
+            var checks=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is DriverCandidate).ToArray();
+            Assert(checks.Count(c=>c.IsChecked==true)==1,"Confirmed checkbox state did not appear.");
+            checks.Single(c=>ReferenceEquals(c.Tag,older)).IsChecked=true;
+            Assert(checks.Count(c=>c.IsChecked==true)==1&&batch.Contains((string)key.Invoke(null,new object[]{older})),"Choosing another INF for the same device left conflicting selections.");
+            var batchId=Guid.NewGuid();
+            typeof(Shell).GetField("rollbackOptions",Private).SetValue(window,new[]{
+                new DriverJournalRecord{Selection=newest,BackupId=batchId,Status="PendingRestart",ActiveInf=newest.CurrentInf},
+                new DriverJournalRecord{Selection=differentProvider,BackupId=batchId,Status="Installed",ActiveInf=differentProvider.Inf,RollbackAvailable=true}
+            });
+            Call("Go","drivers");
+            panel=Field<StackPanel>("body");
+            Assert(Descendants<TextBlock>(panel).Count(t=>t.Text.Contains(batchId.ToString("N")))==2,"Batch backup location missing from the driver history.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Verification is pending":"Проверка ожидает")),"Pending restart state is missing from the driver history.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Active INF ":"Активный INF ")+differentProvider.Inf),"Missing verified active INF in driver history.");
+            Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,english?"Roll back driver":"Откатить драйвер"))==1,"Rollback offered to a pending restart or missing for a verified driver.");
             Call("ResetDriverPanel");
             typeof(Shell).GetField("vendorDevices",Private).SetValue(window,null);
             typeof(Shell).GetField("vendorInstance",Private).SetValue(window,null);
@@ -212,7 +235,7 @@ namespace Wsm.Tests
                 }
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection, unified search and confirmed-only queue (no installation).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, package catalog, driver and vendor INF selection, unified search, checked update count, backup and rollback history (no installation).");
                 return 0;
             }
             catch (Exception ex)
