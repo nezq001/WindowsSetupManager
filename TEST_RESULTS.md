@@ -91,3 +91,7 @@ First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupM
 - [Published prerelease v0.1.0-alpha.13](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.13) was downloaded and both assets matched the published SHA-256 manifest.
 - Setup `4c49ab8baa400e4a2aca087e83939793b4544c94d0392e843568104d48a59f2b`.
 - Portable `1616b16b8958d05f2dbdd8b36c1a0d259ff22b6896b7ab597b72a8ca98d58803`.
+
+### Alpha.13 repeated hosted regression
+
+Independent [maintenance stress campaign 51458897705](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705), based on the alpha.13 source, passed 20 consecutive isolated core suites. Each produced 470 PASS assertions (9,400 across all repeats), averaging 2.15 seconds per suite. All 20 published log files were downloaded and their PASS counts verified. The hosted file and directory symbolic-link tests ran without skips. No additional release was published by the stress workflow.

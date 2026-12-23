@@ -47,3 +47,5 @@ Alpha.13 passed the full hosted release pipeline and was published. The runner v
 ## 0.1.0-alpha.14 — in development
 
 Work continues on explicit read-only per-volume filesystem inspection, cancellable and coalesced storage journal reads with visible corrupt-record status, and an independent hosted maintenance regression campaign. Stress workflow [51458897705](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705) was dispatched for 20 repeated isolated suites. Later safety work will evaluate a separate-volume backup destination and historical state portability.
+
+The independent alpha.13 maintenance regression campaign completed successfully: 20 consecutive suites, 9,400 PASS assertions, no symbolic-link fixture skips. Downloaded logs confirmed all iteration counts. [CI campaign](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458897705).
