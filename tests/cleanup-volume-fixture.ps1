@@ -14,6 +14,24 @@ function Get-FixtureDisk([string]$ImagePath, [int[]]$OriginalDiskNumbers) {
     return $disk
 }
 
+function Mount-FixtureImageForUser([string]$ImagePath, [string]$AccountSid) {
+    if ($AccountSid -notmatch '^S-1-(?:[0-9]+-)*[0-9]+$' -or $ImagePath -match '["\r\n]' -or
+        !(Test-Path -LiteralPath $ImagePath -PathType Leaf)) { throw 'Invalid fixture identity or image path' }
+    if ((Get-DiskImage -ImagePath $ImagePath -ErrorAction Stop).Attached) { throw 'Fixture image is already attached' }
+    # The virtual-disk user filter and the NTFS permissions are distinct.
+    # Give access to the newly created image only to SYSTEM, Administrators and the disposable fixture user.
+    $descriptor = 'D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;' + $AccountSid + ')'
+    [System.Security.AccessControl.RawSecurityDescriptor]::new($descriptor) | Out-Null
+    $script = Join-Path (Split-Path -Parent $ImagePath) ('attach-' + [Guid]::NewGuid().ToString('N') + '.txt')
+    @(('select vdisk file="' + $ImagePath + '"'),('attach vdisk sd=' + $descriptor)) | Set-Content -LiteralPath $script -Encoding ASCII
+    try {
+        & (Join-Path $env:WINDIR 'System32\diskpart.exe') /s $script | Out-Host
+        if ($LASTEXITCODE -ne 0 -or !(Get-DiskImage -ImagePath $ImagePath -ErrorAction Stop).Attached) {
+            throw 'Attachment of the exact fixture image failed'
+        }
+    } finally { Remove-Item -LiteralPath $script -Force }
+}
+
 function New-CleanupFixtureVolume([string]$Folder, [string]$Id, $AccountSid) {
     $runnerTemp = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path.TrimEnd('\') + '\'
     $Folder = (Resolve-Path -LiteralPath $Folder).Path
@@ -32,7 +50,7 @@ function New-CleanupFixtureVolume([string]$Folder, [string]$Id, $AccountSid) {
         # DiskPart creates just the uniquely named new file. Partition operations use the image-bound CIM object below.
         & (Join-Path $env:WINDIR 'System32\diskpart.exe') /s $diskpartScript | Out-Host
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $imagePath -PathType Leaf)) { throw 'Creation of fixture VHD failed' }
-        Mount-DiskImage -ImagePath $imagePath -StorageType VHD -ErrorAction Stop | Out-Null
+        Mount-FixtureImageForUser $imagePath $AccountSid.Value
         $disk = Get-FixtureDisk $imagePath $originalDiskNumbers
         if ($disk.PartitionStyle -ne 'RAW' -or $disk.NumberOfPartitions -ne 0) { throw 'New fixture VHD is not empty' }
         Initialize-Disk -InputObject $disk -PartitionStyle GPT -ErrorAction Stop | Out-Null
@@ -53,7 +71,7 @@ function New-CleanupFixtureVolume([string]$Folder, [string]$Id, $AccountSid) {
         $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($AccountSid,$rights,[System.Security.AccessControl.AccessControlType]::Allow)
         $acl.AddAccessRule($rule)
         Set-Acl -LiteralPath $root -AclObject $acl
-        return [pscustomobject]@{ ImagePath=$imagePath; OriginalDiskNumbers=$originalDiskNumbers; Root=$root; Label=$label; VolumeUniqueId=$volume.UniqueId }
+        return [pscustomobject]@{ ImagePath=$imagePath; OriginalDiskNumbers=$originalDiskNumbers; Root=$root; Label=$label; VolumeUniqueId=$volume.UniqueId; AccountSid=$AccountSid.Value }
     } catch {
         if (Test-Path -LiteralPath $imagePath -PathType Leaf) {
             $image = Get-DiskImage -ImagePath $imagePath -ErrorAction SilentlyContinue
@@ -73,7 +91,7 @@ function Dismount-CleanupFixtureVolume($Fixture) {
 }
 
 function Mount-CleanupFixtureVolumeAtNewLetter($Fixture) {
-    Mount-DiskImage -ImagePath $Fixture.ImagePath -StorageType VHD -ErrorAction Stop | Out-Null
+    Mount-FixtureImageForUser $Fixture.ImagePath $Fixture.AccountSid
     $disk = Get-FixtureDisk $Fixture.ImagePath $Fixture.OriginalDiskNumbers
     $partitions = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter })
     if ($partitions.Count -ne 1) { throw 'Reattached fixture volume is unavailable' }

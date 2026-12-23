@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using Microsoft.Win32;
 using Wsm;
@@ -95,6 +97,23 @@ internal static class CleanupPublicLab
         if(phase=="prepare"){
             if(Directory.Exists(folder)||Directory.Exists(StorageCleanup.BackupDirectory))
                 throw new InvalidOperationException("Fresh separate-volume fixture profile required.");
+            // Verify that the disposable NTFS volume is writable by the fixture account itself.
+            string rootProbeFolder=Path.Combine(expectedRoot,"hosted-root-write-"+id.ToString("N"));
+            var security=new DirectorySecurity();
+            using(var identity=WindowsIdentity.GetCurrent()){
+                security.SetOwner(identity.User);
+                security.SetAccessRuleProtection(true,false);
+                security.AddAccessRule(new FileSystemAccessRule(identity.User,FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+            }
+            Directory.CreateDirectory(rootProbeFolder,security);
+            string rootProbe=Path.Combine(rootProbeFolder,"owned-file.tmp");
+            using(var stream=new FileStream(rootProbe,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
+                stream.WriteByte(42);stream.Flush(true);
+            }
+            File.Delete(rootProbe);
+            Check(!File.Exists(rootProbe),"disposable VHD root is writable by the standard-user fixture");
+            Directory.Delete(rootProbeFolder);
             var destination=StorageCleanup.BackupDestinations().Single(d=>String.Equals(d.Root,expectedRoot,StringComparison.OrdinalIgnoreCase));
             Check(!Directory.Exists(destination.BackupDirectory),"separate-volume discovery is read-only");
             Directory.CreateDirectory(folder);
