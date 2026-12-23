@@ -47,7 +47,9 @@ function New-CleanupFixtureVolume([string]$Folder, [string]$Id, $AccountSid) {
         }
         $root = [string]$partition.DriveLetter + ':\'
         $acl = Get-Acl -LiteralPath $root
-        $rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [System.Security.AccessControl.FileSystemRights]::CreateDirectories
+        # This new disposable volume is the test user's writable backup destination.
+        # The app must still create and verify its separate protected archive folder.
+        $rights = [System.Security.AccessControl.FileSystemRights]::Modify
         $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($AccountSid,$rights,[System.Security.AccessControl.AccessControlType]::Allow)
         $acl.AddAccessRule($rule)
         Set-Acl -LiteralPath $root -AclObject $acl

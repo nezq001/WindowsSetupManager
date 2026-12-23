@@ -114,12 +114,18 @@ internal static class CleanupPublicLab
             if(!String.IsNullOrEmpty(removed.Message))Console.WriteLine("Separate-volume operation detail: "+removed.Message);
             if(removed.State!="Removed"){
                 string probe=Path.Combine(destination.BackupDirectory,"hosted-write-probe-"+Guid.NewGuid().ToString("N")+".tmp");
+                bool created=false;
                 try{
-                    using(var stream=new FileStream(probe,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose)){
+                    using(var stream=new FileStream(probe,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
+                        created=true;
                         stream.WriteByte(42);stream.Flush(true);
                     }
-                    Console.WriteLine("Fixture-private DOS-path create/read-write/delete-on-close: success.");
-                }catch(Exception error){Console.WriteLine("Fixture-private DOS-path probe: HRESULT 0x"+unchecked((uint)error.HResult).ToString("X8"));}
+                    Console.WriteLine("Fixture-private DOS-path create/read-write: success.");
+                }catch(Exception error){Console.WriteLine("Fixture-private DOS-path creation: HRESULT 0x"+unchecked((uint)error.HResult).ToString("X8"));}
+                if(created){
+                    try{File.Delete(probe);Console.WriteLine("Fixture-private DOS-path owned file deletion: "+(!File.Exists(probe)));}
+                    catch(Exception error){Console.WriteLine("Fixture-private DOS-path deletion: HRESULT 0x"+unchecked((uint)error.HResult).ToString("X8"));}
+                }
             }
             Check(result.UsesSeparateVolume&&result.DestinationRoot==destination.Root&&result.RemovedBytes==expected.Length&&
                 result.BackupBytes>=expected.Length&&removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),
