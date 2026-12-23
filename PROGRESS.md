@@ -25,3 +25,9 @@ Owner requested autonomous development through 07:00 MSK (04:00 UTC on 24 Decemb
 Alpha.11 candidate implemented and verified locally (32 service checks, 22 cleanup checks, 11 large-file checks, all 17 UI pages and 12 read-only diagnostic reports). Real screenshots and bilingual instructions are included. Hosted native service fixture and release publishing are pending the candidate commit.
 
 The first hosted alpha.11 candidate was held back by the storage fixture ownership check. The token default-owner handling was corrected and the local suite reverified; the next hosted run will verify this on Windows Server.
+
+Alpha.11 was published successfully after the hosted retry. Both release assets downloaded and passed SHA-256 verification; the disposable runner's real service startup-mode rollback test passed. The owner PC remained unchanged outside isolated development fixtures. [Release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.11) · [CI](https://github.com/nezq001/WindowsSetupManager/actions/runs/51451797822).
+
+## 0.1.0-alpha.12 — in development
+
+Continuing the owner-directed session with bounded service runtime start/stop and recoverable state journal, verified release of redundant archives only after finalized restoration, storage volume overview and folder-level metadata aggregation. Source work remains isolated from actual owner-PC system operations. Next checkpoint will record integrated tests and release status.

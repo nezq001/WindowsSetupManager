@@ -40,3 +40,11 @@ GitHub verification and publishing status is tracked in the [Actions workflow](h
 Native SCM mutation tests are guarded to run solely on disposable GitHub-hosted Windows. The test runner compiled locally and the PowerShell fixture script parsed successfully. Actual Windows service runtime and startup configuration, user files, drivers and settings on the owner's computer have not been modified.
 
 The first hosted candidate run [51451410060](https://github.com/nezq001/WindowsSetupManager/actions/runs/51451410060) failed the storage fixture eligibility check and correctly skipped publishing. The owner check now compares the default owner in the Windows token, matching the owner assigned to newly created files while requiring ordinary rights for production mutation. The new owner assertion and entire local suite passed. The hosted retry is pending.
+
+### Published alpha.11
+
+- Source commit `287f811717a6135f68fa843aefb795ae1d07bb1b` passed [GitHub Actions run 51451797822](https://github.com/nezq001/WindowsSetupManager/actions/runs/51451797822), including the corrected elevated fixture ownership, UI and engine smoke, signed monitor stage-only, manifest rejection, installer/uninstaller and portable launch.
+- The hosted native SCM fixture performed and verified a real manual-to-disabled startup mode change and exact rollback, confirmed the original journal and other SCM fields, and removed the disposable fixture registration. No existing service or owner-PC driver was changed.
+- [Published prerelease v0.1.0-alpha.11](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.11) was downloaded and both assets matched the published SHA-256 manifest.
+- Setup `3cc4c5aeb9a30b26ee0790c2ccf9172bbbd5f8a95d79b0e474b015b552f14ca6`.
+- Portable `6abca47016b0f80668121555bf2e81568a6e58af13c155cc7774816a5be9e173`.
