@@ -1,6 +1,6 @@
 # Next actions
 
-1. Complete alpha.13 integration: scan progress and space guard, thumbnail cache, reparse tests, read-only recovery overview, hosted account acceptance and release checks.
+1. Complete alpha.14 integration: explicit read-only filesystem check, cancellable journal inventory and unavailable-record handling; monitor the repeated hosted maintenance suite.
 2. Extend the acceptance matrix and service recovery conflict scenarios without modifying protected services or the owner PC.
 3. Continue storage conflict, interrupted-operation and access-control testing; evaluate separate-volume backup support.
 4. Extend UI accessibility and offline/cancellation testing and improve driver offer coverage. Verify AppX reinstallation and additional startup sources in an isolated lab.

@@ -82,3 +82,12 @@ First hosted alpha.12 run [51455295122](https://github.com/nezq001/WindowsSetupM
 - Maintenance suites: 32 service startup, 92 service runtime, 55 storage cleanup, 7 storage volume, 14 large-file analysis, and 28 recovery overview checks. Three new profile checks verify that an absent directory, empty existing directory, and legacy journal without a lock remain read-only. Two local symbolic-link fixture cases were explicitly skipped on Win32 privilege error 1314; the hosted runner must exercise them.
 - Recovery overview tests verify independent provider failures, privacy-preserving default report, optional local paths, status and candidate distinctions, and cancellation. UI smoke verifies all five journal sections and report paths are excluded by default, plus actual progress text, three cleanup categories, workspace estimate and volume overview.
 - The expanded guarded standard-user acceptance program compiled and its PowerShell script parsed; actual elevated denial, thumbnail round trip and HKCU Run fixture will be executed only on a disposable hosted runner. Hosted CI also captures a genuine recovery UI screenshot from its isolated environment.
+
+### Published alpha.13
+
+- Source commit `e56731585606da34f1a983a0ee98011b15e542bd` passed [GitHub Actions run 51458537029](https://github.com/nezq001/WindowsSetupManager/actions/runs/51458537029).
+- Hosted elevated fixtures created and exercised file and directory symbolic links; the scan excluded their targets and retained unrelated source files. The public lab verified all elevated cleanup mutation gates, actual standard-user cleanup/restore/release, direct thumbnail-cache selection and restoration, and exact current-user `Run` registry command/type recovery in its disposable account. Existing native service runtime fixture tests passed.
+- The hosted UI smoke created an actual [Recovery overview screenshot](https://github.com/nezq001/WindowsSetupManager/blob/main/docs/screenshots/recovery-overview-light.png) in an isolated environment. It was downloaded and visually checked before publication.
+- [Published prerelease v0.1.0-alpha.13](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.13) was downloaded and both assets matched the published SHA-256 manifest.
+- Setup `4c49ab8baa400e4a2aca087e83939793b4544c94d0392e843568104d48a59f2b`.
+- Portable `1616b16b8958d05f2dbdd8b36c1a0d259ff22b6896b7ab597b72a8ca98d58803`.

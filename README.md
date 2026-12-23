@@ -16,7 +16,7 @@ Winquora показывает реальные данные этого комп�
 
 [Тёмная тема](docs/screenshots/settings-dark.png) · [Визуальная система](DESIGN_SYSTEM.md).
 
-[Менеджер служб](docs/screenshots/services-dark.png) · [Очистка накопителей на изолированных тестовых файлах](docs/screenshots/storage-cleanup-light.png).
+[Менеджер служб](docs/screenshots/services-dark.png) · [Очистка накопителей на изолированных тестовых файлах](docs/screenshots/storage-cleanup-light.png) · [Recovery Center на одноразовом GitHub Runner](docs/screenshots/recovery-overview-light.png).
 
 ## Как начать
 
