@@ -48,7 +48,7 @@ function Invoke-ReleasePreflight {
     $names=@('WindowsSetupManager-Setup-x64.exe','WindowsSetupManager-Portable-x64.zip')
     $setup=Join-Path $root $names[0]
     Assert-Publisher $setup $PublisherPin
-    if([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).ProductVersion -cne $Version){throw 'Installer ProductVersion differs from requested version.'}
+    if([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).ProductVersion.Trim() -cne $Version){throw 'Installer ProductVersion differs from requested version.'}
     $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $root $names[1]))
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.exe')
     try {

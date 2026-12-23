@@ -37,7 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (Get-Item dist/WindowsSetupManager-Setup-x64.exe).VersionInfo.ProductVersion
+          $version = (Get-Item dist/WindowsSetupManager-Setup-x64.exe).VersionInfo.ProductVersion.Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {throw 'Only an alpha release can be published here'}
           foreach ($line in Get-Content dist/SHA256SUMS.txt) {
             if ($line -notmatch '^([0-9a-f]{64})  (WindowsSetupManager-(?:Setup-x64\.exe|Portable-x64\.zip))$') {throw 'Malformed checksum file'}
