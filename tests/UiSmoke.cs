@@ -41,20 +41,20 @@ namespace Wsm.Tests
             if (!condition) throw new InvalidOperationException(message);
         }
 
-        private static void CaptureHostedRecovery()
+        private static void CaptureHostedView(string environmentVariable,string description)
         {
-            string requested=Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_RECOVERY");
+            string requested=Environment.GetEnvironmentVariable(environmentVariable);
             if(String.IsNullOrEmpty(requested))return;
             if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
-                throw new InvalidOperationException("Recovery capture requires a disposable hosted runner.");
+                throw new InvalidOperationException("UI capture requires a disposable hosted runner.");
             string folder=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")).TrimEnd('\\')+"\\";
             string path=Path.GetFullPath(requested);
-            if(!path.StartsWith(folder,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Recovery capture must stay in the runner temp directory.");
+            if(!path.StartsWith(folder,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("UI capture must stay in the runner temp directory.");
             window.UpdateLayout();Pump();var visual=(FrameworkElement)window.Content;
             var bitmap=new RenderTargetBitmap((int)Math.Ceiling(visual.ActualWidth),(int)Math.Ceiling(visual.ActualHeight),96,96,PixelFormats.Pbgra32);
             bitmap.Render(visual);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using(var stream=File.Create(path))encoder.Save(stream);
-            Console.WriteLine("PASS: actual hosted recovery overview captured.");
+            Console.WriteLine("PASS: actual hosted "+description+" captured.");
         }
 
         private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
@@ -445,7 +445,7 @@ namespace Wsm.Tests
             Assert(save.IsEnabled,"Recovery journal overview did not finish.");
             foreach(RecoveryModule module in Enum.GetValues(typeof(RecoveryModule)))
                 Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==RecoveryOverview.ModuleLabel(module,english)),"Missing recovery overview source: "+module);
-            if(english)CaptureHostedRecovery();
+            if(english)CaptureHostedView("WINQUORA_CAPTURE_RECOVERY","recovery overview");
             CleanupHistoryCancellation(english);
         }
 
@@ -472,6 +472,110 @@ namespace Wsm.Tests
                 Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Refresh history":"Обновить журнал")),"Cancelled history has no retry control.");
             }
             Assert(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead")==null,"Completed shared history task was retained.");
+        }
+
+        private static T HealthFixture<T>(Dictionary<string,object> fields) where T:class,new()
+        {
+            var value=new T();
+            foreach(var field in fields)typeof(T).GetProperty(field.Key).SetValue(value,field.Value,null);
+            return value;
+        }
+
+        private static void StorageHealthSelection(bool english)
+        {
+            typeof(Shell).GetField("storageHealthSnapshot",Private).SetValue(window,null);
+            typeof(Shell).GetField("storageHealthNote",Private).SetValue(window,null);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Assert(Field<Task<StorageHealthSnapshot>>("storageHealthRead")==null&&
+                Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Check physical disks":"Проверить физические диски")&&b.IsEnabled),
+                "Physical-disk health should start only on explicit request.");
+            var counters=HealthFixture<StorageReliabilityCounters>(new Dictionary<string,object>{
+                {"TemperatureCelsius",(byte)35},{"TemperatureMaxCelsius",(byte)70},{"WearPercent",(byte)17},{"PowerOnHours",(ushort)8192},
+                {"ReadErrorsTotal",0UL},{"WriteErrorsTotal",42UL},{"WriteErrorsUncorrected",0UL}
+            });
+            var healthy=HealthFixture<StorageHealthDisk>(new Dictionary<string,object>{
+                {"FriendlyName","Fixture NVMe"},{"SizeBytes",1099511627776UL},{"HealthStatus",(ushort)0},{"MediaType",(ushort)4},{"BusType",(ushort)17},
+                {"OperationalStatus",new ushort[]{2,0xD006,65000}},{"ReliabilityState",StorageReliabilityState.Available},{"Reliability",counters}
+            });
+            var warning=HealthFixture<StorageHealthDisk>(new Dictionary<string,object>{
+                {"FriendlyName","Fixture ambiguous"},{"HealthStatus",(ushort)1},{"ReliabilityState",StorageReliabilityState.Ambiguous},{"Reliability",counters}
+            });
+            var unknown=HealthFixture<StorageHealthDisk>(new Dictionary<string,object>{
+                {"FriendlyName","Fixture unknown"},{"HealthStatus",(ushort)5},{"BusType",(ushort)0},{"MediaType",(ushort)0},
+                {"ReliabilityState",StorageReliabilityState.NotReported}
+            });
+            var unavailable=HealthFixture<StorageHealthDisk>(new Dictionary<string,object>{
+                {"ReliabilityState",StorageReliabilityState.IdentityMismatch}
+            });
+            var snapshot=HealthFixture<StorageHealthSnapshot>(new Dictionary<string,object>{
+                {"CapturedUtc",DateTime.UtcNow},{"Disks",new[]{healthy,warning,unknown,unavailable}},{"IsPartial",true},{"InventoryError","TimedOut"}
+            });
+            typeof(Shell).GetField("storageHealthSnapshot",Private).SetValue(window,snapshot);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Func<string,bool> hasText=text=>Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(text));
+            Assert(hasText(english?"Physical disk health":"Состояние физических дисков")&&
+                hasText(english?"Windows-reported health: Healthy (0)":"Состояние по данным Windows: Исправен (0)")&&
+                hasText(english?"Windows-reported health: Warning (1)":"Состояние по данным Windows: Предупреждение (1)")&&
+                hasText(english?"Windows-reported health: Unknown (5)":"Состояние по данным Windows: Неизвестно (5)")&&
+                hasText(english?"Windows-reported health: Unavailable":"Состояние по данным Windows: Недоступно"),
+                "Physical-disk provider health statuses are missing or conflate unknown with unavailable.");
+            Assert(hasText("SSD (4)")&&hasText("NVMe (17)")&&hasText("OK (2)")&&hasText("65000")&&
+                hasText(english?"Ambiguous disk identity":"Неоднозначная идентификация диска")&&
+                hasText(english?"Disk identity mismatch":"Идентификация диска изменилась"),
+                "Physical-disk metadata and raw operational status are missing.");
+            Assert(hasText(english?"Only partial data was collected.":"Получена только часть данных.")&&
+                hasText(english?"The Windows storage provider timed out.":"Истекло время ожидания поставщика Windows."),
+                "Partial provider result and timeout status are missing.");
+            var expanders=Descendants<Expander>(panel).Where(e=>System.Windows.Automation.AutomationProperties.GetName(e).StartsWith(
+                english?"Reliability counters ":"Показатели надёжности ")).ToArray();
+            Assert(expanders.Length==1,"Reliability details must be available only for a uniquely verified report.");
+            expanders[0].IsExpanded=true;Pump();
+            Assert(hasText(english?"Temperature: 35 °C":"Температура: 35 °C")&&
+                hasText(english?"Maximum operating temperature: 70 °C":"Макс. рабочая температура: 70 °C")&&
+                hasText(english?"Device-reported wear: 17%":"Износ по данным устройства: 17%")&&
+                hasText(english?"Total read errors: 0":"Ошибки чтения всего: 0")&&
+                hasText(english?"Uncorrected read errors: Unavailable":"Неисправленные ошибки чтения: Недоступно"),
+                "Reliability counters do not preserve reported values or distinguish missing values from zero.");
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_STORAGE"))){
+                var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Physical disk health");
+                var viewport=Field<ScrollViewer>("scroll");
+                window.UpdateLayout();
+                viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
+                Pump();
+                CaptureHostedView("WINQUORA_CAPTURE_STORAGE","physical-disk health fixture");
+                viewport.ScrollToTop();
+            }
+            var toggle=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Hide disk details":"Скрыть данные дисков"));
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(!Field<bool>("storageHealthExpanded"),"Disk list did not collapse.");
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(Field<bool>("storageHealthExpanded"),"Disk list did not expand.");
+
+            var pending=new TaskCompletionSource<StorageHealthSnapshot>();
+            var cancellation=new CancellationTokenSource();
+            typeof(Shell).GetField("storageHealthRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("storageHealthCancellation",Private).SetValue(window,cancellation);
+            Call("CompleteStorageHealthRead",pending.Task,cancellation);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Refresh physical disks":"Обновить данные дисков")).IsEnabled,
+                "Pending disk read permits a duplicate refresh.");
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(Object.ReferenceEquals(Field<Task<StorageHealthSnapshot>>("storageHealthRead"),pending.Task),"Rendering started another disk read.");
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel disk check":"Отменить проверку дисков"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(cancellation.IsCancellationRequested&&hasText(english?"Cancelling disk check…":"Отмена проверки дисков…"),
+                "Disk check cancellation did not signal the pending request.");
+            var cancelled=HealthFixture<StorageHealthSnapshot>(new Dictionary<string,object>{
+                {"CapturedUtc",DateTime.UtcNow},{"Disks",new[]{healthy}},{"IsPartial",true},{"IsCancelled",true}
+            });
+            pending.SetResult(cancelled);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<Task<StorageHealthSnapshot>>("storageHealthRead")==null&&Field<CancellationTokenSource>("storageHealthCancellation")==null&&
+                Object.ReferenceEquals(Field<StorageHealthSnapshot>("storageHealthSnapshot"),cancelled)&&hasText(english?"Disk check cancelled.":"Проверка дисков отменена."),
+                "Cancelled partial result was discarded or the read was retained.");
+            Assert(Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Refresh physical disks":"Обновить данные дисков")).IsEnabled,
+                "Disk check cannot be refreshed after cancellation.");
+            typeof(Shell).GetField("storageHealthSnapshot",Private).SetValue(window,null);
+            typeof(Shell).GetField("storageHealthNote",Private).SetValue(window,null);
         }
 
         private static void ServiceInventory(bool english)
@@ -501,6 +605,9 @@ namespace Wsm.Tests
             var details=(StackPanel)panel.Children[panel.Children.IndexOf(list)+1];
             Assert(Descendants<TextBlock>(details).Any(t=>t.Text.StartsWith(english?"Recommendation: ":"Рекомендация: ")),"Service recommendation missing.");
             Assert(!Descendants<Button>(details).Any(b=>new[]{"Automatic","Automatic (delayed)","Manual","Disabled","Restore original startup mode","Автоматически","Автоматически (отложенный запуск)","Вручную","Отключена","Восстановить исходный тип запуска","Start service","Stop service","Restore original runtime state","Запустить службу","Остановить службу","Восстановить исходное состояние службы"}.Contains(b.Content as string)),"A protected service offered mutating controls.");
+            string eventLabel=english?"Recent service events":"Последние события службы";
+            Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,eventLabel)&&System.Windows.Automation.AutomationProperties.GetName(b)==eventLabel),
+                "Protected services retain the accessible read-only recent-event diagnostic.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(list.Items.OfType<ListBoxItem>().All(i=>((ServiceEntry)i.Tag).Supported),"Manageable-only service filter included protected services.");
             allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -611,6 +718,7 @@ namespace Wsm.Tests
                     search.Clear();
                     OptimizationSelection(english);
                     CleanupSelection(english);
+                    StorageHealthSelection(english);
                     ServiceInventory(english);
                     RuntimeServiceSelection(english);
                     DriverSelection(english);
@@ -622,7 +730,7 @@ namespace Wsm.Tests
                 Assert(!Directory.Exists(historyData),"Read-only UI initialization created a profile history directory.");
                 window.Close();
                 application.Shutdown();
-                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, service inventory/protection, cleanup and category selection, recovery navigation, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
+                Console.WriteLine("PASS: live Windows dashboard, 17 pages, RU/EN search, light and dark layouts, saved profiles, optimization and privacy selection, service inventory/protection, cleanup and category selection, physical-disk health fixtures, recovery navigation, developer package catalog, local/WUA/vendor batch selection, queue limits and rollback history (no installation or real setting changes).");
                 return 0;
             }
             catch (Exception ex)

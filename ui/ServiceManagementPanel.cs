@@ -203,6 +203,7 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Зависимости: ","Dependencies: ")+ServiceListText(config.Dependencies),13,Muted,false));
                 panel.Children.Add(Txt(T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents),13,Muted,false));
             }
+            AddServiceEventDiagnostics(panel,entry);
             if(entry.Backup!=null){
                 var backup=entry.Backup;
                 string state=entry.BackupStatus;

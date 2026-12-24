@@ -68,6 +68,7 @@ namespace Wsm
                 T("Проверьте временные файлы, выберите нужные и просмотрите изменения перед очисткой.",
                     "Scan temporary files, choose individual items and review the changes before cleanup."));
             RenderStorageVolumeOverview();
+            RenderStorageHealthPanel();
 
             var card = new StackPanel();
             card.Children.Add(Txt(T("Очистка с резервной копией", "Cleanup with backup"), 18, Fg, true));

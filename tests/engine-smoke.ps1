@@ -26,6 +26,15 @@ class ReadOnlyProbe {
             if(actions.Any(a=>string.IsNullOrWhiteSpace(a.Id)||string.IsNullOrWhiteSpace(a.Detail))) return 2;
             Console.WriteLine("{0,-12} {1,5} lines   {2,2} unavailable   {3} ms",section,lines.Length,lines.Count(l=>l.StartsWith("Unavailable")),timer.ElapsedMilliseconds);
         }
+        var disks=StorageHealthInventory.Read(System.Threading.CancellationToken.None);
+        if(disks.Disks==null||disks.Disks.Length>64||disks.Disks.Any(d=>(d.ReliabilityState==StorageReliabilityState.Available)!=(d.Reliability!=null)))return 9;
+        Console.WriteLine("physical health: {0} disks, {1} with associated counters, partial={2}, provider={3}",disks.Disks.Length,
+            disks.Disks.Count(d=>d.Reliability!=null),disks.IsPartial,disks.InventoryError??"available");
+        var serviceEvents=ServiceEventDiagnostics.Read("EventLog",System.Threading.CancellationToken.None);
+        if(serviceEvents.Matches==null||serviceEvents.Reviewed>2000||serviceEvents.Matches.Length>100||
+            serviceEvents.Matches.Any(e=>(e.Level!=2&&e.Level!=3)||e.TimeUtc<serviceEvents.WindowStartUtc||e.TimeUtc>serviceEvents.WindowEndUtc))return 10;
+        Console.WriteLine("service events: {0} reviewed, {1} selected, status={2}, partial={3}",serviceEvents.Reviewed,
+            serviceEvents.Matches.Length,serviceEvents.Status,serviceEvents.IsPartial);
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}
         try { SystemEngine.ManagePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}

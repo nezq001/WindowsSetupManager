@@ -119,3 +119,18 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - All 17 bilingual UI pages and all 12 read-only diagnostic report sections passed. UI fixtures exercise selected destination identity, source/destination estimates and disconnected archive gates, legacy startup and interrupted inverse recovery gating. Both the standard-user cleanup/VHD lab and native service lab compiled without running their mutation paths locally.
 - Installer and portable archive built and SHA-256 manifest generated. Earlier Windows PowerShell packaging failures were traced to a reflection-based vendor archive test that retained the application assembly in the build process. It now runs in a separate PowerShell process, and the full build, test and packaging command passed.
 - Hosted release gate includes actual separate-volume cleanup of an incompressible fixture, disconnected archive history, reattachment at a changed drive letter, exact restoration and redundant archive release. All volume creation and service mutation tests are restricted to disposable GitHub-hosted runners.
+
+## Alpha.16 working-tree verification (awaiting release integration)
+
+- The physical-disk provider passed 23 isolated checks and selected-service SCM event diagnostics passed 31. The complete working-tree local test run produced 706 explicit PASS lines including the latest cleanup ACL checks. Two privileged symlink fixtures remain hosted acceptance cases.
+- The full bilingual UI smoke passed all 17 pages, including manual disk-check activation, partial result, cancellation, unknown versus unavailable status, zero versus missing counters, and protected-service access to read-only event diagnostics.
+- Read-only native diagnostic probes returned three physical-disk metadata rows, no associated reliability-counter rows and 50 reviewed SCM warning/error records with zero exact matches for the EventLog service. Both probes completed successfully. Only counts and result status were printed. The probes issued only read-only queries against the local hardware and event-log providers.
+- Release workflow changes include exact two-asset checksum verification and a hosted physical-disk UI fixture screenshot. The screenshot and final packaged release remain pending.
+
+### Published alpha.15
+
+- [Hosted run 51468448600](https://github.com/nezq001/WindowsSetupManager/actions/runs/51468448600) passed the complete build and release pipeline. Real SCM verified-target startup journal and both runtime rollback directions passed.
+- The disposable VHD attachment uses an explicit user filter. The isolated standard-user account independently verified writable storage, then Winquora performed the real separate-volume backup, disconnection guard, exact volume remount at another drive letter, byte-exact restoration and explicit verified archive release. During disconnection, the source remained absent and the journal stayed unavailable, with no fallback action. The incompressible 65,536-byte source was held until the 65,574-byte archive and journal were verified.
+- [Published prerelease v0.1.0-alpha.15](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.15) was downloaded and both assets matched the SHA-256 manifest.
+- Setup bff3aaafc877e4687bfc385dedc9e5f3f9cc5cbaa51d86345137726e17e95c87.
+- Portable 3d6c8dddaceb13a60a3160c0ef45871f24a51222ce3aeef561c49c9164254b31.

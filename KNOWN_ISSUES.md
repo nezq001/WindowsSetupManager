@@ -11,3 +11,5 @@
 - Read-only filesystem checks require administrator access and support ready local NTFS, FAT, FAT32 and exFAT drive-letter volumes. They can report transient inconsistencies on changing volumes. Repair, offline scheduling and physical device health certification remain separate Windows operations.
 
 - The alternate cleanup archive destination supports ready fixed local NTFS drive-letter volumes with verified identity and private permissions. The same volume must be accessible for recovery; hardware loss or unreadable archives require independent recovery.
+
+- Physical disk health depends on the Windows storage provider and hardware. Some controllers and standard-user sessions expose metadata but no associated reliability counter rows. The UI reports these fields as unavailable. Selected-service event diagnostics are limited to the available local SCM warning/error log and exact structured-name matches within the selected time window.

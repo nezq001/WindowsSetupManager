@@ -60,3 +60,15 @@ Documentation for the SCM interfaces and service feature descriptions:
 - [Windows Server service descriptions](https://learn.microsoft.com/en-us/windows-server/security/windows-services/security-guidelines-for-disabling-system-services-in-windows-server)
 
 The linked service guidance targets specialized environments. Winquora uses feature descriptions for context and makes no blanket recommendation to disable services on desktop Windows.
+
+## Recent service events
+
+The detail view includes an explicit **Recent service events** check. Winquora reads warning and error events from the local System log and the Windows Service Control Manager provider for the preceding seven days. The newest events are examined first, with limits of 2,000 reviewed records and 100 matched entries. The report shows the observation window, the scan result, unreadable fields, unavailable or truncated messages and cancellation or timeout status.
+
+The selected canonical service name is checked against complete structured string fields. The current display name is also eligible when Windows inventory establishes an unambiguous match. A matching structured field establishes a mention of the selected name in that event. The actual event text, time and Windows context support diagnostic review. Messages are displayed locally and limited in length.
+
+The event scan uses a cooperative 15-second read budget and up to two seconds per EventLogReader read, with explicit cancellation. Windows calls and event formatting may finish after cancellation is requested. The result identifies a partial scan when any limit, provider failure or incomplete observation applies.
+
+- [Windows Event Log query model](https://learn.microsoft.com/windows/win32/wes/consuming-events)
+- [EventLogReader.ReadEvent](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventlogreader.readevent?view=netframework-4.8)
+- [EventLogRecord properties](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventlogrecord)
