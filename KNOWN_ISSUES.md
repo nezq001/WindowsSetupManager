@@ -1,8 +1,8 @@
 # Known issues and limits
 
 - Winquora is provisional due to potential trademark similarity with QUORA. Permanent external renaming is deferred.
-- Preview binaries lack a trusted publisher certificate; stable automatic updates remain gated by a trusted signed manifest and publisher verification.
-- No independent Windows 11 Home/Pro hardware laboratory has been provided. Full device binding, reboot and rollback verification remains open.
+- Application binaries lack a trusted publisher certificate. Automatic installation of updates requires a trusted signed manifest and publisher verification.
+- Driver acceptance covers two virtual Red Hat VirtIO network adapters on Windows 11 Enterprise LTSC x64. Physical Home/Pro systems and discrete graphics, chipset and vendor-specific packages still need hardware testing.
 - Some vendors use interactive download gateways, and external driver offers require exact compatible signed INF verification.
 - Policy, Windows edition and hardware capabilities can make configuration options unavailable.
 - Service writes support startup mode and conservative runtime control of the allowlisted optional services. External SCM tools or service triggers may race with Winquora. An unverified target state, interrupted inverse request or conflicting identity retains the journal and blocks automatic reverse controls until the original state can be observed. Legacy startup journals without verified-target evidence remain readable and can be finalized after the original configuration is observed.

@@ -20,7 +20,7 @@ prepare() {
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
-  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0-rc.1'
+  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
   if [[ "$WINQUORA_TEST_SOURCE" == true ]]; then
     cp "$RUNNER_TEMP/candidate"/WindowsSetupManager-{Setup-x64.exe,Portable-x64.zip} "$work/"
     head -n 3 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"

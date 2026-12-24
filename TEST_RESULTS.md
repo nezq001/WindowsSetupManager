@@ -1,8 +1,23 @@
 # Test results
 
+## Winquora 1.0.0
+
+[GitHub release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.0.0) from `763f31f573d038bd44f287d54abb7af1eacd2330`. The files were taken from the [Windows 11 x64 lab build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637781339) and matched the GitHub asset digests. Both packages started offline on a clean Windows 11 Enterprise LTSC evaluation guest, build 26100. Application publisher signing is unavailable.
+
+| Package | SHA-256 |
+|---|---|
+| Setup | `389fe014957d5908b458704dea38c7e0d32fb1bd8317677854378226c9b4fe4f` |
+| Portable | `3d9dc2889a68e334ae53553e72d8eef520228d5e9807824353f73303414820e0` |
+
+Both NetKVM catalogs had valid Microsoft Windows Hardware Compatibility Publisher signatures. Two separate VirtIO Net instances used one verified backup batch, `8b1e08a9-6b8a-4b8f-b206-0d7991ea187f`. The installed broker processed one batch and two individual rollback requests. After the first restart both adapters reported `oem1.inf` version `100.103.104.30200`. After the second restart both reported their original `oem0.inf` version `100.101.104.28500`. Both checks matched INF hashes, providers, sections, transaction IDs and PnP code 0. These checks cover virtual adapters with staged packages. Physical OEM hardware and internet throughput remain outside this test.
+
+The [Windows build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637799718) passed service recovery, standard-user and separate-volume cleanup, live INF readback, motion preference, UI navigation, System Restore and diagnostic checks. [Client maintenance](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637799919), [Server 2022 and 2025](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637799793), [nine journal upgrade jobs](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637799608) and [ten stress iterations](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637800005) passed. Published binaries upgraded [alpha.30](https://github.com/nezq001/WindowsSetupManager/actions/runs/51640214092) and [RC1](https://github.com/nezq001/WindowsSetupManager/actions/runs/51640214000) on Windows 11 ARM64 under x64 emulation with the local data fixture preserved.
+
 ## Winquora 1.0.0-rc.1
 
 Source `df3708e8f8d63e29a8fd4478a9a5e9b6e2a966ac`. [Windows build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622745733) tested update metadata handling, installed version display, navigation, setup, portable launch, standard-user recovery and System Restore. The [upgrade matrix](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803541) passed all nine service and cleanup journal migration jobs. [Ten regression runs](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803602) passed with 1,312 assertions per run. Both [Server compatibility jobs](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803617) passed. [Windows 11 ARM64](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803556) passed the client UI and native maintenance jobs.
+
+The [published package test](https://github.com/nezq001/WindowsSetupManager/actions/runs/51624086271) verified the alpha.30 upgrade, retained local data, setup removal, portable launch and bilingual UI under x64 emulation on Windows 11 ARM64 build 26200. The [offline x64 run](https://github.com/nezq001/WindowsSetupManager/actions/runs/51625569716) verified responsive installed and portable windows in an isolated Windows 11 Enterprise LTSC evaluation guest, build 26100. Both Microsoft-signed NetKVM catalogs validated. Both adapters reported problem code 0 with `oem0.inf`, version `100.101.104.28500`. The candidate was `oem1.inf`, version `100.103.104.30200`. This run timed out at broker confirmation.
 
 ## Previous maintenance preview
 
