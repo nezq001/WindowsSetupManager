@@ -79,8 +79,8 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
             Write-Lab "BROKER $Verb exit=$($process.ExitCode)"
             return
         }
-        $window = $process.MainWindowHandle
-        if ($window -ne [IntPtr]::Zero -and $process.MainWindowTitle -like 'Winquora*Driver Center') {
+        $window = [LabDialog]::FindDialog($process.Id)
+        if ($window -ne [IntPtr]::Zero) {
             $controls = [LabDialog]::Children($window,$process.Id)
             $description = $controls.Text -join [Environment]::NewLine
             $buttons = @($controls | Where-Object { $_.IsButton -and $_.Text.Replace('&','') -ceq $Button })

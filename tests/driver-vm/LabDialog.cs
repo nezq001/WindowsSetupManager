@@ -15,6 +15,9 @@ public static class LabDialog
     }
 
     private delegate bool Visitor(IntPtr handle, IntPtr context);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visit, IntPtr context);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr window, Visitor visit, IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
@@ -31,6 +34,22 @@ public static class LabDialog
     {
         int pid;
         return GetWindowThreadProcessId(window, out pid)!=0 && pid==expected && IsWindowVisible(window);
+    }
+
+    public static IntPtr FindDialog(int pid)
+    {
+        IntPtr dialog=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr window,IntPtr context) {
+            if (!Owned(window,pid)) return true;
+            var text=new StringBuilder(256);
+            GetWindowText(window,text,text.Capacity);
+            if (text.ToString()=="Winquora (Preview) \u2022 Driver Center") {
+                dialog=window;
+                return false;
+            }
+            return true;
+        },IntPtr.Zero);
+        return dialog;
     }
 
     public static Control[] Children(IntPtr parent, int pid)
