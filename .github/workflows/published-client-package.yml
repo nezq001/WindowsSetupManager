@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Published alpha tag
+        description: Published alpha or release candidate tag
         type: string
         required: true
       setup_sha256:

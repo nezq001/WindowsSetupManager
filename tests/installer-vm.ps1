@@ -20,17 +20,17 @@ $portableName = 'WindowsSetupManager-Portable-x64.zip'
 if ($upgrade -and (!$published -or $PortableOnly -or $UpgradeFromTag -cnotmatch '^v0\.1\.0-alpha\.[0-9]+$' -or
     $PreviousSetupSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'A verified earlier release installer is required for upgrade acceptance' }
 if ($published) {
-    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v0\.1\.0-alpha\.[0-9]+$' -or
+    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+$' -or
         $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw 'Exact published source and both verified package checksums are required'
     }
-    if ($upgrade -and [int]($UpgradeFromTag.Split('.')[-1]) -ge [int]($PublishedTag.Split('.')[-1])) { throw 'Upgrade source must precede target alpha' }
+    if ($upgrade -and $PublishedTag.Contains('-alpha.') -and [int]($UpgradeFromTag.Split('.')[-1]) -ge [int]($PublishedTag.Split('.')[-1])) { throw 'Upgrade source must precede target alpha' }
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000) { throw 'Windows 11 client required' }
     $metadata = gh release view $PublishedTag --repo $env:GITHUB_REPOSITORY --json tagName,isPrerelease,isDraft
     if ($LASTEXITCODE -ne 0) { throw 'Published release metadata unavailable' }
     $release = $metadata | ConvertFrom-Json
-    if ($release.tagName -cne $PublishedTag -or !$release.isPrerelease -or $release.isDraft) { throw 'Confirmed published alpha release required' }
+    if ($release.tagName -cne $PublishedTag -or !$release.isPrerelease -or $release.isDraft) { throw 'Confirmed published preview release required' }
     $packageDirectory = Join-Path $env:RUNNER_TEMP ('winquora-published-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $packageDirectory | Out-Null
     gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern $setupName --pattern $portableName --pattern SHA256SUMS.txt

@@ -64,6 +64,10 @@ internal static class CoreTests
             Check(ReleaseEngine.CompareStable("v10.0.0","2.99.99")>0 && ReleaseEngine.CompareStable("0.1.0+build.2","v0.1.0")==0,"stable SemVer precedence");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("01.2.3","0.1.0"),"malformed tag");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("1.2.3-beta","0.1.0"),"prerelease on stable channel");
+            const string stable=@"{""draft"":false,""prerelease"":false,""tag_name"":""v2.0.0""}";
+            Check(ReleaseEngine.DescribeRelease(stable,true).Contains("v2.0.0"),"stable release without notes");
+            Reject<InvalidDataException>(()=>ReleaseEngine.DescribeRelease(stable.Replace("false","true"),false),"draft update rejected");
+            Reject<InvalidDataException>(()=>ReleaseEngine.DescribeRelease("{}",true),"incomplete update rejected");
             SoftwareEngine.Export(file,new[]{"Git.Git"}); Check(SoftwareEngine.Import(file).Single()=="Git.Git","package set roundtrip");
             Reject<InvalidDataException>(()=>SoftwareEngine.Run(new[]{"unknown"},"install",true),"reject unknown package");
             Reject<ArgumentException>(()=>SystemEngine.Run("arbitrary",true),"unknown system command");

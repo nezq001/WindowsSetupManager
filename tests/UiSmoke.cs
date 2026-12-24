@@ -1550,6 +1550,9 @@ namespace Wsm.Tests
                     Pump();
                     window.UpdateLayout();
                     Assert(Field<StackPanel>("body").Children.Count >= 2, "Missing content: " + page);
+                    if(page=="settings" && ReleaseEngine.Version.Contains("-rc."))
+                        Assert(Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text.Contains(ReleaseEngine.Version)),
+                            "Installed version missing from preferences.");
                     var active = Field<Dictionary<string,CancellationTokenSource>>("cancellation");
                     foreach (var item in active.Where(kv => kv.Key.StartsWith(page + "/")).ToArray()) item.Value.Cancel();
                 }

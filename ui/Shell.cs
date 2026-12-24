@@ -302,7 +302,14 @@ public partial class Shell : Window {
         row.Children.Add(Btn(T("Тёмная","Dark"),delegate{SavePrefs(en,false);},!light));row.Children.Add(Btn(T("Светлая","Light"),delegate{SavePrefs(en,true);},light));body.Children.Add(Surface(stack));
         stack=new StackPanel();stack.Children.Add(Txt(T("Язык интерфейса","Display language"),16,Fg,true));row=new WrapPanel{Margin=new Thickness(0,10,0,0)};stack.Children.Add(row);
         row.Children.Add(Btn("Русский",delegate{SavePrefs(false,light);},!en));row.Children.Add(Btn("English",delegate{SavePrefs(true,light);},en));body.Children.Add(Surface(stack));
-        body.Children.Add(Btn(T("Проверить обновления Winquora","Check for Winquora updates"),delegate{bool english=en;RunRead("release",T("Обновления Winquora","Winquora updates"),()=>ReleaseEngine.Check(english));},false));AddReadStatus();
+        body.Children.Add(Txt(T("Установленная версия ","Installed version ")+ReleaseEngine.Version,15,Fg,true));
+        var check=Btn(T("Проверить обновления Winquora","Check for Winquora updates"),delegate{
+            bool english=en;
+            RunRead("release",T("Обновления Winquora","Winquora updates"),()=>ReleaseEngine.Check(english));
+        },false);
+        check.IsEnabled=!reads.ContainsKey("release") || reads["release"].Done;
+        body.Children.Add(check);
+        AddReadStatus();
     }
     private void SavePrefs(bool english,bool pale){
         using(var k=Registry.CurrentUser.CreateSubKey(PrefKey)){k.SetValue("Language",english?"en":"ru");k.SetValue("Theme",pale?"light":"dark");}
