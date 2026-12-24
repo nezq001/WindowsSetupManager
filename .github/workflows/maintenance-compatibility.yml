@@ -1,0 +1,42 @@
+name: Hosted maintenance compatibility matrix
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  maintenance:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile, run isolated tests and package
+        run: ./build.ps1 -Test -Package
+      - name: Read-only diagnostic reports
+        run: ./tests/engine-smoke.ps1
+      - name: Read-only bilingual UI and selection fixtures
+        run: ./tests/ui-smoke.ps1
+      - name: Native service recovery on a disposable fixture
+        shell: powershell
+        run: ./tests/service-lab.ps1
+      - name: Standard-user cleanup and recovery
+        shell: powershell
+        run: ./tests/cleanup-user-lab.ps1
+      - name: Separate-volume cleanup, replacement and remount recovery
+        shell: powershell
+        run: ./tests/cleanup-user-lab.ps1 -SeparateVolume
+      - name: Native read-only filesystem check
+        shell: powershell
+        run: ./tests/filesystem-lab.ps1
+      - name: Test installer on disposable Windows
+        run: ./tests/installer-vm.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maintenance-checksums-${{ matrix.runner }}
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
