@@ -31,7 +31,11 @@ internal static class StartupManagerTests
             string journal=StartupManager.TestPrefix+@"Software\WindowsSetupManager\StartupTransactions",id=disabled.BackupId.Value.ToString("N");
             using(var key=Registry.CurrentUser.OpenSubKey(journal,true)){
                 string exact=(string)key.GetValue(id,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+                string reordered="{\"Kind\":\"ExpandString\",\"Command\":\"%SystemRoot%\\\\example.exe /arg\",\"Version\":1,\"Name\":\"Fixture\"}";
+                key.SetValue(id,reordered,RegistryValueKind.String);
+                Check(StartupManager.List().Single(e=>e.Name=="Fixture").Command==original,"backup member order is independent of reflection order");
                 foreach(string malformed in new[]{exact.Substring(0,exact.Length-1)+",\"Command\":\"duplicate.exe\"}",
+                    reordered.Replace("\"Version\":1","\"Version\":1,\"Version\":1"),
                     exact.Substring(0,exact.Length-1)+",\"Unexpected\":true}",exact.Replace("\"Version\":1","\"Version\":\"1\"")}){
                     key.SetValue(id,malformed,RegistryValueKind.String);key.Flush();
                     RejectMalformed(()=>StartupManager.List(),"ambiguous or noncanonical startup backup refused");

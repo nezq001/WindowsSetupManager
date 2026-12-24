@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Published alpha or release candidate tag
+        description: Published version tag
         type: string
         required: true
       setup_sha256:
@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       upgrade_from:
-        description: Optional older published alpha tag for an in-place upgrade
+        description: Optional older published preview tag for an in-place upgrade
         type: string
         required: false
       previous_setup_sha256:
