@@ -1,0 +1,88 @@
+name: Render original Winluma assets
+on:
+  push:
+    branches: [winluma-art-tools]
+    paths: ['.github/workflows/render-winluma.yml']
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: winluma-art
+      - name: Generate the icon family and social preview
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-cairosvg python3-pil fonts-dejavu-core
+          /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import cairosvg, io, math
+          from PIL import Image, ImageDraw, ImageFont
+          out=Path("docs/brand")
+          out.mkdir(parents=True,exist_ok=True)
+          svg="""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="Winluma">
+            <defs>
+              <linearGradient id="tile" x1="0" y1="0" x2="0.85" y2="1">
+                <stop stop-color="#263777"/><stop offset=".64" stop-color="#17234d"/><stop offset="1" stop-color="#101930"/>
+              </linearGradient>
+              <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="12" y1="39" x2="54" y2="18">
+                <stop stop-color="#b2a0ff"/><stop offset=".46" stop-color="#8cadff"/><stop offset="1" stop-color="#46f4df"/>
+              </linearGradient>
+            </defs>
+            <rect x="1" y="1" width="62" height="62" rx="16" fill="url(#tile)" stroke="#6479bd" stroke-width=".8"/>
+            <path d="M11 22 20 45 Q22 50 24.5 45 L32 29 39.5 45 Q42 50 44 45 L53 16" fill="none" stroke="url(#ribbon)" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+            <path d="M32 6 Q33 14 41 15 Q33 16 32 24 Q31 16 23 15 Q31 14 32 6Z" fill="#ebffff"/>
+          </svg>
+          """
+          (out/'Winluma.svg').write_text(svg)
+          def render(source,side):
+              data=cairosvg.svg2png(bytestring=source.encode(),output_width=side,output_height=side)
+              return Image.open(io.BytesIO(data)).convert('RGBA')
+          for theme,fg in [('dark','#abceff'),('light','#294da7')]:
+              simple=svg[:svg.index('  <defs>')] + svg[svg.index('  <path'):]
+              simple=simple.replace('url(#ribbon)',fg).replace('#ebffff',fg)
+              (out/('Winluma-'+theme+'.svg')).write_text(simple)
+          icon=render(svg,1024).resize((512,512),Image.Resampling.LANCZOS)
+          icon.save("branding/Winluma.png",optimize=True)
+          sizes=[(i,i) for i in [16,20,24,32,40,48,64,96,128,256]]
+          icon.save("branding/Winluma.ico",sizes=sizes)
+          check=Image.open("branding/Winluma.ico")
+          assert check.ico.sizes()==set(sizes)
+          for size in sizes:
+              assert check.ico.getimage(size).size==size
+          print("ICO verified",sizes)
+          # Draw a sequence of contour lines that follows the two valleys of the ribbon.
+          w,h=1280,640
+          scale=2
+          base=Image.new("RGB",(w,h))
+          pix=base.load()
+          for x in range(w):
+              for y in range(h):
+                  a=math.exp(-((x-880)**2+(y-560)**2)/145000)
+                  b=math.exp(-((x-1230)**2+(y-65)**2)/100000)
+                  pix[x,y]=(int(11+18*a),int(17+28*a+42*b),int(40+72*a+42*b))
+          base=base.resize((w*scale,h*scale),Image.Resampling.BICUBIC)
+          d=ImageDraw.Draw(base,'RGBA')
+          for i in range(36):
+              points=[]
+              for x in range(480,1380,2):
+                  k=x-4*i
+                  y=342+i*6-116*math.cos((k-826)*0.018)-0.39*(k-840)
+                  points.append((x*scale,int(y*scale)))
+              for j in range(len(points)-1):
+                  d.line(points[j:j+2],fill=(146-2*i,162+2*i,255,min(175,max(0,j-75))),width=3)
+          base.paste(icon.resize((256,256),Image.Resampling.LANCZOS),(232,236),icon.resize((256,256),Image.Resampling.LANCZOS))
+          def label(x,y,text,size,weight,color):
+              font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans'+weight+'.ttf',size*scale)
+              d.text((2*x,2*y),text,fill=color,font=font,anchor="ls")
+          label(106,392,"Winluma",116,"-Bold","#f5f8ff")
+          label(114,477,"Make Windows yours.",42,"","#b9cdfb")
+          base.resize((w,h),Image.Resampling.LANCZOS).save(out/'social-preview.png',optimize=True)
+          PY
+          git rm -- branding/Winquora.ico branding/Winquora.png
+          git add -- branding/Winluma.ico branding/Winluma.png docs/brand
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Draw original Winluma ribbon, vector marks, multi-resolution icon and social preview"
+          git push origin HEAD:winluma-art
