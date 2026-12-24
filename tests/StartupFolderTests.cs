@@ -58,6 +58,20 @@ internal static class StartupFolderTests
         if (!value) throw new InvalidOperationException("Startup folder: " + label);
         Console.WriteLine("PASS startup folder: " + label);
     }
+    private static string CurrentAcl(string path)
+    { return File.GetAccessControl(path).GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access); }
+    private static void SimulateReinheritedAcl(string path)
+    {
+        // Older local NTFS builds preserve the original ACL on rename. Model the hosted behavior:
+        // inherited privileged ACEs become explicit while the current parent contributes inherited grants.
+        var acl = File.GetAccessControl(path);
+        if (!acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Any())
+        {
+            foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+            File.SetAccessControl(path, acl);
+        }
+    }
     private static void TestPinnedRestoreTarget(string parent)
     {
         string scope = Path.Combine(parent, "startup-reparse-lab"), startup = Path.Combine(scope, "Startup"), outside = Path.Combine(scope, "Outside"),
@@ -171,6 +185,19 @@ internal static class StartupFolderTests
             var history = list().Entries.Single(i => i.BackupId == disabled.BackupId);
             Check(history.State == StartupFolderState.Disabled && history.CanRestore && history.Identity.SecurityDescriptor == reviewed.Identity.SecurityDescriptor,
                 "disabled shortcut and original permissions reconcile after restart");
+            string quarantineMarker = Path.Combine(backup, disabled.BackupId + ".quarantine");
+            string beforeTransform = CurrentAcl(disabled.BackupPath);
+            SimulateReinheritedAcl(disabled.BackupPath);
+            if (beforeTransform != CurrentAcl(disabled.BackupPath))
+            {
+                Check(list().Entries.Any(i => i.BackupId == disabled.BackupId && i.State == StartupFolderState.Conflict && !i.CanRestore),
+                    "previously verified held ACL change rejects stale recovery evidence");
+                File.Delete(quarantineMarker); // simulate interruption after native rename but before held-ACL evidence marker
+            }
+            var transformed = list().Entries.Single(i => i.BackupId == disabled.BackupId);
+            Check(transformed.State == StartupFolderState.Disabled && transformed.CanRestore && transformed.ObservedAcl != reviewed.Identity.SecurityDescriptor,
+                "compatible NTFS re-inheritance with explicit converted ACEs is distinct from original ACL");
+            history = transformed;
             File.WriteAllText(link, "different file");
             var conflict = list().Entries.Single(i => i.BackupId == disabled.BackupId);
             Check(conflict.State == StartupFolderState.Conflict && !conflict.CanRestore && File.ReadAllText(link) == "different file", "restore conflict preserves occupied source");
@@ -181,6 +208,8 @@ internal static class StartupFolderTests
             Check(restored.State == StartupFolderState.Restored && File.Exists(link) && !File.Exists(disabled.BackupPath) &&
                 restored.Identity.Index == reviewed.Identity.Index && File.ReadAllText(link) == "synthetic link fixture, never executed",
                 "no-overwrite restore publishes original exact inode");
+            Check(CurrentAcl(link) == reviewed.Identity.SecurityDescriptor,
+                "restoration verifies original inherited ACL exactly after compatible re-inheritance");
             var after = list();
             Check(after.Entries.Any(i => i.BackupId == disabled.BackupId && i.State == StartupFolderState.Restored) && after.Entries.Any(i => i.Path == link && i.BackupId == null && i.CanDisable),
                 "historical completion and fresh registered shortcut remain independent");
@@ -225,11 +254,14 @@ internal static class StartupFolderTests
             Check(pending.State == StartupFolderState.RestorePending && pending.CanRestore, "durable restore intent enables explicit retry");
             Check(change(pending, true).State == StartupFolderState.Restored, "interrupted restore replays native rename safely");
             File.Delete(Path.Combine(backup, resumed.BackupId + ".restored")); // simulate interrupted completion marker in the isolated fixture
+            SimulateReinheritedAcl(link);
             var finalize = list().Entries.Single(i => i.BackupId == resumed.BackupId);
-            Check(finalize.State == StartupFolderState.RestorePending && finalize.CanRestore && File.Exists(link) && !File.Exists(resumed.BackupPath),
+            Check(finalize.State == StartupFolderState.RestorePending && finalize.CanRestore && File.Exists(link) && !File.Exists(resumed.BackupPath) &&
+                finalize.ObservedAcl != resumed.Identity.SecurityDescriptor,
                 "source restored before completion marker can be explicitly finalized");
-            Check(change(finalize, true).State == StartupFolderState.Restored && File.Exists(link) && File.Exists(Path.Combine(backup, resumed.BackupId + ".restored")),
-                "finalization retains already restored inode");
+            Check(change(finalize, true).State == StartupFolderState.Restored && File.Exists(link) && File.Exists(Path.Combine(backup, resumed.BackupId + ".restored")) &&
+                CurrentAcl(link) == resumed.Identity.SecurityDescriptor,
+                "finalization retains already restored inode and restores exact inherited ACL");
 
             Check(CreateHardLink(hard, link, IntPtr.Zero), "hardlink fixture created");
             File.WriteAllText(alternate, "synthetic alternate stream fixture");
@@ -282,6 +314,13 @@ internal static class StartupFolderTests
                 malformed.Entries.All(i => !i.CanDisable && !i.CanRestore) && File.Exists(link), "duplicate journal fields fail closed even with genuine private ACL");
             File.WriteAllBytes(genuine, genuineBytes);
             Check(list().Entries.Any(i => i.BackupId == resumed.BackupId && i.State == StartupFolderState.Restored), "exact journal fixture recovery restores historical state");
+            var legacy = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize< System.Collections.Generic.Dictionary<string, object>>(genuineJson);
+            legacy["Version"] = 1;
+            legacy.Remove("RootSecurity");
+            File.WriteAllText(genuine, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(legacy));
+            Check(list().Entries.Any(i => i.Path == genuine && i.State == StartupFolderState.Unavailable && !i.JournalVerified && !i.CanRestore),
+                "legacy transaction lacking original parent ACL evidence is visible and unavailable for mutation");
+            File.WriteAllBytes(genuine, genuineBytes);
             Directory.Move(startup, movedRoot);
             var unavailable = list();
             Check(!unavailable.IsAvailable && unavailable.Entries.Any(i => i.BackupId == resumed.BackupId && i.State == StartupFolderState.Unavailable && !i.CanRestore && !i.JournalVerified),
@@ -293,6 +332,25 @@ internal static class StartupFolderTests
             Directory.Delete(startup);
             Directory.Move(movedRoot, startup);
             TestPinnedRestoreTarget(scope);
+            // Create a final separate fixture to exercise unsafe held ACL and changed parent without disturbing prior journals.
+            var unsafeReview = list().Entries.Single(i => i.Path == url && i.BackupId == null);
+            var unsafeHeld = change(unsafeReview, false);
+            var parentAcl = Directory.GetAccessControl(startup);
+            using (var identity = WindowsIdentity.GetCurrent())
+                parentAcl.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.ReadAttributes, AccessControlType.Allow));
+            Directory.SetAccessControl(startup, parentAcl);
+            Check(list().Entries.Any(i => i.BackupId == unsafeHeld.BackupId && i.State == StartupFolderState.Conflict && !i.CanRestore) && File.Exists(unsafeHeld.BackupPath),
+                "changed original Startup parent ACL blocks restoration of retained shortcut");
+            // Restore the fixture parent exactly; no production ACL editing is involved.
+            var currentParentAcl = Directory.GetAccessControl(startup);
+            currentParentAcl.SetSecurityDescriptorSddlForm(unsafeHeld.RootSecurity, AccessControlSections.Access);
+            Directory.SetAccessControl(startup, currentParentAcl);
+            Check(list().Entries.Any(i => i.BackupId == unsafeHeld.BackupId && i.CanRestore), "original parent ACL fixture recovery re-enables verified restore");
+            var hostileAcl = File.GetAccessControl(unsafeHeld.BackupPath);
+            hostileAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Read, AccessControlType.Allow));
+            File.SetAccessControl(unsafeHeld.BackupPath, hostileAcl);
+            Check(list().Entries.Any(i => i.BackupId == unsafeHeld.BackupId && !i.CanRestore) && !File.Exists(url) && File.Exists(unsafeHeld.BackupPath),
+                "unrelated held ACL principal blocks recovery and leaves the quarantined inode untouched");
         }
         finally
         {

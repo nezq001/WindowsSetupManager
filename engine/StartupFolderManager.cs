@@ -29,7 +29,7 @@ namespace Wsm
         public DateTime? RecordedUtc { get; internal set; }
         public string Message { get; internal set; }
         internal CleanupFileIdentity Identity;
-        internal string Hash, JournalHash, RootEvidence;
+        internal string Hash, JournalHash, RootEvidence, RootSecurity, ObservedAcl;
     }
 
     public sealed class StartupFolderSnapshot
@@ -103,6 +103,7 @@ namespace Wsm
             public string Sid { get; set; }
             public string Root { get; set; }
             public string RootEvidence { get; set; }
+            public string RootSecurity { get; set; }
             public string Name { get; set; }
             public CleanupFileIdentity Identity { get; set; }
             public string Hash { get; set; }
@@ -115,9 +116,16 @@ namespace Wsm
             public string JournalHash { get; set; }
             public string Kind { get; set; }
         }
+        private sealed class StartupQuarantineEvidence
+        {
+            public int Version { get; set; }
+            public string Id { get; set; }
+            public string JournalHash { get; set; }
+            public string SecurityDescriptor { get; set; }
+        }
         private sealed class StartupScope : IDisposable
         {
-            internal readonly string Root, Backup, Evidence;
+            internal readonly string Root, Backup, Evidence, RootSecurity;
             private readonly FileSystemCheckSnapshot volume;
             private readonly DirectoryGuard rootGuard, localGuard;
             private readonly SafeFileHandle rootHandle;
@@ -140,7 +148,7 @@ namespace Wsm
                     volume = FileSystemCheck.ReadVolumeIdentity(Path.GetPathRoot(root));
                     if (!EligibleBackupVolume(volume) || !String.Equals(Path.GetPathRoot(local), volume.Root, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("The Startup folder and backup directory must be on the same fixed local NTFS volume.");
-                    rootHandle = OpenNative(root, Attributes, ShareRead | ShareWrite, OpenExisting, OpenReparse | BackupSemantics);
+                    rootHandle = OpenNative(root, Attributes | 0x20000, ShareRead | ShareWrite, OpenExisting, OpenReparse | BackupSemantics);
                     var info = Info(rootHandle);
                     rootIdentity = info;
                     if ((info.Attributes & (DirectoryAttribute | ReparseAttribute)) != DirectoryAttribute || info.Volume != volume.SerialNumber)
@@ -148,6 +156,7 @@ namespace Wsm
                     VerifyPath(rootHandle, root);
                     VerifyVolumeHandle(rootHandle, volume, root);
                     RequireStartupCaseInsensitive(rootHandle);
+                    RootSecurity = ReadStartupRootSecurity(rootHandle);
                     Evidence = volume.VolumeId.ToString("N") + ":" + info.Volume.ToString("X8") + ":" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8") + ":" + info.Created.Value.ToString("X16");
                 }
                 catch { Dispose(); throw; }
@@ -156,7 +165,10 @@ namespace Wsm
             {
                 if (!volume.Matches(FileSystemCheck.ReadVolumeIdentity(volume.Root))) throw new IOException("Startup volume mapping changed.");
                 VerifyDirectory(rootHandle, Root, rootIdentity);
+                if (ReadStartupRootSecurity(rootHandle) != RootSecurity) throw new IOException("Startup folder permissions changed during review.");
             }
+            private static string ReadStartupRootSecurity(SafeFileHandle handle)
+            { return ReadDirectorySecurity(handle).GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Access); }
             private void VerifyDirectory(SafeFileHandle handle, string path, NativeInfo expected)
             {
                 var current = Info(handle);
@@ -272,42 +284,65 @@ namespace Wsm
             string extension = Path.GetExtension(name);
             return extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase) || extension.Equals(".url", StringComparison.OrdinalIgnoreCase);
         }
-        private static string StartupSecurity(FileStream stream)
+        private static Dictionary<SecurityIdentifier, uint> StartupAccessMasks(RawSecurityDescriptor descriptor, bool original, WindowsIdentity identity)
         {
-            var security = stream.GetAccessControl();
+            var allowed = new[] { identity.User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) };
+            if (identity.Owner == null || !identity.Owner.Equals(descriptor.Owner) || descriptor.Group == null ||
+                (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0 || descriptor.DiscretionaryAcl == null || descriptor.DiscretionaryAcl.Count == 0)
+                throw new UnsupportedCleanupFileException("Startup shortcut has unsupported ownership or discretionary permissions.");
+            var masks = new Dictionary<SecurityIdentifier, uint>();
+            foreach (GenericAce entry in descriptor.DiscretionaryAcl)
+            {
+                var rule = entry as CommonAce;
+                if (rule == null || rule.IsCallback || !allowed.Contains(rule.SecurityIdentifier) || rule.AceQualifier != AceQualifier.AccessAllowed ||
+                    (entry.AceFlags & ~AceFlags.Inherited) != 0 || (original && !rule.IsInherited))
+                    throw new UnsupportedCleanupFileException("Startup shortcut permissions include unsupported access.");
+                uint prior;
+                masks.TryGetValue(rule.SecurityIdentifier, out prior);
+                masks[rule.SecurityIdentifier] = prior | unchecked((uint)rule.AccessMask);
+            }
+            uint userMask;
+            if (!masks.TryGetValue(identity.User, out userMask) || (userMask & (uint)FileSystemRights.FullControl) != (uint)FileSystemRights.FullControl)
+                throw new UnsupportedCleanupFileException("Startup shortcut must grant the current user inherited full control.");
+            return masks;
+        }
+        private static void VerifyStartupSecurityDescriptor(string security, string originalSecurity)
+        {
+            var actual = new RawSecurityDescriptor(security);
             using (var identity = WindowsIdentity.GetCurrent())
             {
-                var owner = security.GetOwner(typeof(SecurityIdentifier));
-                bool defaultOwner = identity.Owner != null && identity.Owner.Equals(owner);
-                int explicitCount = security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count;
-                if (!defaultOwner || security.AreAccessRulesProtected || explicitCount != 0)
-                    throw new UnsupportedCleanupFileException("Startup shortcut ownership or explicit permissions are unsupported. " +
-                        "Default owner matches: " + defaultOwner + "; current user owns file: " + identity.User.Equals(owner) +
-                        "; protected DACL: " + security.AreAccessRulesProtected + "; explicit rules: " + explicitCount +
-                        "; inherited rules: " + security.GetAccessRules(false, true, typeof(SecurityIdentifier)).Count + ".");
-                var allowed = new[] { identity.User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) };
-                var raw = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
-                if (raw.DiscretionaryAcl == null || raw.DiscretionaryAcl.Count == 0) throw new UnsupportedCleanupFileException("Startup shortcut has no supported access list.");
-                foreach (GenericAce entry in raw.DiscretionaryAcl)
+                var actualMasks = StartupAccessMasks(actual, originalSecurity == null, identity);
+                if (originalSecurity == null) return;
+                var original = new RawSecurityDescriptor(originalSecurity);
+                var originalMasks = StartupAccessMasks(original, true, identity);
+                if (!original.Owner.Equals(actual.Owner) || !original.Group.Equals(actual.Group))
+                    throw new UnsupportedCleanupFileException("Startup shortcut ownership changed after quarantine.");
+                foreach (var entry in actualMasks)
                 {
-                    var rule = entry as CommonAce;
-                    if (rule == null || rule.IsCallback || !allowed.Contains(rule.SecurityIdentifier) || rule.AceQualifier != AceQualifier.AccessAllowed || !rule.IsInherited)
-                        throw new UnsupportedCleanupFileException("Startup shortcut permissions include unsupported access.");
+                    uint originalMask;
+                    if (!originalMasks.TryGetValue(entry.Key, out originalMask) || (entry.Value & ~originalMask) != 0)
+                        throw new UnsupportedCleanupFileException("Startup shortcut has access grants outside the reviewed original permissions.");
                 }
             }
-            return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+        }
+        private static string StartupSecurity(FileStream stream, string originalSecurity)
+        {
+            var security = stream.GetAccessControl();
+            string descriptor = security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+            VerifyStartupSecurityDescriptor(descriptor, originalSecurity);
+            return descriptor;
         }
         private static CleanupFileIdentity StartupIdentity(SafeFileHandle handle, FileStream stream, string path, CancellationToken cancel, out string hash,
-            string stage = null)
+            string stage = null, string originalSecurity = null)
         {
             try
             {
                 var identity = Inspect(handle, path);
                 if (identity.Size <= 0 || identity.Size > StartupFileLimit) throw new UnsupportedCleanupFileException("Startup shortcut size is outside the supported bounds.");
-                identity.SecurityDescriptor = StartupSecurity(stream);
+                identity.SecurityDescriptor = StartupSecurity(stream, originalSecurity);
                 stream.Position = 0;
                 hash = HashStream(stream, identity.Size, cancel);
-                if (!identity.Matches(Inspect(handle, path)) || identity.SecurityDescriptor != StartupSecurity(stream)) throw new IOException("Startup shortcut changed during review.");
+                if (!identity.Matches(Inspect(handle, path)) || identity.SecurityDescriptor != StartupSecurity(stream, originalSecurity)) throw new IOException("Startup shortcut changed during review.");
                 return identity;
             }
             catch (UnsupportedCleanupFileException error)
@@ -316,13 +351,15 @@ namespace Wsm
                 throw new UnsupportedCleanupFileException(stage + ": " + error.Message);
             }
         }
-        private static CleanupFileIdentity ReadStartupFile(string path, CancellationToken cancel, out string hash)
+        private static CleanupFileIdentity ReadStartupFile(string path, CancellationToken cancel, out string hash, string originalSecurity = null)
         {
             using (var handle = OpenOrdinary(path, Read, ShareRead))
-            using (var stream = new FileStream(handle, FileAccess.Read)) return StartupIdentity(handle, stream, path, cancel, out hash);
+            using (var stream = new FileStream(handle, FileAccess.Read)) return StartupIdentity(handle, stream, path, cancel, out hash, null, originalSecurity);
         }
+        private static bool StartupPayloadMatches(CleanupFileIdentity expected, string expectedHash, CleanupFileIdentity actual, string actualHash)
+        { return expected != null && expected.Matches(actual) && expectedHash == actualHash; }
         private static bool StartupMatches(CleanupFileIdentity expected, string expectedHash, CleanupFileIdentity actual, string actualHash)
-        { return expected != null && expected.Matches(actual) && expected.SecurityDescriptor == actual.SecurityDescriptor && expectedHash == actualHash; }
+        { return StartupPayloadMatches(expected, expectedHash, actual, actualHash) && expected.SecurityDescriptor == actual.SecurityDescriptor; }
         private static T ReadStartupMetadata<T>(FileStream stream, string path, CancellationToken cancel, out string hash)
         {
             var identity = Inspect(stream.SafeFileHandle, path);
@@ -351,12 +388,15 @@ namespace Wsm
         private static StartupRecord ReadStartupRecord(FileStream stream, string path, CancellationToken cancel, out string hash)
         {
             var record = ReadStartupMetadata<StartupRecord>(stream, path, cancel, out hash);
-            if (record.Version != 1 || !ValidId(record.Id) || Path.GetFileName(path) != record.Id + ".json" || record.Sid != CurrentSid() ||
+            if (record.Version != 2 || !ValidId(record.Id) || Path.GetFileName(path) != record.Id + ".json" || record.Sid != CurrentSid() ||
                 !StartupName(record.Name) || record.Identity == null || record.Identity.Size <= 0 || record.Identity.Size > StartupFileLimit ||
-                String.IsNullOrEmpty(record.Identity.SecurityDescriptor) || !ValidHash(record.Hash) || String.IsNullOrEmpty(record.RootEvidence) || String.IsNullOrEmpty(record.Root) ||
+                String.IsNullOrEmpty(record.Identity.SecurityDescriptor) || !ValidHash(record.Hash) || String.IsNullOrEmpty(record.RootEvidence) || String.IsNullOrEmpty(record.Root) || String.IsNullOrEmpty(record.RootSecurity) ||
                 record.RecordedUtc.Kind != DateTimeKind.Utc || record.RecordedUtc < DateTime.FromFileTimeUtc(0) ||
                 record.Identity.Created < 0 || record.Identity.Modified < 0 || (record.Identity.Attributes & ~AllowedFileAttributes) != 0)
                 throw new IOException("Invalid Startup transaction journal.");
+            VerifyStartupSecurityDescriptor(record.Identity.SecurityDescriptor, null);
+            var rootSecurity = new RawSecurityDescriptor(record.RootSecurity);
+            if (rootSecurity.Owner == null || rootSecurity.DiscretionaryAcl == null) throw new IOException("Invalid Startup parent security evidence.");
             return record;
         }
         private static bool StartupIntentExists(string path, StartupRecord record, string journalHash, string kind, CancellationToken cancel)
@@ -373,21 +413,66 @@ namespace Wsm
         {
             string hash;
             var marker = ReadStartupMetadata<StartupIntent>(stream, path, cancel, out hash);
-            if (marker.Version != 1 || marker.Id != record.Id || marker.JournalHash != journalHash || marker.Kind != kind)
+            if (marker.Version != 2 || marker.Id != record.Id || marker.JournalHash != journalHash || marker.Kind != kind)
                 throw new IOException("Startup transaction marker is invalid.");
         }
         private static FileStream OpenStartupIntent(string path, StartupRecord record, string journalHash, CancellationToken cancel)
         {
             var stream = PathPresent(path) ? new FileStream(OpenOrdinary(path, Read, ShareRead), FileAccess.Read) :
-                WritePrivateRecord(path, new StartupIntent { Version = 1, Id = record.Id, JournalHash = journalHash, Kind = "Restore" }, true);
+                WritePrivateRecord(path, new StartupIntent { Version = 2, Id = record.Id, JournalHash = journalHash, Kind = "Restore" }, true);
             try { ValidateStartupIntent(stream, path, record, journalHash, "Restore", cancel); return stream; }
             catch { stream.Dispose(); throw; }
+        }
+        private static string ReadQuarantineEvidence(FileStream stream, string path, StartupRecord record, string journalHash, CancellationToken cancel)
+        {
+            string hash;
+            var evidence = ReadStartupMetadata<StartupQuarantineEvidence>(stream, path, cancel, out hash);
+            if (evidence.Version != 2 || evidence.Id != record.Id || evidence.JournalHash != journalHash || String.IsNullOrEmpty(evidence.SecurityDescriptor))
+                throw new IOException("Startup quarantine security evidence is invalid.");
+            VerifyStartupSecurityDescriptor(evidence.SecurityDescriptor, record.Identity.SecurityDescriptor);
+            return evidence.SecurityDescriptor;
+        }
+        private static string QuarantineEvidence(string path, StartupRecord record, string journalHash, CancellationToken cancel)
+        {
+            if (!PathPresent(path)) return null;
+            using (var handle = OpenOrdinary(path, Read, ShareRead))
+            using (var stream = new FileStream(handle, FileAccess.Read)) return ReadQuarantineEvidence(stream, path, record, journalHash, cancel);
+        }
+        private static FileStream OpenQuarantineEvidence(string path, StartupRecord record, string journalHash, string observed, CancellationToken cancel)
+        {
+            var stream = PathPresent(path) ? new FileStream(OpenOrdinary(path, Read, ShareRead), FileAccess.Read) :
+                WritePrivateRecord(path, new StartupQuarantineEvidence { Version = 2, Id = record.Id, JournalHash = journalHash, SecurityDescriptor = observed }, true);
+            try
+            {
+                if (ReadQuarantineEvidence(stream, path, record, journalHash, cancel) != observed)
+                    throw new IOException("The quarantined shortcut permissions changed after verification.");
+                return stream;
+            }
+            catch { stream.Dispose(); throw; }
+        }
+        [DllImport("advapi32.dll", ExactSpelling = true)]
+        private static extern uint SetSecurityInfo(SafeFileHandle handle, int objectType, uint securityInfo,
+            IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+        private static void RestoreStartupSecurity(SafeFileHandle handle, string originalSecurity)
+        {
+            VerifyStartupSecurityDescriptor(originalSecurity, null);
+            var acl = new RawSecurityDescriptor(originalSecurity).DiscretionaryAcl;
+            byte[] bytes = new byte[acl.BinaryLength];
+            acl.GetBinaryForm(bytes, 0);
+            var pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+            try
+            {
+                // Restore only the reviewed discretionary ACL on the exact owned inode; leave owner and group unchanged.
+                uint result = SetSecurityInfo(handle, 1, 0x20000004, IntPtr.Zero, IntPtr.Zero, pinned.AddrOfPinnedObject(), IntPtr.Zero);
+                if (result != 0) throw new System.ComponentModel.Win32Exception((int)result);
+            }
+            finally { pinned.Free(); }
         }
         private static StartupFolderEntry StartupRow(StartupScope scope, StartupRecord record, string journalHash)
         {
             return new StartupFolderEntry { Name = record.Name, Path = Path.Combine(scope.Root, record.Name),
                 BackupId = record.Id, BackupPath = Path.Combine(scope.Backup, record.Id + ".held"), RootEvidence = record.RootEvidence,
-                JournalHash = journalHash, Identity = record.Identity, Hash = record.Hash, SizeBytes = record.Identity.Size,
+                JournalHash = journalHash, Identity = record.Identity, Hash = record.Hash, SizeBytes = record.Identity.Size, RootSecurity = record.RootSecurity,
                 LastWriteUtc = DateTime.FromFileTimeUtc(record.Identity.Modified), RecordedUtc = record.RecordedUtc, JournalVerified = true };
         }
         private static StartupFolderEntry ReconcileStartup(StartupScope scope, StartupRecord record, string journalHash, CancellationToken cancel)
@@ -411,11 +496,18 @@ namespace Wsm
                     item.State = hasIntent && !held ? StartupFolderState.Restored : StartupFolderState.Conflict;
                     return item;
                 }
+                if (record.RootSecurity != scope.RootSecurity)
+                { item.State = StartupFolderState.Conflict; item.Message = "Startup folder permissions changed after the shortcut was reviewed."; return item; }
                 if (held == source) { item.State = StartupFolderState.Conflict; item.Message = "Both paths exist or neither path is available."; return item; }
                 string actualHash;
-                var actual = ReadStartupFile(held ? item.BackupPath : item.Path, cancel, out actualHash);
-                if (!StartupMatches(record.Identity, record.Hash, actual, actualHash))
+                bool moved = held || hasIntent;
+                var actual = ReadStartupFile(held ? item.BackupPath : item.Path, cancel, out actualHash, moved ? record.Identity.SecurityDescriptor : null);
+                if (!StartupPayloadMatches(record.Identity, record.Hash, actual, actualHash) || (!moved && actual.SecurityDescriptor != record.Identity.SecurityDescriptor))
                 { item.State = StartupFolderState.Conflict; item.Message = "The saved shortcut identity or content changed."; return item; }
+                string evidence = QuarantineEvidence(Path.Combine(scope.Backup, record.Id + ".quarantine"), record, journalHash, cancel);
+                if ((held && evidence != null && evidence != actual.SecurityDescriptor) || (!moved && evidence != null))
+                { item.State = StartupFolderState.Conflict; item.Message = "The quarantined shortcut permissions changed after verification."; return item; }
+                item.ObservedAcl = actual.SecurityDescriptor;
                 item.State = held ? (hasIntent ? StartupFolderState.RestorePending : StartupFolderState.Disabled) :
                     (hasIntent ? StartupFolderState.RestorePending : StartupFolderState.Prepared);
                 item.CanDisable = item.State == StartupFolderState.Prepared;
@@ -452,8 +544,8 @@ namespace Wsm
             if (PathPresent(Path.GetDirectoryName(scope.Backup)) && PathPresent(scope.Backup))
             using (var guard = scope.GuardBackup())
             {
-                var paths = StartupPaths(scope.Backup, StartupEntryLimit * 4, cancel);
-                if (paths.Length > StartupEntryLimit * 4) result.IsLimited = true;
+                var paths = StartupPaths(scope.Backup, StartupEntryLimit * 5, cancel);
+                if (paths.Length > StartupEntryLimit * 5) result.IsLimited = true;
                 long journalBytes = 0;
                 foreach (string path in paths.Where(p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).Take(StartupEntryLimit))
                 {
@@ -480,7 +572,7 @@ namespace Wsm
                 {
                     cancel.ThrowIfCancellationRequested();
                     string extension = Path.GetExtension(path);
-                    if ((extension != ".held" && extension != ".intent" && extension != ".restored") || !journals.Contains(Path.GetFileNameWithoutExtension(path)))
+                    if ((extension != ".held" && extension != ".intent" && extension != ".restored" && extension != ".quarantine") || !journals.Contains(Path.GetFileNameWithoutExtension(path)))
                         rows.Add(UnavailableStartup(path));
                 }
             }
@@ -499,7 +591,7 @@ namespace Wsm
                 if (++examined > StartupEntryLimit || bytes >= StartupTotalLimit) { result.IsLimited = true; break; }
                 string name = Path.GetFileName(path);
                 if (!StartupName(name) || claimed.Contains(name)) continue;
-                var row = new StartupFolderEntry { Name = name, Path = path, RootEvidence = scope.Evidence, State = StartupFolderState.Unsupported };
+                var row = new StartupFolderEntry { Name = name, Path = path, RootEvidence = scope.Evidence, RootSecurity = scope.RootSecurity, State = StartupFolderState.Unsupported };
                 rows.Add(row);
                 if (!names.Add(name)) { result.IsLimited = true; continue; }
                 try
@@ -507,7 +599,7 @@ namespace Wsm
                     string hash;
                     var identity = ReadStartupFile(path, cancel, out hash);
                     bytes += identity.Size;
-                    row.Identity = identity; row.Hash = hash; row.SizeBytes = identity.Size; row.LastWriteUtc = DateTime.FromFileTimeUtc(identity.Modified);
+                    row.Identity = identity; row.Hash = hash; row.ObservedAcl = identity.SecurityDescriptor; row.SizeBytes = identity.Size; row.LastWriteUtc = DateTime.FromFileTimeUtc(identity.Modified);
                     row.State = StartupFolderState.Registered; row.CanDisable = true;
                 }
                 catch (UnsupportedCleanupFileException error) { row.Message = error.Message; }
@@ -556,8 +648,8 @@ namespace Wsm
                     using (var guard = new DirectoryGuard(backup))
                     {
                         VerifyPrivateDirectory(Directory.GetAccessControl(backup));
-                        string[] paths = StartupPaths(backup, StartupEntryLimit * 4, cancel);
-                        result.IsLimited = paths.Length > StartupEntryLimit * 4;
+                        string[] paths = StartupPaths(backup, StartupEntryLimit * 5, cancel);
+                        result.IsLimited = paths.Length > StartupEntryLimit * 5;
                         result.Entries = paths.Where(p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
                             !paths.Any(j => String.Equals(j, Path.ChangeExtension(p, ".json"), StringComparison.OrdinalIgnoreCase)))
                             .Select(UnavailableStartup).ToArray();
@@ -580,6 +672,7 @@ namespace Wsm
                 var snapshot = ReadStartupSnapshot(scope, cancel);
                 var current = snapshot.Entries.SingleOrDefault(e => e.Name == reviewed.Name && e.BackupId == reviewed.BackupId && e.State == reviewed.State);
                 if (current == null || (restore ? !current.CanRestore : !current.CanDisable) || current.RootEvidence != reviewed.RootEvidence ||
+                    current.RootSecurity != reviewed.RootSecurity || current.ObservedAcl != reviewed.ObservedAcl ||
                     current.JournalHash != reviewed.JournalHash || !StartupMatches(reviewed.Identity, reviewed.Hash, current.Identity, current.Hash))
                     throw new InvalidOperationException("Startup shortcut or transaction changed. Refresh the inventory.");
                 if (!restore) scope.EnsureBackup();
@@ -591,26 +684,32 @@ namespace Wsm
                     string source = Path.Combine(scope.Root, current.Name);
                     bool finalize = restore && current.State == StartupFolderState.RestorePending && !PathPresent(held);
                     string from = restore && !finalize ? held : source, to = restore ? source : held;
-                    using (var handle = OpenOrdinary(from, Read | Write | Delete, 0))
+                    using (var handle = OpenOrdinary(from, Read | Write | Delete | 0x40000, 0)) // WRITE_DAC for exact inherited-permission restoration
                     using (var file = new FileStream(handle, FileAccess.ReadWrite))
                     {
                         string hash;
-                        var identity = StartupIdentity(handle, file, from, cancel, out hash, "Initial exclusive shortcut review");
-                        if (!StartupMatches(current.Identity, current.Hash, identity, hash) || (!finalize && PathPresent(to))) throw new IOException("Startup shortcut changed or target already exists.");
+                        string originalSecurity = current.Identity.SecurityDescriptor;
+                        var identity = StartupIdentity(handle, file, from, cancel, out hash, "Initial exclusive shortcut review", restore ? originalSecurity : null);
+                        if (!StartupPayloadMatches(current.Identity, current.Hash, identity, hash) || identity.SecurityDescriptor != current.ObservedAcl ||
+                            (!finalize && PathPresent(to))) throw new IOException("Startup shortcut changed or target already exists.");
                         file.Flush(true);
-                        var record = new StartupRecord { Version = 1, Id = id, Sid = CurrentSid(), Root = scope.Root, RootEvidence = scope.Evidence,
-                            Name = current.Name, Identity = identity, Hash = hash, RecordedUtc = DateTime.UtcNow };
+                        var record = new StartupRecord { Version = 2, Id = id, Sid = CurrentSid(), Root = scope.Root, RootEvidence = scope.Evidence, RootSecurity = scope.RootSecurity,
+                            Name = current.Name, Identity = current.Identity, Hash = hash, RecordedUtc = DateTime.UtcNow };
                         cancel.ThrowIfCancellationRequested();
                         using (var journalFile = fresh ? WritePrivateRecord(journal, record, true) : new FileStream(OpenOrdinary(journal, Read, ShareRead), FileAccess.Read))
                         {
                             string journalHash;
                             record = ReadStartupRecord(journalFile, journal, cancel, out journalHash);
                             if (!fresh && journalHash != current.JournalHash) throw new IOException("Startup journal changed after review.");
+                            if (record.RootSecurity != scope.RootSecurity) throw new IOException("Startup folder permissions changed after the shortcut was reviewed.");
                             string intent = Path.Combine(scope.Backup, id + ".intent");
+                            string quarantine = Path.Combine(scope.Backup, id + ".quarantine");
+                            using (var quarantineFile = restore && !finalize ? OpenQuarantineEvidence(quarantine, record, journalHash, current.ObservedAcl, cancel) : null)
                             using (var intentFile = restore ? OpenStartupIntent(intent, record, journalHash, cancel) : null)
                             using (var targetDirectory = finalize ? null : scope.OpenRenameTarget(restore))
                             {
-                                if ((!finalize && PathPresent(to)) || (finalize && PathPresent(held)) || !StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash, "Shortcut review before known-folder recheck"), hash))
+                                var checkedIdentity = StartupIdentity(handle, file, from, cancel, out hash, "Shortcut review before known-folder recheck", restore ? originalSecurity : null);
+                                if ((!finalize && PathPresent(to)) || (finalize && PathPresent(held)) || !StartupPayloadMatches(record.Identity, record.Hash, checkedIdentity, hash) || checkedIdentity.SecurityDescriptor != current.ObservedAcl)
                                     throw new IOException("Startup shortcut changed before the native rename.");
                                 if (currentKnownFolder != null && currentKnownFolder() != scope.Root) throw new IOException("The current user's Startup folder changed.");
                                 // A callback or an unrelated same-user process can change a directory's reparse metadata in place.
@@ -621,21 +720,36 @@ namespace Wsm
                                     scope.Verify();
                                     scope.VerifyBackup();
                                     if (targetDirectory != null) scope.VerifyRenameTarget(targetDirectory, restore);
-                                    if (!StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash, "Final shortcut review before native move"), hash))
+                                    checkedIdentity = StartupIdentity(handle, file, from, cancel, out hash, "Final shortcut review before native move", restore ? originalSecurity : null);
+                                    if (!StartupPayloadMatches(record.Identity, record.Hash, checkedIdentity, hash) || checkedIdentity.SecurityDescriptor != current.ObservedAcl)
                                         throw new IOException("Startup shortcut changed before the native rename.");
                                     ExplicitPrivateFileSecurity(journalFile);
                                     if (intentFile != null) ExplicitPrivateFileSecurity(intentFile);
+                                    if (quarantineFile != null) ExplicitPrivateFileSecurity(quarantineFile);
                                     cancel.ThrowIfCancellationRequested();
                                     if (!finalize) RenameStartupRelative(handle, targetDirectory, Path.GetFileName(to));
                                 }
                                 file.Flush(true);
-                                var moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash, "Shortcut review after native move");
-                                if (!StartupMatches(record.Identity, record.Hash, moved, hash)) throw new IOException("The quarantined shortcut requires recovery review.");
+                                var moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash, "Shortcut review after native move", originalSecurity);
+                                if (!StartupPayloadMatches(record.Identity, record.Hash, moved, hash)) throw new IOException("The quarantined shortcut requires recovery review.");
                                 if (restore)
-                                    using (var marker = WritePrivateRecord(Path.Combine(scope.Backup, id + ".restored"), new StartupIntent { Version = 1, Id = id, JournalHash = journalHash, Kind = "Restored" }, true)) { }
+                                {
+                                    scope.Verify();
+                                    if (moved.SecurityDescriptor != originalSecurity)
+                                    {
+                                        RestoreStartupSecurity(handle, originalSecurity);
+                                        file.Flush(true);
+                                        moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash, "Final shortcut permission verification");
+                                    }
+                                    if (!StartupMatches(record.Identity, record.Hash, moved, hash)) throw new IOException("Original shortcut permissions require recovery review.");
+                                    scope.Verify();
+                                    using (var marker = WritePrivateRecord(Path.Combine(scope.Backup, id + ".restored"), new StartupIntent { Version = 2, Id = id, JournalHash = journalHash, Kind = "Restored" }, true)) { }
+                                }
+                                else using (var evidence = OpenQuarantineEvidence(quarantine, record, journalHash, moved.SecurityDescriptor, CancellationToken.None)) { }
                                 var result = StartupRow(scope, record, journalHash);
                                 result.State = restore ? StartupFolderState.Restored : StartupFolderState.Disabled;
                                 result.CanRestore = !restore;
+                                result.ObservedAcl = moved.SecurityDescriptor;
                                 return result;
                             }
                         }
