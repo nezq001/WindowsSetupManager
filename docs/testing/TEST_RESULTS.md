@@ -1,5 +1,11 @@
 # Test results
 
+## Winluma 1.2.0 after the repository rename
+
+[Windows 11 x64 acceptance](WINDOWS_11_RELEASES.md) passed four daily startup checks across installed and portable copies on stable and preview channels. The guest used the published files without a GitHub token. The harness waited for the anonymous API quota to reset before opening the applications.
+
+[Windows CI](https://github.com/nezq001/Winluma/actions/runs/51660058309) tested subsequent source changes separately. The suite covers scheduling boundaries, local retry times, invalid metadata, preview selection and the settings view. These changes are not included in the published 1.2.0 binaries.
+
 ## Winquora 1.1.0 release preparation
 
 Application sources at [61c05a9](https://github.com/nezq001/Winluma/commit/61c05a9af3a2b566d1aa30fef8022ff5bb66163c). The production signing identity has yet to be provisioned. Version 1.1.1 is a disposable test target only.
