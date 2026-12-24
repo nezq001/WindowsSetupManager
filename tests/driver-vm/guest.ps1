@@ -126,21 +126,23 @@ if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
     if ($Bootstrap) {
-        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { return }
+        if (Test-Path "$root\guest.ps1") { return }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
         foreach ($file in @('guest.ps1','driver-lab-evidence.ps1','Winquora-Setup.exe','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
-        $principal = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $command = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
-        $action = New-ScheduledTaskAction -Execute "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $command
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $principal
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -User $principal -RunLevel Highest | Out-Null
-        Write-Lab "BOOTSTRAP registered for guest account $principal"
-        Start-ScheduledTask -TaskName $taskName
+        $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
+        Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -Value $command
+        Write-Lab 'BOOTSTRAP registered for guest account'
+        Start-Sleep -Seconds 3
+        & (Join-Path $root 'guest.ps1')
         return
     }
 
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmmss')
+    $marker = Join-Path $root "$boot.lock"
+    if (Test-Path $marker) { return }
+    [IO.File]::Open($marker,'CreateNew','Write','None').Dispose()
     $os = Get-CimInstance Win32_OperatingSystem
     Write-Lab "WINDOWS $($os.Caption) build=$($os.BuildNumber) boot=$($os.LastBootUpTime.ToUniversalTime().ToString('o'))"
     if (Test-Path (Join-Path $evidence 'Restored.json')) { return }
@@ -198,6 +200,7 @@ try {
         return
     }
     $null = Write-Phase Restored
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
     Write-Lab 'WINQUORA-LAB PASS BATCH-REBOOT-ROLLBACK'
 } catch {
     Write-Lab ("WINQUORA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
