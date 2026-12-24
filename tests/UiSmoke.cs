@@ -798,7 +798,11 @@ namespace Wsm.Tests
             typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(c,DateTime.UtcNow.AddDays(-30),null);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{a,b,c}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,28672L,null);
+            typeof(StorageCleanupPreview).GetProperty("FreeBytes").SetValue(preview,2L*1024*1024*1024,null);
+            typeof(StorageCleanupPreview).GetProperty("ExaminedCount").SetValue(preview,14,null);
+            typeof(StorageCleanupPreview).GetProperty("SkippedCount").SetValue(preview,11,null);
             typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-filter-backup"),null);
+            typeof(Shell).GetField("cleanupScannedAt",Private).SetValue(window,DateTime.Now);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
             Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
@@ -836,6 +840,16 @@ namespace Wsm.Tests
             Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{a.Path,b.Path,c.Path}),
                 "Path sort did not preserve candidate identities.");
             sort.SelectedItem=sort.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,"Size"));Pump();
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_CLEANUP_PREVIEW"))){
+                file(b.Path).IsChecked=true;
+                var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="File list filter");
+                var viewport=Field<ScrollViewer>("scroll");
+                window.UpdateLayout();
+                viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-235));
+                Pump();
+                CaptureHostedView("WINQUORA_CAPTURE_CLEANUP_PREVIEW","cleanup preview fixture");
+                viewport.ScrollToTop();
+            }
             selected.Clear();
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
         }

@@ -187,6 +187,58 @@ internal static class StorageCleanupTests
         Directory.Delete(outside);
         Directory.Delete(root);
     }
+
+    private static void TestPinnedArchiveDirectory(string scope)
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(true, false);
+        SecurityIdentifier owner;
+        using (var identity = WindowsIdentity.GetCurrent()) owner = identity.User;
+        security.SetOwner(owner);
+        security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        string directory = Directory.CreateDirectory(Path.Combine(scope, "bound-archive-fixture"), security).FullName;
+        string outside = Directory.CreateDirectory(Path.Combine(scope, "unrelated-archive-fixture")).FullName;
+        string path = Path.Combine(directory, "archive-fixture.gz"), unrelated = Path.Combine(outside, "archive-fixture.gz");
+        File.WriteAllText(unrelated, "unrelated fixture");
+        using (var parent = new StorageCleanup.CleanupArchiveDirectory(directory))
+        {
+            int junctionError = StartupFolderTests.SetJunction(directory, outside);
+            if (junctionError == 0)
+            {
+                bool refused = false;
+                try { using (var file = parent.Create(path)) { } }
+                catch (IOException) { refused = true; }
+                catch (Win32Exception) { refused = true; }
+                finally { StartupFolderTests.ClearJunction(directory); }
+                Check(refused && !File.Exists(path) && File.ReadAllText(unrelated) == "unrelated fixture",
+                    "late backup directory junction is refused before writing any archive bytes");
+            }
+            else Console.WriteLine("SKIP storage cleanup: Windows blocked in-place archive junction fixture (" + junctionError + ")");
+
+            File.WriteAllText(path, "existing fixture");
+            bool collision = false;
+            try { using (var file = parent.Create(path)) { } }
+            catch (Win32Exception) { collision = true; }
+            Check(collision && File.ReadAllText(path) == "existing fixture",
+                "relative backup creation preserves an occupied destination");
+            File.Delete(path);
+            using (var handle = parent.Create(path))
+            using (var archive = new FileStream(handle, FileAccess.ReadWrite))
+            {
+                var permissions = archive.GetAccessControl();
+                var rules = permissions.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                Check(archive.Length == 0 && permissions.AreAccessRulesProtected &&
+                    owner.Equals(permissions.GetOwner(typeof(SecurityIdentifier))) && rules.Count == 1 &&
+                    owner.Equals(rules[0].IdentityReference) && !rules[0].IsInherited,
+                    "both backup code paths create an empty explicitly private file before archiving data");
+            }
+        }
+        File.Delete(path);
+        File.Delete(unrelated);
+        Directory.Delete(directory);
+        Directory.Delete(outside);
+    }
     private static void RejectRelease(Action action, string label)
     {
         try { action(); }
@@ -1448,7 +1500,7 @@ internal static class StorageCleanupTests
             Check(retainedArchive.State == "Skipped" && retainedArchive.Message.Contains("archive volume identity verification") &&
                 retainedArchive.Message.Contains("Win32 5") && retainedArchive.Message.Contains("Incomplete archive cleanup") &&
                 !retainedArchive.ArchivePresent && retainedArchive.BackupBytes == 0 &&
-                File.Exists(retainedArchive.BackupPath) && File.Exists(compressed) &&
+                File.Exists(retainedArchive.BackupPath) && new FileInfo(retainedArchive.BackupPath).Length == 0 && File.Exists(compressed) &&
                 File.Exists(Path.Combine(localBackup, retainedArchive.ItemId + ".prepare")) &&
                 !File.Exists(Path.Combine(localBackup, retainedArchive.ItemId + ".json")),
                 "closed owned handle cannot hide primary error or cause path fallback deletion");
@@ -2053,6 +2105,7 @@ internal static class StorageCleanupTests
             TestExternalDestination(scope, historyRoot);
             TestRecordPublicationAndMissingParent(scope, historyRoot);
             TestPinnedRestoreDirectory(scope);
+            TestPinnedArchiveDirectory(scope);
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

@@ -232,7 +232,7 @@ namespace Wsm
         public const long ExternalJournalWorkspaceBytes = 4L * 1024 * 1024;
         private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000;
         private const uint Attributes = 0x80, ShareRead = 1, ShareWrite = 2;
-        private const uint OpenExisting = 3, CreateNew = 1, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
+        private const uint OpenExisting = 3, OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
         private const uint DirectoryAttribute = 0x10, ReparseAttribute = 0x400;
         private const uint AllowedFileAttributes = 0x80 | 0x20 | 0x100;
         private static readonly object MutationLock = new object();
@@ -734,8 +734,9 @@ namespace Wsm
                             if (volume != null) EnsureExternalRoot(destination, volume, access);
                         }
                         cancel.ThrowIfCancellationRequested();
-                        using (var guard = localSpace ? new DirectoryGuard(BackupRoot(scope)) : null)
-                        using (var external = localSpace && volume != null ? new ExternalDirectoryGuard(volume, destination.BackupDirectory, access) : null)
+                        using (var guard = localSpace && volume != null ? new DirectoryGuard(BackupRoot(scope)) : null)
+                        using (var archiveDirectory = localSpace ? new CleanupArchiveDirectory(
+                            volume == null ? BackupRoot(scope) : destination.BackupDirectory, volume, access) : null)
                         foreach (var candidate in selection)
                         {
                             if (cancel.IsCancellationRequested) break;
@@ -746,7 +747,7 @@ namespace Wsm
                             SetArchiveLocation(scope, item, volume, access);
                             bool continueBatch = true;
                             if (!localSpace) item.Message = "Insufficient or unavailable local journal workspace.";
-                            else continueBatch = RemoveOne(scope, item, preview, cancel, availableSpace);
+                            else continueBatch = RemoveOne(scope, item, preview, archiveDirectory, cancel, availableSpace);
                             items.Add(item);
                             if (!continueBatch)
                             {
@@ -769,7 +770,7 @@ namespace Wsm
             }
             return result;
         }
-        private static bool RemoveOne(string scope, StorageCleanupHistoryItem item, StorageCleanupPreview preview,
+        private static bool RemoveOne(string scope, StorageCleanupHistoryItem item, StorageCleanupPreview preview, CleanupArchiveDirectory archiveDirectory,
             CancellationToken cancel, Func<string, long> availableSpace)
         {
             bool ready = false, exclusionsChanged = false;
@@ -817,9 +818,7 @@ namespace Wsm
                             {
                                 cancel.ThrowIfCancellationRequested();
                                 stage = "archive creation";
-                                using (var archiveHandle = item.ArchiveVolume == null
-                                    ? OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse)
-                                    : CreateExplicitPrivateFile(item.NativeBackupPath))
+                                using (var archiveHandle = archiveDirectory.Create(item.BackupPath))
                                 {
                                     stage = "archive stream";
                                     FileStream archive;
@@ -830,18 +829,15 @@ namespace Wsm
                                         throw;
                                     }
                                     bool archiveFailed = false;
-                                    string createdArchiveSecurity = null;
                                     try
                                     {
-                                        if (item.ArchiveVolume != null)
-                                        {
-                                            stage = "archive canonical path verification";
-                                            VerifyPath(archiveHandle, item.BackupPath);
-                                            stage = "archive volume identity verification";
-                                            item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
-                                            stage = "archive private permissions before writing";
-                                            createdArchiveSecurity = ExplicitPrivateFileSecurity(archive);
-                                        }
+                                        stage = "archive canonical path verification";
+                                        archiveDirectory.Verify();
+                                        stage = "archive volume identity verification";
+                                        if (InspectArchive(item, archiveHandle).Size != 0)
+                                            throw new IOException("New archive is not empty.");
+                                        stage = "archive private permissions before writing";
+                                        string createdArchiveSecurity = ExplicitPrivateFileSecurity(archive);
                                         stage = "archive compression";
                                         using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
                                             CopyChecked(source, gzip, item.SizeBytes, cancel);
@@ -864,8 +860,7 @@ namespace Wsm
                                         stage = "compressed archive hash";
                                         item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
                                         stage = "archive private permissions after writing";
-                                        if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
-                                        else if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
+                                        if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
                                             throw new IOException("Archive permissions changed after creation.");
                                         stage = "source identity and permissions recheck";
                                         if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
@@ -893,13 +888,14 @@ namespace Wsm
                                                 throw new IOException("File changed after backup.");
                                             stage = "final reviewed minimum age verification";
                                             RequireReviewedMinimumAge(finalIdentity, preview);
+                                            stage = "final original volume verification";
+                                            VerifyVolumeHandle(handle, RequireJournalSourceVolume(item), item.Path);
                                             stage = "final backup volume verification";
-                                            EnsureCurrentArchiveVolume(item);
+                                            archiveDirectory.Verify();
                                             stage = "final archive native file verification";
                                             InspectArchive(item, archiveHandle);
                                             stage = "final archive permissions verification";
-                                            if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
-                                            else if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
+                                            if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
                                                 throw new IOException("Archive permissions changed after creation.");
                                             stage = "final exclusion verification";
                                             var finalExclusions = ReadExclusions(scope, cancel);
@@ -911,8 +907,9 @@ namespace Wsm
                                                 throw new IOException("Cleanup exclusions changed or became unavailable. Original and verified backup retained.");
                                             }
                                             cancel.ThrowIfCancellationRequested();
-                                            stage = "final original volume verification";
-                                            VerifyVolumeHandle(handle, RequireJournalSourceVolume(item), item.Path);
+                                            stage = "held archive permissions before source removal";
+                                            if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
+                                                throw new IOException("Archive permissions changed before source removal.");
                                             stage = "source native removal";
                                             MarkDelete(handle);
                                             // Hold both verified backup and durable journal open until the source handle closes.
@@ -2050,25 +2047,6 @@ namespace Wsm
             }
             return security;
         }
-        private static SafeFileHandle CreateExplicitPrivateFile(string nativePath)
-        {
-            byte[] descriptor = ExplicitPrivateFileDescriptor();
-            GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
-            try
-            {
-                var attributes = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)),
-                    SecurityDescriptor = pinned.AddrOfPinnedObject() };
-                SafeFileHandle handle = CreateFilePrivate(nativePath, Read | Write | Delete, 0, ref attributes, CreateNew, OpenReparse, IntPtr.Zero);
-                if (handle.IsInvalid)
-                {
-                    int error = Marshal.GetLastWin32Error();
-                    handle.Dispose();
-                    throw new Win32Exception(error);
-                }
-                return handle;
-            }
-            finally { pinned.Free(); }
-        }
         private static byte[] ExplicitPrivateFileDescriptor()
         {
             var security = new FileSecurity();
@@ -2116,40 +2094,13 @@ namespace Wsm
                 }
             }
             finally { pinned.Free(); }
-            using (var guard = new ExternalDirectoryGuard(volume, directory, access)) { }
-        }
-        private sealed class ExternalDirectoryGuard : IDisposable
-        {
-            private readonly DirectoryGuard directories;
-            private SafeFileHandle rootHandle;
-            internal ExternalDirectoryGuard(FileSystemCheckSnapshot volume, string directory, CleanupDestinationAccess access)
-            {
-                if (!volume.Matches(access.ReadVolume(volume.Root))) throw new IOException("Backup volume mapping changed.");
-                directories = new DirectoryGuard(directory);
-                try
-                {
-                    rootHandle = OpenNative(access.NativePath(volume, directory), Attributes | 0x20000, ShareRead | ShareWrite,
-                        OpenExisting, OpenReparse | BackupSemantics);
-                    if ((Info(rootHandle).Attributes & (DirectoryAttribute | ReparseAttribute)) != DirectoryAttribute)
-                        throw new IOException("Backup directory is redirected or invalid.");
-                    VerifyPath(rootHandle, directory);
-                    access.VerifyVolume(rootHandle, volume, directory);
-                    VerifyPrivateDirectory(ReadDirectorySecurity(rootHandle));
-                    if (!volume.Matches(access.ReadVolume(volume.Root))) throw new IOException("Backup volume mapping changed.");
-                }
-                catch { Dispose(); throw; }
-            }
-            public void Dispose()
-            {
-                if (rootHandle != null) rootHandle.Dispose();
-                directories.Dispose();
-            }
+            using (var guard = new CleanupArchiveDirectory(directory, volume, access)) { }
         }
         private static IDisposable OpenArchiveGuard(StorageCleanupHistoryItem item)
         {
             if (!item.ArchiveVolumeId.HasValue) return null;
             if (item.ArchiveVolume == null || item.BackupPath == null) throw new IOException("Backup volume is unavailable.");
-            return new ExternalDirectoryGuard(item.ArchiveVolume, Path.GetDirectoryName(item.BackupPath), item.DestinationAccess);
+            return new CleanupArchiveDirectory(Path.GetDirectoryName(item.BackupPath), item.ArchiveVolume, item.DestinationAccess);
         }
         private static DirectorySecurity ReadDirectorySecurity(SafeFileHandle handle)
         {
@@ -2295,7 +2246,7 @@ namespace Wsm
             var current = Info(handle);
             if ((current.Attributes & (DirectoryAttribute | ReparseAttribute)) != DirectoryAttribute || current.Volume != original.Volume ||
                 current.IndexHigh != original.IndexHigh || current.IndexLow != original.IndexLow)
-                throw new IOException("Private record directory identity changed.");
+                throw new IOException("Protected directory identity changed.");
             VerifyPath(handle, path);
             VerifyPrivateDirectory(ReadDirectorySecurity(handle));
         }
@@ -2680,9 +2631,6 @@ namespace Wsm
         { public int Length; public IntPtr SecurityDescriptor; [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle; }
         [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern bool CreateDirectoryNative(string path, ref SecurityAttributes attributes);
-        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-        private static extern SafeFileHandle CreateFilePrivate(string path, uint access, uint share, ref SecurityAttributes attributes,
-            uint disposition, uint flags, IntPtr template);
         [DllImport("advapi32.dll")]
         private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint information, out IntPtr owner,
             out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);

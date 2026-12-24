@@ -228,6 +228,19 @@ internal static class CleanupPublicLab
             "explicit retained archive verification confirms both hashes and leaves source, archive and journal unchanged");
     }
 
+    private static void VerifyPrivateArchivePermissions(string path)
+    {
+        using(var identity=WindowsIdentity.GetCurrent()){
+            var security=File.GetAccessControl(path);
+            var entries=security.GetAccessRules(true,true,typeof(SecurityIdentifier));
+            var rule=entries.Count==1?entries[0] as FileSystemAccessRule:null;
+            Check(security.AreAccessRulesProtected&&identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier)))&&
+                rule!=null&&identity.User.Equals(rule.IdentityReference)&&!rule.IsInherited&&
+                rule.AccessControlType==AccessControlType.Allow&&(rule.FileSystemRights&FileSystemRights.FullControl)==FileSystemRights.FullControl,
+                "new archive has protected explicit access for the isolated standard user only");
+        }
+    }
+
     private static void ExclusionFixture(string local,Guid id,byte[] original)
     {
         string folder=Path.Combine(local,"Temp","winquora-exclusion-fixture-"+id.ToString("N"));
@@ -422,6 +435,7 @@ internal static class CleanupPublicLab
             Check(result.UsesSeparateVolume&&result.DestinationRoot==destination.Root&&result.RemovedBytes==expected.Length&&
                 result.BackupBytes>=expected.Length&&removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),
                 "incompressible selected file removed only after archive on separate volume");
+            VerifyPrivateArchivePermissions(removed.BackupPath);
             var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
             Check(history.ArchiveVolumeId==destination.VolumeId&&history.ArchiveVolumeSerial==destination.SerialNumber&&
                 history.SourceVolumeId.HasValue&&history.SourceVolumeId.Value!=destination.VolumeId&&
@@ -541,6 +555,7 @@ internal static class CleanupPublicLab
             var result=StorageCleanup.Apply(preview,new[]{choice},CancellationToken.None);
             var removed=result.Items.Single();
             Check(removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),"selected file removed only with a retained verified archive");
+            VerifyPrivateArchivePermissions(removed.BackupPath);
             var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
             VerifyRetainedFixture(history,file);
             RawHashFixture(history,file,expected);
