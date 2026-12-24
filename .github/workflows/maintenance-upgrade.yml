@@ -1,0 +1,22 @@
+name: Published cleanup archive upgrade
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        legacy: ['11', '15']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./build.ps1
+      - name: Verify restoration across releases
+        shell: powershell
+        env:
+          LEGACY_RELEASE: ${{ matrix.legacy }}
+        run: ./tests/cleanup-upgrade-lab.ps1 -Release $env:LEGACY_RELEASE
