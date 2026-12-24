@@ -144,99 +144,50 @@ function Start-NextBoot {
 if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
-    if (Test-Path "$PSScriptRoot\update.ps1") {
-        function Confirm-UpdateEnvironment { Confirm-LabGuest }
-        & "$PSScriptRoot\update.ps1"
-        return
+$install=Split-Path $app
+$key='HKCU:\Software\WindowsSetupManager\UI'
+$data=Join-Path $env:LOCALAPPDATA 'WindowsSetupManager'
+$fixture=Join-Path $data 'upgrade-check.txt'
+function Install-Version($path,$v) {
+    if((Get-Item $path).VersionInfo.ProductVersion.Trim() -cne $v){throw 'Setup version mismatch'}
+    $proc=Start-Process -FilePath $path -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' -Wait -PassThru
+    if($proc.ExitCode -ne 0){throw "Setup exit $($proc.ExitCode)"}
+    foreach($file in @($app,$broker)){
+        if((Get-Item $file).VersionInfo.ProductVersion -cne $v){throw "Installed version mismatch $file"}
     }
-    if ($Bootstrap) {
-        if (Test-Path "$root\guest.ps1") {
-            & (Join-Path $root 'guest.ps1')
-            return
-        }
-        New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
-        foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winquora-Setup.exe','portable.zip','old','new')) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
-        }
-        $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
-        $run = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
-        try { $run.SetValue($taskName, $command) } finally { $run.Dispose() }
-        Write-Lab 'BOOTSTRAP registered for guest account'
-        Start-Sleep -Seconds 3
-        & (Join-Path $root 'guest.ps1')
-        return
-    }
-
-    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmmss')
-    $marker = Join-Path $root "$boot.lock"
-    if (Test-Path $marker) { return }
-    [IO.File]::Open($marker,'CreateNew','Write','None').Dispose()
-    $os = Get-CimInstance Win32_OperatingSystem
-    Write-Lab "WINDOWS $($os.Caption) build=$($os.BuildNumber) boot=$($os.LastBootUpTime.ToUniversalTime().ToString('o'))"
-    if (Test-Path (Join-Path $evidence 'Restored.json')) { return }
-    if (!(Test-Path (Join-Path $evidence 'Baseline.json'))) {
-        $setup = Start-Process -FilePath (Join-Path $root 'Winquora-Setup.exe') -ArgumentList @(
-            '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/LANG=english') -Wait -PassThru
-        if ($setup.ExitCode -ne 0 -or !(Test-Path -LiteralPath $broker)) {
-            throw "Winquora setup exit=$($setup.ExitCode); expected x64 broker: $broker"
-        }
-        Expand-Archive -LiteralPath "$root\portable.zip" -DestinationPath "$root\portable"
-        $portable = "$root\portable\WindowsSetupManager.exe"
-        if ((Get-FileHash $portable).Hash -ne (Get-FileHash $app).Hash -or
-            (Test-Path "$root\portable\Wsm.DriverHost.exe")) { throw 'Unexpected portable package contents.' }
-        Test-OfflineLaunch $app
-        Test-OfflineLaunch $portable
-        $assembly = [Reflection.Assembly]::LoadFrom($app)
-        $devices = @(Get-LabAdapters)
-        $old = Join-Path $root 'old'
-        $new = Join-Path $root 'new'
-        Confirm-Catalog $old
-        Confirm-Catalog $new
-        $oldInf = Join-Path $old 'netkvm.inf'
-        $newInf = Join-Path $new 'netkvm.inf'
-        Invoke-Pnp @('/add-driver', $oldInf, '/install')
-        $oldHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $oldInf).Hash
-        $newHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $newInf).Hash
-        if ($oldHash -eq $newHash) { throw 'Expected two distinct driver INF documents.' }
-        Invoke-Pnp @('/add-driver', $newInf)
-        $available = @([Wsm.DriverNative]::List())
-        $plan = @(foreach ($id in $devices) {
-            $entry = @($available | Where-Object { $_.Instance -ieq $id -and $_.CurrentHash -ieq $oldHash -and $_.Hash -ieq $newHash })
-            if ($entry.Count -ne 1) {
-                Invoke-Pnp @('/enum-devices','/instanceid',$id,'/drivers')
-                throw "Expected one Winquora candidate with both verified INF hashes for $id."
-            }
-            Write-Lab "PLAN $id $($entry[0].CurrentInf) $($entry[0].CurrentVersion) -> $($entry[0].Inf) $($entry[0].Version)"
-            $entry[0]
-        })
-        $null = Write-Phase Baseline $devices $plan.Inf
-        $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
-        $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
-        Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
-        $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
-        if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
-            !$rows[0].BackupId -or $rows[0].BackupId -ne $rows[1].BackupId) {
-            throw "Both updates must be accepted by Winquora in the same backup batch. Results: $($rows.Status -join ', ')."
-        }
-        Start-NextBoot
-        return
-    }
-    $null = [Reflection.Assembly]::LoadFrom($app)
-    if (!(Test-Path (Join-Path $evidence 'Installed.json'))) {
-        $installed = Write-Phase Installed
-        $baseline = Get-Content -Raw -LiteralPath (Join-Path $evidence 'Baseline.json') | ConvertFrom-Json
-        foreach ($device in $installed.Devices) {
-            $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
-            Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
-                $device.Instance, $device.Active.Inf, $before.Active.Inf)
-        }
-        Start-NextBoot
-        return
-    }
-    $null = Write-Phase Restored
-    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
-    Write-Lab 'WINQUORA-LAB PASS BATCH-REBOOT-ROLLBACK'
+    $entries=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like 'Winquora*')
+    if($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $v){throw "Unexpected registration $($entries.DisplayName) $($entries.DisplayVersion)"}
+    Write-Lab "SETUP $v exit=0 one uninstall entry"
+    Test-OfflineLaunch $app
+}
+if(Test-Path $install){throw 'Not a clean guest'}
+$previous=Join-Path $PSScriptRoot 'previous.exe'
+$mode=if(Test-Path $previous){'upgrade'}else{'clean'}
+Write-Lab "WINDOWS $((Get-CimInstance Win32_OperatingSystem).Caption) build=$((Get-CimInstance Win32_OperatingSystem).BuildNumber) $env:PROCESSOR_ARCHITECTURE $mode"
+if($mode -eq 'upgrade'){
+    Install-Version $previous '1.0.0'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty $key Language en
+    Set-ItemProperty $key Theme light
+    New-Item -ItemType Directory $data -Force | Out-Null
+    [IO.File]::WriteAllText($fixture,'preserve me')
+}
+$setup=Join-Path $PSScriptRoot 'Winquora-Setup.exe'
+$zip=Join-Path $PSScriptRoot 'portable.zip'
+Write-Lab "SETUP SHA256 $((Get-FileHash $setup).Hash)"
+Write-Lab "PORTABLE SHA256 $((Get-FileHash $zip).Hash)"
+Install-Version $setup '1.1.0'
+Expand-Archive $zip 'C:\Portable'
+$portable='C:\Portable\WindowsSetupManager.exe'
+if((Get-FileHash $portable).Hash -ne (Get-FileHash $app).Hash -or (Test-Path 'C:\Portable\Wsm.DriverHost.exe')){throw 'Portable contents mismatch'}
+Test-OfflineLaunch $portable
+if($mode -eq 'upgrade'){
+    $prefs=Get-ItemProperty $key
+    if($prefs.Language -ne 'en' -or $prefs.Theme -ne 'light' -or [IO.File]::ReadAllText($fixture) -ne 'preserve me'){throw 'Lost preferences'}
+    Write-Lab 'PRESERVED language theme and local file'
+}
+Write-Lab "WINQUORA-LAB PASS PUBLISHED-110-$mode"
 } catch {
-    Write-Lab ("WINQUORA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
+    Write-Lab ("WINQUORA-LAB FAIL " + $_.Exception.GetBaseException().Message + " " + $_.ScriptStackTrace)
     throw
 }
