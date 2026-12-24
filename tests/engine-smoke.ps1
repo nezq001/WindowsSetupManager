@@ -81,8 +81,8 @@ class ReadOnlyProbe {
         }
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}
-        try { SystemEngine.ManagePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}
-        try { SystemEngine.ManagePackage(SystemEngine.PackageIds[0],"unknown",true); return 5; } catch(ArgumentException) {}
+        try { SystemEngine.ExecutePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}
+        try { SystemEngine.ExecutePackage(SystemEngine.PackageIds[0],"unknown",true); return 5; } catch(ArgumentException) {}
         try { SystemEngine.Read("unknown",true); return 6; } catch(ArgumentException) {}
         try { SystemEngine.Run("skip.unknown",true); return 7; } catch(InvalidOperationException) {}
         return 0;
