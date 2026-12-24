@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Globalization;
@@ -14,7 +14,7 @@ namespace Wsm
         internal static string T(string ru,string en){return En?en:ru;}
         internal static void Confirm(string message)
         {
-            if(MessageBox.Show(message,"Winquora (Preview) • Driver Center",MessageBoxButtons.YesNo,
+            if(MessageBox.Show(message,"Winquora • Driver Center",MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                 throw new OperationCanceledException();
         }
@@ -51,7 +51,7 @@ namespace Wsm
             ConfirmText(summary,T("Сохранить и обновить","Back up and update"));
         }
         private static void ConfirmText(string summary,string acceptText) {
-            using(var form=new Form{Text="Winquora (Preview) • Driver Center",Width=720,Height=520,StartPosition=FormStartPosition.CenterScreen}) {
+            using(var form=new Form{Text="Winquora • Driver Center",Width=720,Height=520,StartPosition=FormStartPosition.CenterScreen}) {
                 var body=new TextBox{Multiline=true,ReadOnly=true,Text=summary,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical};
                 var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=48,FlowDirection=FlowDirection.RightToLeft};
                 var cancel=new Button{Text=T("Отмена","Cancel"),DialogResult=DialogResult.Cancel,AutoSize=true};
@@ -156,7 +156,7 @@ namespace Wsm
                 return VerifyChange(id,true,DriverJournal.Get,System.Threading.Thread.Sleep);
             } } catch(OperationCanceledException){return 1223;}
             catch(Exception e){
-                MessageBox.Show(e.GetBaseException().Message,"Winquora (Preview) • Driver Center",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                MessageBox.Show(e.GetBaseException().Message,"Winquora • Driver Center",MessageBoxButtons.OK,MessageBoxIcon.Error);
                 return 1;
             }
         }

@@ -70,6 +70,16 @@ namespace Wsm.Tests
 
         private static void NavigationSmoke()
         {
+            var design=typeof(Shell).Assembly.GetType("Wsm.BrandDesign",true);
+            var enter=design.GetMethod("Enter",BindingFlags.Static|BindingFlags.NonPublic);
+            var target=new Border();
+            enter.Invoke(null,new object[]{target});
+            bool animated=SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+            Assert(target.HasAnimatedProperties==animated,"Transition ignored the user's animation settings.");
+            var transition=Stopwatch.StartNew();
+            while(transition.ElapsedMilliseconds<400) { Pump(); Thread.Sleep(10); }
+            Assert(target.Opacity==1.0,"Page transition left the content dimmed.");
+            Console.WriteLine("PASS page transition, system motion preference and final opacity.");
             window.Width=1240;Pump();window.UpdateLayout();
             Assert(!Field<bool>("compact"),"Expanded navigation missing.");
             var toggle=Field<Button>("navToggle");toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
@@ -1550,7 +1560,7 @@ namespace Wsm.Tests
                     Pump();
                     window.UpdateLayout();
                     Assert(Field<StackPanel>("body").Children.Count >= 2, "Missing content: " + page);
-                    if(page=="settings" && ReleaseEngine.Version.Contains("-rc."))
+                    if(page=="settings" && ReleaseEngine.Version.StartsWith("1.",StringComparison.Ordinal))
                         Assert(Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text.Contains(ReleaseEngine.Version)),
                             "Installed version missing from preferences.");
                     var active = Field<Dictionary<string,CancellationTokenSource>>("cancellation");

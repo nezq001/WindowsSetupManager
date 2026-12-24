@@ -1,4 +1,4 @@
-# Winquora (Preview)
+# Winquora
 
 ![Winquora provisional logo](branding/Winquora.png)
 
@@ -16,7 +16,7 @@ Winquora is a local Windows 11 x64 configuration, diagnostics and maintenance ut
 
 ## Download
 
-Download an alpha installer or portable ZIP from [GitHub Releases](https://github.com/nezq001/WindowsSetupManager/releases). The installer includes the protected driver broker; Windows may request administrator approval. Extract the portable ZIP to a controlled directory for read-only inspection and regular user functions. Source and intermediate releases are public. Alpha packages are not stable and do not have publisher code signing yet. Check `SHA256SUMS.txt` for release integrity.
+Download the installer or portable ZIP from [GitHub Releases](https://github.com/nezq001/WindowsSetupManager/releases). The installer includes the protected driver broker; Windows may request administrator approval. Extract the portable ZIP to a controlled directory for read-only inspection and regular user functions. Source and intermediate releases are public. These packages do not have publisher code signing yet. Check `SHA256SUMS.txt` for release integrity.
 
 ## Features
 

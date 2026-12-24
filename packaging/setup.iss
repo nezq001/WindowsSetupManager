@@ -1,12 +1,12 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
-AppName=Winquora (Preview)
-#define WsmVersion "1.0.0-rc.2"
+AppName=Winquora
+#define WsmVersion "1.0.0"
 AppVersion={#WsmVersion}
 VersionInfoVersion=1.0.0.0
 VersionInfoProductTextVersion={#WsmVersion}
-AppVerName=Winquora (Preview) {#WsmVersion}
-VersionInfoProductName=Winquora (Preview)
+AppVerName=Winquora {#WsmVersion}
+VersionInfoProductName=Winquora
 SetupIconFile=..\branding\Winquora.ico
 DefaultDirName={commonpf64}\Windows Setup Manager
 DefaultGroupName=Windows Setup Manager
@@ -34,7 +34,7 @@ Source: "..\README.en.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\branding\Winquora.png"; DestDir: "{app}\branding"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
-Name: "{group}\Winquora (Preview)"; Filename: "{app}\WindowsSetupManager.exe"
+Name: "{group}\Winquora"; Filename: "{app}\WindowsSetupManager.exe"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;

@@ -121,7 +121,7 @@ jobs:
         run: ./tests/system-file-verification-lab.ps1
   publish-preview:
     needs: [build, client-restore, repair-diagnostics]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish alpha]')))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[publish alpha]')
     permissions:
       contents: write
     runs-on: windows-2025
