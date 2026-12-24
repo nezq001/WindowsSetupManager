@@ -1,5 +1,11 @@
 name: Windows 11 client compatibility probe
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      restore_point:
+        description: Verify System Restore point creation on this disposable client
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -24,12 +30,26 @@ jobs:
             $points = @(Get-CimInstance -Namespace root/default -ClassName SystemRestore)
             Write-Output ('Restore point inventory available: {0} rows.' -f $points.Count)
           } catch { Write-Output ('System Restore inventory unavailable: {0}' -f $_.Exception.GetType().Name) }
-      - name: Compile x64 application and isolated tests under client emulation
+      - name: Compile x64 application under client emulation
         shell: powershell
-        run: ./build.ps1 -Test
+        run: ./build.ps1
+      - name: Test maintenance engines under client emulation
+        shell: powershell
+        run: ./tests/client-maintenance-smoke.ps1
       - name: Verify read-only client diagnostics
         shell: powershell
         run: ./tests/engine-smoke.ps1
       - name: Verify WPF UI navigation under client emulation
         shell: powershell
         run: ./tests/ui-smoke.ps1
+  restore-point:
+    if: inputs.restore_point
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Windows System Restore capability on disposable client
+        shell: powershell
+        run: ./tests/restore-point-capability.ps1
