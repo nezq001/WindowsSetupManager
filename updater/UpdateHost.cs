@@ -214,15 +214,20 @@ namespace Wsm
         {
             try {
                 string version=ReleaseEngine.Version;
+                if(args.Length==1 && args[0]=="restore") {
+                    if(MessageBox.Show("Вернуть предыдущую версию? / Restore previous version?","Winquora",
+                        MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return 0;
+                    args=new[]{"restore","-","0"};
+                }
                 if(!String.Equals(Application.ExecutablePath,Path.Combine(Root,"Wsm.Update-"+version+".exe"),StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Installed updater required.");
                 int parent;
-                if(args.Length!=3 || !Int32.TryParse(args[2],out parent) || parent<=0 ||
+                if(args.Length!=3 || !Int32.TryParse(args[2],out parent) || parent<0 ||
                    (args[0]!="restore" && args[0]!="update")) return 87;
                 bool restore=args[0]=="restore";
                 if(!restore) ReleaseEngine.RequireVersion(args[1]);
                 try {
-                    using(var process=Process.GetProcessById(parent))
+                    if(parent!=0) using(var process=Process.GetProcessById(parent))
                         if(!process.WaitForExit(30000)) throw new IOException("Close Winquora and try again.");
                 } catch(ArgumentException) { /* Parent already exited. */ }
                 ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;

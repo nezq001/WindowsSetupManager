@@ -75,7 +75,7 @@ namespace Wsm
                 using(var response=(HttpWebResponse)q.GetResponse()){
                     if(response.StatusCode!=HttpStatusCode.OK) throw new IOException("Unexpected release response.");
                     using(var r=new StreamReader(response.GetResponseStream())){
-                        char[] buf=new char[262145]; int length=r.ReadBlock(buf,0,buf.Length);
+                        char[] buf=new char[beta?2097152:262145]; int length=r.ReadBlock(buf,0,buf.Length);
                         if(length==buf.Length) throw new InvalidDataException("Release response too large.");
                         string json=new string(buf,0,length);
                         if(!beta) {
