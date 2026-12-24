@@ -1,6 +1,8 @@
-# Winquora design system (provisional brand)
+# Winluma design system
 
-Winquora uses a native WPF desktop visual system with a graphite dark theme, a cool periwinkle accent and a quiet light theme. `ui/BrandDesign.cs` contains shared color tokens, the original vector mark, common button style and motion primitives. No external visual resources or background animation service is needed.
+Winluma uses a native WPF desktop visual system with a graphite dark theme, a cool periwinkle accent and a quiet light theme. `ui/BrandDesign.cs` contains shared color tokens, the original vector mark, common button style and motion primitives. No external visual resources or background animation service is needed.
+
+[Vector mark](../brand/Winluma.svg) · [Light surface](../brand/Winluma-light.svg) · [Dark surface](../brand/Winluma-dark.svg) · [Social preview](../brand/social-preview.png)
 
 ## Foundation tokens
 

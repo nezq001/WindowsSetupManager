@@ -1,40 +1,59 @@
-# Winquora
+<p align="center">
+  <img src="branding/Winluma.png" alt="" width="96">
+</p>
+<h1 align="center">Winluma</h1>
+<p align="center"><strong>Make Windows yours.</strong><br>
+Review Windows 11 settings, find compatible drivers and undo supported changes.</p>
+<p align="center">
+  <a href="https://github.com/nezq001/WindowsSetupManager/releases/latest"><strong>Download latest release</strong></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#docs">Documentation</a> ·
+  <a href="README.md">Русский</a>
+</p>
+<p align="center">
+  <a href="https://github.com/nezq001/WindowsSetupManager/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/nezq001/WindowsSetupManager?color=207c69"></a>
+  <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows_11-x64-4057bd">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-586170"></a>
+</p>
 
-![Winquora provisional logo](branding/Winquora.png)
+**Winluma 1.2.0 is in development.** The current [stable release, 1.1.0](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0) still uses the name **Winquora**. Its installer and app are unsigned. The preview below shows the development build.
 
-**Your PC. Your Rules.**
+![System overview in the Winluma development build](docs/screenshots/dashboard.png)
 
-Winquora is a local Windows 11 x64 configuration, diagnostics and maintenance utility. It is the provisional brand of Windows Setup Manager; existing repository URLs, installation identity and local data paths are preserved until the final branding decision. No account or subscription is required.
+<a id="features"></a>
 
-## Interface
+## What you can do
 
-![Actual optimization page in light theme](docs/screenshots/optimization-light.png)
+- **Driver Center** compares your devices with local packages, Windows Update and supported vendor catalogs. Review the hardware match, version and source before installing.
+- **Windows tweaks** lets you choose individual settings and inspect the proposed changes before applying them.
+- **Profiles** gives you four starting points — Gaming, Work, Developer and Balanced. Adjust the selection, save it or export it as JSON.
+- **Diagnostics** shows available system, storage and network data. Review startup items, service dependencies and Windows integrity checks.
+- **Software Center** installs selected packages through WinGet. It requires Windows App Installer and access to a package source.
+- **Backup and recovery** lets you inspect saved changes and restore supported settings, temporary files and driver packages. Recovery depends on the original backup and current state.
 
-[Dark theme](docs/screenshots/settings-dark.png) · [Design system](DESIGN_SYSTEM.md).
+## Download and install
 
-[Service manager](docs/screenshots/services-dark.png) · [Storage cleanup preview using isolated test files](docs/screenshots/storage-cleanup-preview-light.png) · [Recovery Center on a disposable GitHub runner](docs/screenshots/recovery-overview-light.png) · [Physical disk health using fixture data](docs/screenshots/storage-health-light.png) · [System Restore using fixture data](docs/screenshots/system-restore-light.png) · [Startup folder using fixture data](docs/screenshots/startup-folder-light.png) · [Windows integrity using fixture data](docs/screenshots/integrity-light.png).
+Requires **Windows 11 x64** and .NET Framework 4.8 or later. Choose a file from the [1.1.0 release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0).
 
-## Download
+| Package | When to use it |
+|---|---|
+| [Setup x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Setup-x64.exe) | Install for all users or upgrade 1.0.0 in place. Includes the administrator component for driver changes. |
+| [Portable x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Portable-x64.zip) | Extract into a separate folder and run WindowsSetupManager.exe. Driver installation and rollback require Setup. |
 
-Download the installer or portable ZIP from [GitHub Releases](https://github.com/nezq001/WindowsSetupManager/releases). The installer includes the protected driver broker; Windows may request administrator approval. Extract the portable ZIP to a controlled directory for read-only inspection and regular user functions. Source and intermediate releases are public. These packages do not have publisher code signing yet. Check `SHA256SUMS.txt` for release integrity.
+**Before running 1.1.0**, compare the file's SHA-256 with [SHA256SUMS.txt](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/SHA256SUMS.txt). A checksum checks file contents but cannot identify the publisher. Windows may display a SmartScreen warning. This release can find new versions. Install updates manually. App rollback is unavailable in 1.1.0.
 
-## Features
+## Safety and privacy
 
-- Driver search through Windows Update, official vendor sources and signed Driver Store alternatives. Explicit selection, verification, backup, batch updates and rollback journal.
-- Gaming, Work, Developer and Balanced profiles with 20 reversible settings, existing power plans, named custom profiles, tweak search and favorites.
-- Local computer assessment, display and HDR diagnostics, security, storage, network and developer environment reports.
-- Current-user Run registration and Startup folder shortcut management with independently verified, conflict-aware recovery; bounded read-only scheduled boot and logon task inventory. 17 optional current-user AppX entries with exact identity and dependency checks, software selection through WinGet and guided Windows maintenance. [Startup manager](docs/STARTUP_MANAGER.md).
-- Windows services inventory with a bounded dependency overview, recent local SCM event diagnostics, native trigger and failure recovery policy inspection, reversible startup-mode and restricted runtime start/stop operations for own-process services in a fixed optional-service catalog, cooperative cancellation, verified target journals, a fresh read-only recovery readiness review and approval-bound recovery. [Service management](docs/SERVICE_MANAGER.md).
-- Storage cleanup of old temporary files, shader cache, narrowly matched Explorer thumbnail cache files and explicitly opt-in recognized application minidumps with explicit pre-scan category and 14/30/90-day minimum age selection, persistent exact-path exclusions, actual scan progress, category skip counts, searchable and sortable candidate previews, explicit file selection and local reviewed-plan export, backup-space checks, verified compressed backups on the default or explicitly selected separate fixed NTFS volume, read-only retained-archive verification, raw and payload hash checks, conflict-aware restoration, explicit interrupted-restoration completion and separately confirmed release of redundant restored archives. Includes live volume overview and disk extents, Windows-reported physical disk health and associated reliability counters, native read-only large-file and folder analysis with observed allocation coverage, bounded 30-day storage-event diagnostics, per-volume device TRIM, NTFS dirty flag and separate Windows notification diagnostics, and a read-only filesystem check. [Storage cleanup](docs/STORAGE_CLEANUP.md) · [Physical disk health](docs/STORAGE_HEALTH.md).
-- Detailed Windows component-store flags and DISM full scan through the native diagnostic API, plus captured SFC verification-only process output. Both provide explicit cancellation, completion evidence and reports. [Windows integrity diagnostics](docs/REPAIR_DIAGNOSTICS.md).
-- Unified recovery overview for recorded profile, driver, startup, service and cleanup operations, read-only session archive integrity verification, explicit local report export and navigation to the individual restoration tools. Client Windows restore-point inventory and separately approved, independently verified creation. [Recovery center](docs/RECOVERY_CENTER.md) · [Windows restore points](docs/SYSTEM_RESTORE.md).
+System inventory and journals stay on your PC. You can start with a read-only review. Administrative actions may require UAC or an elevated session. Driver packages undergo compatibility and signature checks. Back up important files separately.
 
-## Safety, privacy and development
+Update checks, driver searches and package downloads contact external services. Automatic release checks are off by default. Winluma provides no remote-control service. See the [security policy](SECURITY.md) for details.
 
-The application reads local system information. No default telemetry is sent to the developer. Driver changes require a protected broker, user confirmation and signed compatible packages. A hardware driver update and reboot/rollback matrix on Windows 11 Home/Pro remains open.
+<a id="docs"></a>
 
-The 1.1 development branch offers manual GitHub checks and optional daily or weekly checks at startup, disabled by default. Settings also offers beta and RC releases. Signed installations can download and verify both installers after confirmation, install the update and restore the cached predecessor. Portable and unsigned builds only check for releases. Moving from 1.0.0 requires a manual installation of the first production-signed release. [Signing and recovery](docs/RELEASE.md).
+## Documentation and support
 
-[Russian documentation](README.md) · [Optimization](docs/OPTIMIZATION.md) · [Driver Center](docs/DRIVER_CENTER.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [License](LICENSE) · [Progress](PROGRESS.md) · [Issues](https://github.com/nezq001/WindowsSetupManager/issues).
+- [Getting started, FAQ and troubleshooting](docs/user/README.md#english) · [Known limits](docs/user/KNOWN_ISSUES.md)
+- [Test results](docs/testing/TEST_RESULTS.md) · [Changes](CHANGELOG.md) · [Build and contribution guide](CONTRIBUTING.md)
+- [Report a problem](https://github.com/nezq001/WindowsSetupManager/issues) without sharing personal data. Report security issues [privately](SECURITY.md).
 
-Build on Windows with the .NET Framework x64 compiler using `build.ps1 -Test -Package`. Inno Setup 6 is required only for installer builds.
+The project uses the [MIT license](LICENSE). Bundled third-party tools retain their own licenses.

@@ -39,7 +39,7 @@ The engine uses the fixed read-only `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` query
 
 ## NTFS dirty flag
 
-Choose **Filesystem dirty flag** for a ready local NTFS volume to read the Windows dirty-bit observation. Winquora obtains a read-only filesystem-volume handle and calls `FSCTL_IS_VOLUME_DIRTY`. It accepts exactly the returned DWORD, reports the dirty bit and raw hexadecimal flags, and verifies the mounted-volume identity before and after the native call. Access denied, unsupported and cancelled queries are shown separately from a reported clear flag. The query does not mark, lock, dismount or repair the volume. A complete filesystem integrity check is available separately.
+Choose **Filesystem dirty flag** for a ready local NTFS volume to read the Windows dirty-bit observation. Winluma obtains a read-only filesystem-volume handle and calls `FSCTL_IS_VOLUME_DIRTY`. It accepts exactly the returned DWORD, reports the dirty bit and raw hexadecimal flags, and verifies the mounted-volume identity before and after the native call. Access denied, unsupported and cancelled queries are shown separately from a reported clear flag. The query does not mark, lock, dismount or repair the volume. A complete filesystem integrity check is available separately.
 
 - [FSCTL_IS_VOLUME_DIRTY](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/fsctl-is-volume-dirty)
 
