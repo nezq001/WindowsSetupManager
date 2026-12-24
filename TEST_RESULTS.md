@@ -1,5 +1,25 @@
 # Test results
 
+## Winquora 1.1.0 release preparation
+
+Application sources at [61c05a9](https://github.com/nezq001/WindowsSetupManager/commit/61c05a9af3a2b566d1aa30fef8022ff5bb66163c). The production signing identity has yet to be provisioned. Version 1.1.1 is a disposable test target only.
+
+| Evidence | Result |
+|---|---|
+| [Native Windows 11 Enterprise LTSC Evaluation x64, build 26100](https://github.com/nezq001/WindowsSetupManager/actions/runs/51643971434) | KVM guest with Secure Boot and TPM. Installed published 1.0.0, launched Portable 1.1.0 and installed signed 1.1.0 over 1.0.0. A simulated HTTP 403 did not suppress the next startup check. After approval, the updater fetched two CMS manifests and both installers, installed 1.1.1 and restored 1.1.0 after the server stopped. Verified UI responsiveness, language preference, versions and certificate identity of the UI, broker and helper at each signed stage. |
+| [Signature and desktop tests](https://github.com/nezq001/WindowsSetupManager/actions/runs/51644289535) | Windows Server with SDK signing. Live GitHub release queries and checksum download. Rejected wrong signer roles, modified assets and damaged backup. Locked files did not replace the recovery record. A forced post-install mismatch triggered automatic recovery. |
+| [Windows build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51644800537) | Compilation, automated checks, Setup and Portable packaging, UI and removal checks passed. |
+| [Second native Windows 11 x64 guest](https://github.com/nezq001/WindowsSetupManager/actions/runs/51644149139) | Clean installation and offline launch of both ordinary 1.1.0 packages passed. Driver Center updated two virtual network adapters together, verified active drivers after restart and verified rollback after another restart. |
+
+The first native run could not read the updater exit code after the process terminated. The harness now holds the process handle before acknowledging completion. The successful rerun also exercises the network retry fix. The signed tests use temporary certificates and a local HTTPS origin for unpublished versions. The Windows 11 guest uses Set-AuthenticodeSignature. Interactive UAC under a standard account, production timestamps and distribution of actual signed releases through GitHub remain unverified.
+
+The [unsigned CI package pair](https://github.com/nezq001/WindowsSetupManager/actions/runs/51644149139) is separate from the temporary signed builds. The following SHA-256 values were checked against the archive and its checksum file. They must be regenerated after production signing.
+
+| CI package | SHA-256 |
+|---|---|
+| Setup | `c0b8c9e4e4b7bf31e4858e2d8aaac3fdcfafc464ab1e1ab951c6b4b4183e538d` |
+| Portable | `9448d1545d476b0e188394037f3f29daae7fecbf4cad19b90bc8001909f40003` |
+
 ## Winquora 1.0.0
 
 [GitHub release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.0.0) from `763f31f573d038bd44f287d54abb7af1eacd2330`. The files were taken from the [Windows 11 x64 lab build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51637781339) and matched the GitHub asset digests. Both packages started offline on a clean Windows 11 Enterprise LTSC evaluation guest, build 26100. Application publisher signing is unavailable.
