@@ -33,6 +33,8 @@ Choose the current-user temporary files, DirectX shader cache and Explorer thumb
 
 The minimum age selector offers 14 days (default), 30 days or 90 days. Both creation and last-write times must meet the selected minimum. Choosing a different age clears the previous preview and file selection. The scan records the exact selected age and UTC cutoff. Apply verifies the original native file identity and both timestamps against the reviewed cutoff and current eligibility before archiving and again before removal; an altered, stale or overly broad preview is refused.
 
+The preview provides observed per-category counts of examined entries, eligible file candidates and their logical sizes, excluded paths encountered, files below the minimum age, unsupported/unsafe entries or ineligible file sizes, verification failures and traversed directories. Traversal failures are separate observations. Missing category roots, scan limits and selected categories that were not reached are identified. These measurements describe the enumerated scope. Skipped paths are omitted from the breakdown, and reserved exclusion counts describe encountered paths rather than potential savings.
+
 ## Persistent exact-path exclusions
 
 Select a single reviewed candidate and choose **Exclude selected path**. The confirmation shows the exact path. The exclusion is stored in a protected current-user metadata record and applies to later scans even if an application regenerates the file. Exact paths are compared case-insensitively for conservative protection on Windows. This can also protect case-only aliases in a case-sensitive directory. Other files in the same folder remain eligible according to the current category and age criteria.

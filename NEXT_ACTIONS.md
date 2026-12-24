@@ -1,8 +1,7 @@
 # Next actions
 
-1. Publish alpha.20 after its complete hosted gate. Confirm both asset hashes and the repeated hosted regression, including persistent exclusion and nonempty SCM trigger acceptance.
-2. Complete the Windows 11 ARM64 client compatibility probe and retain explicit architecture limitations for the x64 driver module. Record the exact legacy journal upgrade results.
-3. Integrate the staged System Restore inventory and explicitly approved creation in alpha.21, with real client-only hosted verification of the Winquora public path. Keep owner PC reads only.
-4. Extend disconnected/cancelled recovery tests, improve driver offer coverage and verify AppX reinstallation and additional startup sources in an isolated lab.
-5. Establish publisher signing and trusted manifest before enabling automated installation of application updates.
-6. Execute separate Windows 11 Home/Pro x64 hardware matrix, driver binding/reboot/rollback and interrupted operations in an isolated lab.
+1. Publish alpha.22 after the complete x64 build and mandatory native Windows 11 System Restore acceptance. Verify both assets, inspect native service recovery policy and device TRIM fixture outcomes, and repeat client maintenance and stress as appropriate.
+2. Confirm alpha.21 repeated hosted regression and Windows Server 2022/2025 compatibility matrix. Preserve exact logs and checksum results.
+3. Continue original maintenance/recovery features, prioritize safe reversible operations and measured diagnostic transparency. Test all system mutations exclusively on disposable hosted Windows environments.
+4. Establish publisher signing and trusted manifest before automated application update installation.
+5. Execute a separate Windows 11 Home/Pro x64 hardware and driver binding/reboot/rollback acceptance matrix when isolated compatible equipment is available.

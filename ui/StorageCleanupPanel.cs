@@ -872,7 +872,7 @@ namespace Wsm
             summary.Children.Add(Txt(String.Format(T("Найдено {0} файлов · {1}", "{0} files found · {1}"),
                 candidates.Length, CleanupSize(preview.TotalBytes)), 17, Fg, true));
             summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
-            summary.Children.Add(Txt(String.Format(T("Исключено по сохранённым путям: {0}", "Excluded by saved paths: {0}"), preview.ExcludedCount), 13, Muted, false));
+            summary.Children.Add(Txt(String.Format(T("Совпадений сохранённых исключений: {0}", "Saved exclusion path matches: {0}"), preview.ExcludedCount), 13, Muted, false));
             summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
             summary.Children.Add(Txt(T("Категории проверки: ", "Scan scope categories: ") +
@@ -888,6 +888,7 @@ namespace Wsm
             summary.Children.Add(Txt(T("Доступно на томе резервных копий при сканировании: ", "Available on backup volume at scan: ") +
                 CleanupSize(backupFree), 13, Muted, false));
             if (preview.IsLimited) summary.Children.Add(Txt(T("Достигнут предел сканирования. Список неполный.", "The scan reached a limit. Results are partial."), 13, Accent, true));
+            RenderCleanupCategorySummaries(summary, preview.CategorySummaries);
             summary.Children.Add(Txt(T("Выберите файлы вручную. Перед очисткой их состояние будет проверено повторно.",
                 "Select files manually. Their state will be checked again before cleanup."), 13, Muted, false));
 
@@ -938,6 +939,46 @@ namespace Wsm
                 RenderCleanupCategory(group.Key, rows, update);
             }
             update();
+        }
+
+        private void RenderCleanupCategorySummaries(StackPanel panel, StorageCleanupCategorySummary[] summaries)
+        {
+            if (summaries.Length == 0) return;
+            var heading = Txt(T("Результаты проверки по категориям", "Observed results by category"), 16, Fg, true);
+            heading.Margin = new Thickness(0, 12, 0, 5);
+            panel.Children.Add(heading);
+            panel.Children.Add(Txt(T("Показаны результаты фактически проверенных элементов и папок. Размер кандидатов — логический размер файлов; список может быть неполным.",
+                "Counts reflect the entries and folders actually examined. Candidate size is logical file size; coverage may be incomplete."), 12, Muted, false));
+            foreach (var category in summaries)
+            {
+                var row = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
+                row.Children.Add(Txt(CleanupCategory(category.Category), 14, Fg, true));
+                if (!category.WasScanned)
+                {
+                    row.Children.Add(Txt(T("Категория не проверена: достигнут общий предел сканирования.",
+                        "Category not reached: the overall scan limit was reached."), 13, Accent, false));
+                }
+                else
+                {
+                    if (category.RootMissing) row.Children.Add(Txt(T("Папка категории отсутствовала при проверке.",
+                        "Category folder was absent when checked."), 13, Muted, false));
+                    row.Children.Add(Txt(String.Format(T("Проверено элементов: {0} · Кандидатов: {1} · Логический размер: {2}",
+                        "Examined entries: {0} · Candidate files: {1} · Logical size: {2}"),
+                        category.ExaminedCount, category.CandidateCount, CleanupSize(category.CandidateBytes)), 13, Fg, false));
+                    row.Children.Add(Txt(String.Format(T("Совпадения точных исключений: {0} · Слишком новые: {1} · Неподдерживаемые или небезопасные: {2}",
+                        "Exact path exclusions: {0} · Too new: {1} · Unsupported or unsafe: {2}"),
+                        category.ExcludedCount, category.TooNewCount, category.UnsupportedCount), 12, Muted, false));
+                    row.Children.Add(Txt(String.Format(T("Неподходящий размер: {0} · Недоступно или ошибки проверки: {1}",
+                        "Ineligible size: {0} · Unavailable or verification failures: {1}"),
+                        category.IneligibleSizeCount, category.VerificationFailureCount), 12, Muted, false));
+                    row.Children.Add(Txt(String.Format(T("Папок в очереди обхода: {0} · Ошибки обхода: {1} · Пропущено (с учётом ошибок обхода): {2}",
+                        "Directories queued: {0} · Traversal failures: {1} · Skipped (including traversal failures): {2}"),
+                        category.TraversedDirectoryCount, category.TraversalFailureCount, category.SkippedCount), 12, Muted, false));
+                    if (category.IsLimited)
+                        row.Children.Add(Txt(T("Проверка категории прервана общим пределом.", "Category scan stopped at the overall limit."), 13, Accent, true));
+                }
+                panel.Children.Add(new Border { Child = row, BorderBrush = Line, BorderThickness = new Thickness(0, 1, 0, 0) });
+            }
         }
 
         private void RenderCleanupCategory(string category, StorageCleanupCandidate[] rows, Action updateSummary)

@@ -177,6 +177,9 @@ namespace Wsm
         // current DOS-device mapping. A SUBST letter maps to a different target
         // and does not qualify as a direct local volume.
         internal static FileSystemCheckSnapshot ReadVolumeIdentity(string root)
+        { return ReadMountedVolumeIdentity(root,true); }
+
+        internal static FileSystemCheckSnapshot ReadMountedVolumeIdentity(string root,bool requireCheckFormat)
         {
             root=CanonicalRoot(root);
             uint previous;
@@ -197,7 +200,8 @@ namespace Wsm
                 ulong available,total,free;
                 if(!GetDiskFreeSpaceEx(volumePath,out available,out total,out free))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
-                if(total==0||total>Int64.MaxValue||!SupportedFormat(format.ToString()))
+                if(total==0||total>Int64.MaxValue||String.IsNullOrWhiteSpace(format.ToString())||
+                    (requireCheckFormat&&!SupportedFormat(format.ToString())))
                     throw new InvalidOperationException("Volume filesystem or capacity is unsupported.");
                 string checkedPath=VolumePath(root);
                 if(!String.Equals(volumePath,checkedPath,StringComparison.OrdinalIgnoreCase)||

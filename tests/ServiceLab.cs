@@ -34,6 +34,10 @@ internal static class ServiceLab
     private struct FixtureTriggerInfo { internal uint Count; internal IntPtr Triggers, Reserved; }
     [StructLayout(LayoutKind.Sequential)]
     private struct FixtureTrigger { internal uint Type, Action; internal IntPtr Subtype; internal uint DataCount; internal IntPtr Data; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FixtureFailureActions { internal uint ResetSeconds; internal IntPtr RebootMessage, Command; internal uint Count; internal IntPtr Actions; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FixtureFailureAction { internal uint Type, Delay; }
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
     private static extern IntPtr OpenSCManagerW(string machine,string database,uint access);
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
@@ -41,9 +45,61 @@ internal static class ServiceLab
     [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
     [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool ChangeServiceConfig2W(IntPtr service,uint level,ref FixtureTriggerInfo info);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true,EntryPoint="ChangeServiceConfig2W")]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeFixtureFailurePolicy(IntPtr service,uint level,ref FixtureFailureActions info);
     [DllImport("advapi32.dll",SetLastError=true)]
     [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseServiceHandle(IntPtr handle);
+
+    private static void VerifyFailurePolicyFixture(string name,string marker,string binary)
+    {
+        var entry=Fixture(name,marker,binary);
+        Check(entry.State=="Stopped"&&entry.Configuration.Mode==ServiceStartupMode.Manual&&entry.Backup==null&&entry.RuntimeBackup==null,
+            "failure-policy fixture is the exact stopped unjournaled inert service");
+        var before=ServiceFailureOverview.Read(name,System.Threading.CancellationToken.None);
+        Check(before.Status==ServiceFailureReadStatus.Available&&before.Policy!=null&&before.Policy.Actions.Length==0&&
+            !before.Policy.CommandPresent&&!before.Policy.RebootMessagePresent&&before.NonCrashFailures==false,
+            "native default failure policy and non-crash flag read from new disposable service");
+        IntPtr manager=IntPtr.Zero,service=IntPtr.Zero,actions=IntPtr.Zero;
+        bool configured=false;
+        try{
+            manager=OpenSCManagerW(null,null,1);
+            if(manager==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+            service=OpenServiceW(manager,name,2|0x10); // SERVICE_CHANGE_CONFIG and SERVICE_START permission required for restart action.
+            if(service==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+            int actionSize=Marshal.SizeOf(typeof(FixtureFailureAction));
+            actions=Marshal.AllocHGlobal(2*actionSize);
+            Marshal.StructureToPtr(new FixtureFailureAction{Type=1,Delay=1500},actions,false);
+            Marshal.StructureToPtr(new FixtureFailureAction{Type=0,Delay=0},IntPtr.Add(actions,actionSize),false);
+            var configuredPolicy=new FixtureFailureActions{ResetSeconds=3600,Count=2,Actions=actions};
+            if(!ChangeFixtureFailurePolicy(service,2,ref configuredPolicy))throw new Win32Exception(Marshal.GetLastWin32Error());
+            configured=true;
+            var observed=ServiceFailureOverview.Read(name,System.Threading.CancellationToken.None);
+            Check(observed.Status==ServiceFailureReadStatus.Available&&observed.Policy.ResetSeconds==3600&&observed.Policy.Actions.Length==2&&
+                observed.Policy.Actions[0].Type==1&&observed.Policy.Actions[0].DelayMilliseconds==1500&&
+                observed.Policy.Actions[1].Type==0&&observed.Policy.Actions[1].DelayMilliseconds==0&&
+                !observed.Policy.CommandPresent&&!observed.Policy.RebootMessagePresent&&observed.NonCrashFailures==false,
+                "native SCM returns exact ordered restart and no-action entries, delay, reset period and separate failure flag");
+            Check(Fixture(name,marker,binary).State=="Stopped","reading failure policy leaves disposable service stopped");
+        }finally{
+            try{
+                if(configured){
+                    // A non-null action pointer with zero count requests clearing the action list.
+                    var clear=new FixtureFailureActions{ResetSeconds=before.Policy.ResetSeconds,Count=0,Actions=actions};
+                    if(!ChangeFixtureFailurePolicy(service,2,ref clear))throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }finally{
+                if(actions!=IntPtr.Zero)Marshal.FreeHGlobal(actions);
+                if(service!=IntPtr.Zero)CloseServiceHandle(service);
+                if(manager!=IntPtr.Zero)CloseServiceHandle(manager);
+            }
+        }
+        var after=ServiceFailureOverview.Read(name,System.Threading.CancellationToken.None);
+        Check(after.Status==ServiceFailureReadStatus.Available&&after.Policy.Actions.Length==0&&after.Policy.ResetSeconds==before.Policy.ResetSeconds&&
+            !after.Policy.CommandPresent&&!after.Policy.RebootMessagePresent&&after.NonCrashFailures==false&&Fixture(name,marker,binary).State=="Stopped",
+            "disposable failure policy restored to original empty configuration");
+    }
 
     private static void VerifyTriggerFixture(string name,string marker,string binary)
     {
@@ -159,6 +215,7 @@ internal static class ServiceLab
         try
         {
             VerifyTriggerFixture(name,marker,binary);
+            VerifyFailurePolicyFixture(name,marker,binary);
             ServiceManager.Apply(initial.Configuration,ServiceStartupMode.Disabled,true);
             var changed=Fixture(name,marker,binary);
             Check(changed.Configuration.Mode==ServiceStartupMode.Disabled,"native startup change readback");

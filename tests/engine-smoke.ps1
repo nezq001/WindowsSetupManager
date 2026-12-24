@@ -39,6 +39,11 @@ class ReadOnlyProbe {
         if(triggers.Records==null||triggers.Records.Length>512||
             (triggers.Status!=ServiceTriggerReadStatus.Available&&triggers.Records.Length!=0))return 12;
         Console.WriteLine("service triggers: {0} records, status={1}",triggers.Records.Length,triggers.Status);
+        var failurePolicy=ServiceFailureOverview.Read("EventLog",System.Threading.CancellationToken.None);
+        if((failurePolicy.Status==ServiceFailureReadStatus.Available&&(failurePolicy.Policy==null||!failurePolicy.NonCrashFailures.HasValue))||
+            (failurePolicy.Policy!=null&&(failurePolicy.Policy.Actions==null||failurePolicy.Policy.Actions.Length>1024)))return 14;
+        Console.WriteLine("service failure policy: {0} actions, status={1}, flag available={2}",failurePolicy.Policy==null?0:failurePolicy.Policy.Actions.Length,
+            failurePolicy.Status,failurePolicy.NonCrashFailures.HasValue);
         var storageEvents=StorageEventDiagnostics.Read(System.Threading.CancellationToken.None);
         if(storageEvents.Events==null||storageEvents.Reviewed>200||storageEvents.Events.Length>storageEvents.Reviewed||
             storageEvents.Events.Any(e=>e.Level<1||e.Level>3||e.TimeUtc<storageEvents.WindowStartUtc||e.TimeUtc>storageEvents.WindowEndUtc))return 11;
@@ -49,6 +54,12 @@ class ReadOnlyProbe {
             (restorePoints.CanPrepare&&(!restorePoints.ClientWindows||!restorePoints.Administrator||restorePoints.Status!=RestorePointInventoryStatus.Complete)))return 13;
         Console.WriteLine("system restore inventory: {0} points, status={1}, client={2}, administrator={3}",restorePoints.Points.Length,
             restorePoints.Status,restorePoints.ClientWindows,restorePoints.Administrator);
+        var trimVolume=StorageVolumeInventory.Read(System.Threading.CancellationToken.None).FirstOrDefault(VolumeTrimDiagnostics.Eligible);
+        if(trimVolume!=null){
+            var trim=VolumeTrimDiagnostics.Read(trimVolume,System.Threading.CancellationToken.None);
+            if((trim.Status==VolumeTrimStatus.Reported)!=trim.TrimEnabled.HasValue)return 15;
+            Console.WriteLine("device TRIM: status={0}, indicator={1}, native error={2}",trim.Status,trim.TrimEnabled.HasValue?trim.TrimEnabled.Value.ToString():"unavailable",trim.NativeError);
+        }
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}
         try { SystemEngine.ManagePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}

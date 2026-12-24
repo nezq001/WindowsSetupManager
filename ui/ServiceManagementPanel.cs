@@ -219,6 +219,7 @@ namespace Wsm
             }
             AddServiceDependencyDetails(panel,entry);
             AddServiceTriggerDetails(panel,entry);
+            AddServiceFailureDetails(panel,entry);
             AddServiceEventDiagnostics(panel,entry);
             AddServiceRecoveryReview(panel,entry);
             if(entry.Backup!=null){

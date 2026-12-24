@@ -80,10 +80,12 @@ internal static class CoreTests
             ServiceDependencyOverviewTests.Run();
             ServiceRecoveryReviewTests.Run();
             ServiceTriggerOverviewTests.Run();
+            ServiceFailureOverviewTests.Run();
             StorageCleanupTests.Run();
             StorageVolumeTests.Run();
             StorageHealthTests.Run();
             StorageEventTests.Run();
+            VolumeTrimDiagnosticsTests.Run();
             LargeFileAnalyzerTests.Run();
             FileSystemCheckTests.Run();
             RecoveryOverviewTests.Run();

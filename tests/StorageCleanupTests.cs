@@ -63,7 +63,8 @@ internal static class StorageCleanupTests
     private sealed class ScanRecorder : IProgress<StorageCleanupScanProgress>
     {
         internal readonly List<StorageCleanupScanProgress> Reports = new List<StorageCleanupScanProgress>();
-        public void Report(StorageCleanupScanProgress report) { Reports.Add(report); }
+        internal Action<StorageCleanupScanProgress> OnReport;
+        public void Report(StorageCleanupScanProgress report) { Reports.Add(report); if (OnReport != null) OnReport(report); }
     }
     private sealed class BatchRecorder : IProgress<StorageCleanupBatchVerificationProgress>
     {
@@ -462,6 +463,95 @@ internal static class StorageCleanupTests
         Check(StorageCleanup.Restore(scope, history).State == "Restored" && File.ReadAllText(veryOld) == expected &&
             File.GetLastWriteTimeUtc(veryOld).ToFileTimeUtc() == history.Identity.Modified,
             "90-day cleanup retains exact rollback behavior");
+    }
+    private static void TestCategorySummaries(string parentScope)
+    {
+        string scope = Path.Combine(parentScope, "category-summary-lab");
+        string temp = Path.Combine(scope, "Temp"), nested = Path.Combine(temp, "nested"), shader = Path.Combine(scope, "D3DSCache");
+        string thumbnail = Path.Combine(scope, "Microsoft", "Windows", "Explorer");
+        string app = Path.Combine(scope, "WindowsSetupManager"), backup = Path.Combine(app, "CleanupBackups");
+        Directory.CreateDirectory(nested);
+        string candidate = Path.Combine(temp, "candidate.bin"), excluded = Path.Combine(temp, "excluded.bin"),
+            recent = Path.Combine(temp, "recent.bin"), empty = Path.Combine(temp, "empty.bin"), locked = Path.Combine(temp, "locked.bin"),
+            hard = Path.Combine(temp, "hard.bin"), original = Path.Combine(scope, "hard-original.bin"), nestedCandidate = Path.Combine(nested, "nested.bin");
+        try
+        {
+            foreach (string path in new[] { candidate, excluded, locked, original, nestedCandidate })
+            { File.WriteAllBytes(path, new byte[16384]); Age(path); }
+            Check(CreateHardLink(hard, original, IntPtr.Zero), "category summary hardlink fixture");
+            File.WriteAllBytes(recent, new byte[16384]);
+            File.WriteAllBytes(empty, new byte[0]); Age(empty);
+            File.WriteAllText(shader, "invalid category root fixture");
+            var before = StorageCleanup.Preview(scope, CancellationToken.None);
+            StorageCleanup.Exclude(scope, before, before.Candidates.Single(c => c.Path == excluded));
+            using (var exclusive = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var progress = new ScanRecorder();
+                var preview = StorageCleanup.Preview(scope, CancellationToken.None, progress);
+                var summaries = preview.CategorySummaries;
+                var t = summaries.Single(s => s.Category == "Temp");
+                var sRoot = summaries.Single(s => s.Category == "Shader");
+                var missing = summaries.Single(s => s.Category == "Thumbnail");
+                Check(t.WasScanned && !t.IsLimited && !t.RootMissing && t.ExaminedCount == 8 && t.CandidateCount == 2 && t.CandidateBytes == 32768 &&
+                    t.ExcludedCount == 1 && t.TooNewCount == 1 && t.UnsupportedCount == 1 && t.IneligibleSizeCount == 1 &&
+                    t.VerificationFailureCount == 1 && t.TraversedDirectoryCount == 1 && t.TraversalFailureCount == 0 && t.SkippedCount == 5,
+                    "non-overlapping factual counts for directory, age, exclusion, size, hardlink and inaccessible file");
+                Check(sRoot.WasScanned && !sRoot.RootMissing && sRoot.ExaminedCount == 0 && sRoot.TraversalFailureCount == 1 && sRoot.SkippedCount == 1 &&
+                    missing.WasScanned && missing.RootMissing && missing.ExaminedCount == 0 && missing.TraversalFailureCount == 0,
+                    "invalid category root reports traversal failure and absent root is distinguished");
+                Check(summaries.Sum(s => s.ExaminedCount) == preview.ExaminedCount && summaries.Sum(s => s.SkippedCount) == preview.SkippedCount &&
+                    summaries.Sum(s => s.CandidateCount) == preview.Candidates.Length && summaries.Sum(s => s.CandidateBytes) == preview.TotalBytes &&
+                    summaries.Sum(s => s.ExcludedCount) == preview.ExcludedCount && progress.Reports.Last().SkippedCount == preview.SkippedCount,
+                    "category breakdown reconciles with preview and final progress");
+                summaries[0] = missing;
+                Check(preview.CategorySummaries[0] == t, "category breakdown array snapshot is immutable to caller");
+                var limited = StorageCleanup.PreviewWithVisitLimit(scope, CancellationToken.None, null, new[] { "Temp", "Shader", "Thumbnail" }, 1);
+                Check(limited.IsLimited && limited.ExaminedCount == 1 && limited.CategorySummaries[0].WasScanned && limited.CategorySummaries[0].IsLimited &&
+                    limited.CategorySummaries.Skip(1).All(s => !s.WasScanned && !s.IsLimited && s.ExaminedCount == 0 && s.SkippedCount == 0),
+                    "limited scan reports factual partial category and subsequent categories unscanned");
+                using (var cancel = new CancellationTokenSource())
+                {
+                    var observer = new ScanRecorder { OnReport = p => { if (p.Category == "Shader") cancel.Cancel(); } };
+                    Check(Cancelled(() => StorageCleanup.Preview(scope, cancel.Token, observer)) &&
+                        observer.Reports.Any(p => p.Category == "Shader") && !observer.Reports.Any(p => p.IsComplete || p.Category == "Thumbnail"),
+                        "mid-scan cancellation does not return completed breakdown");
+                }
+            }
+            Directory.CreateDirectory(thumbnail);
+            File.WriteAllBytes(Path.Combine(thumbnail, "thumbcache_32.db"), new byte[16384]);
+            Age(Path.Combine(thumbnail, "thumbcache_32.db"));
+            File.WriteAllText(Path.Combine(thumbnail, "iconcache_32.db"), "unmatched fixture");
+            Directory.CreateDirectory(Path.Combine(thumbnail, "nested"));
+            var thumbs = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Thumbnail" }).CategorySummaries.Single();
+            Check(thumbs.WasScanned && !thumbs.RootMissing && thumbs.ExaminedCount == 3 && thumbs.CandidateCount == 1 && thumbs.CandidateBytes == 16384 &&
+                thumbs.UnsupportedCount == 2 && thumbs.TraversedDirectoryCount == 0 && thumbs.SkippedCount == 2,
+                "thumbnail direct-name policy counts unmatched entries without traversing subfolders");
+        }
+        finally
+        {
+            // Only exact ordinary paths created by this dedicated fixture are removed.
+            foreach (string path in new[] { hard, original, candidate, excluded, recent, empty, locked, nestedCandidate, shader })
+                File.Delete(path);
+            if (Directory.Exists(nested)) Directory.Delete(nested);
+            if (Directory.Exists(temp)) Directory.Delete(temp);
+            if (Directory.Exists(thumbnail))
+            {
+                File.Delete(Path.Combine(thumbnail, "thumbcache_32.db"));
+                File.Delete(Path.Combine(thumbnail, "iconcache_32.db"));
+                string thumbnailNested = Path.Combine(thumbnail, "nested");
+                if (Directory.Exists(thumbnailNested)) Directory.Delete(thumbnailNested);
+                Directory.Delete(thumbnail);
+                Directory.Delete(Path.GetDirectoryName(thumbnail));
+                Directory.Delete(Path.Combine(scope, "Microsoft"));
+            }
+            if (Directory.Exists(backup))
+            {
+                foreach (string path in Directory.GetFiles(backup)) File.Delete(path);
+                Directory.Delete(backup);
+            }
+            if (Directory.Exists(app)) Directory.Delete(app);
+            Directory.Delete(scope);
+        }
     }
     private static void TestPersistentExclusions(string parentScope)
     {
@@ -1209,6 +1299,11 @@ internal static class StorageCleanupTests
             Check(preview.Candidates.Length == 4 && preview.TotalBytes == 3 * 16384 + random.Length &&
                 !preview.Candidates.Any(c => c.Path == linked || c.Path == recent || c.Path == protectedPath || c.Path == alternate),
                 "bounded allowlist and age, hardlink and alternate stream exclusions ("+preview.Candidates.Length+" candidates, "+preview.SkippedCount+" skipped)");
+            var tempSummary = preview.CategorySummaries.Single(s => s.Category == "Temp");
+            Check(tempSummary.UnsupportedCount >= 2 + (fileLinkCreated ? 1 : 0) + (directoryLinkCreated ? 1 : 0) &&
+                tempSummary.ExaminedCount == tempSummary.CandidateCount + tempSummary.TraversedDirectoryCount +
+                    tempSummary.SkippedCount - tempSummary.TraversalFailureCount,
+                "hardlink, alternate stream and available reparse fixtures classified as unsupported entries");
             Check(!Directory.Exists(preview.BackupDirectory), "preview read only");
             Check(preview.Categories.SequenceEqual(new[] { "Temp", "Shader", "Thumbnail" }), "legacy preview defaults to all canonical categories");
             var shaderProgress = new ScanRecorder();
@@ -1536,6 +1631,7 @@ internal static class StorageCleanupTests
             TestArchiveVerification(scope, historyRoot);
             TestBatchVerification(scope, historyRoot);
             TestMinimumAge(scope, historyRoot);
+            TestCategorySummaries(scope);
             TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())

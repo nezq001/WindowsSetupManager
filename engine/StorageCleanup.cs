@@ -25,6 +25,24 @@ namespace Wsm
         internal CleanupFileIdentity Identity;
         internal string Hash;
     }
+    public sealed class StorageCleanupCategorySummary
+    {
+        public string Category { get; internal set; }
+        public bool WasScanned { get; internal set; }
+        public bool IsLimited { get; internal set; }
+        public bool RootMissing { get; internal set; }
+        public int ExaminedCount { get; internal set; }
+        public int CandidateCount { get; internal set; }
+        public long CandidateBytes { get; internal set; }
+        public int ExcludedCount { get; internal set; }
+        public int TooNewCount { get; internal set; }
+        public int UnsupportedCount { get; internal set; }
+        public int IneligibleSizeCount { get; internal set; }
+        public int VerificationFailureCount { get; internal set; }
+        public int TraversedDirectoryCount { get; internal set; }
+        public int TraversalFailureCount { get; internal set; }
+        public int SkippedCount { get { return ExcludedCount + TooNewCount + UnsupportedCount + IneligibleSizeCount + VerificationFailureCount + TraversalFailureCount; } }
+    }
     public sealed class StorageCleanupPreview
     {
         private readonly StorageCleanupCandidate[] candidates;
@@ -32,8 +50,14 @@ namespace Wsm
         private readonly int minimumAgeDays;
         private readonly DateTime ageCutoffUtc;
         private readonly string exclusionRevision;
+        private StorageCleanupCategorySummary[] categorySummaries = new StorageCleanupCategorySummary[0];
         public StorageCleanupCandidate[] Candidates { get { return (StorageCleanupCandidate[])candidates.Clone(); } }
         public string[] Categories { get { return (string[])categories.Clone(); } }
+        public StorageCleanupCategorySummary[] CategorySummaries
+        {
+            get { return (StorageCleanupCategorySummary[])categorySummaries.Clone(); }
+            internal set { categorySummaries = (StorageCleanupCategorySummary[])value.Clone(); }
+        }
         public int MinimumAgeDays { get { return minimumAgeDays; } }
         internal DateTime AgeCutoffUtc { get { return ageCutoffUtc; } }
         public string ExclusionRevision { get { return exclusionRevision; } }
@@ -310,8 +334,16 @@ namespace Wsm
         { return Preview(scope, cancel, progress, destination, access, categories, DefaultMinimumAgeDays); }
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
             StorageCleanupDestination destination, CleanupDestinationAccess access, IEnumerable<string> categories, int minimumAgeDays)
+        { return Preview(scope, cancel, progress, destination, access, categories, minimumAgeDays, MaxVisited); }
+        internal static StorageCleanupPreview PreviewWithVisitLimit(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            IEnumerable<string> categories, int visitLimit)
+        { return Preview(scope, cancel, progress, null, LocalAccess, categories, DefaultMinimumAgeDays, visitLimit); }
+        private static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            StorageCleanupDestination destination, CleanupDestinationAccess access, IEnumerable<string> categories, int minimumAgeDays,
+            int visitLimit)
         {
             cancel.ThrowIfCancellationRequested();
+            if (visitLimit < 1 || visitLimit > MaxVisited) throw new ArgumentOutOfRangeException("visitLimit");
             var selectedCategories = ValidateCategories(categories);
             ValidateMinimumAge(minimumAgeDays);
             var exclusions = Exclusions(scope, cancel);
@@ -319,13 +351,15 @@ namespace Wsm
             var excludedPaths = ExcludedPaths(exclusions);
             if (destination != null) ValidateDestination(scope, destination, access, cancel);
             var rows = new List<StorageCleanupCandidate>();
-            int visited = 0, skipped = 0, excluded = 0;
+            int visited = 0;
+            var summaries = selectedCategories.Select(category => new StorageCleanupCategorySummary { Category = category }).ToArray();
             long total = 0;
             bool limited = false;
             DateTime cutoff = DateTime.UtcNow.AddDays(-minimumAgeDays);
             var clock = Stopwatch.StartNew();
             long lastReport = 0;
             int intermediateReports = 0;
+            bool reportingProgress = false;
             Action<string, bool, bool> report = (category, force, complete) =>
             {
                 if (progress == null) return;
@@ -336,69 +370,87 @@ namespace Wsm
                     intermediateReports++;
                 }
                 lastReport = clock.ElapsedMilliseconds;
+                reportingProgress = true;
                 progress.Report(new StorageCleanupScanProgress { Category = category, ExaminedCount = visited,
-                    SkippedCount = skipped, ExcludedCount = excluded, CandidateCount = rows.Count, TotalBytes = total,
+                    SkippedCount = summaries.Sum(s => s.SkippedCount), ExcludedCount = summaries.Sum(s => s.ExcludedCount), CandidateCount = rows.Count, TotalBytes = total,
                     IsLimited = limited, IsComplete = complete });
+                reportingProgress = false;
             };
             string lastCategory = null;
-            foreach (string category in selectedCategories)
+            foreach (var summary in summaries)
             {
                 if (limited) break;
                 cancel.ThrowIfCancellationRequested();
+                string category = summary.Category;
+                summary.WasScanned = true;
                 lastCategory = category;
                 report(category, true, false);
                 var pending = new Stack<string>();
-                pending.Push(CategoryRoot(scope, category));
+                string root = CategoryRoot(scope, category);
+                pending.Push(root);
                 while (pending.Count > 0 && !limited)
                 {
                     cancel.ThrowIfCancellationRequested();
                     string folder = pending.Pop();
-                    if (!Directory.Exists(folder)) continue;
                     try
                     {
+                        try { File.GetAttributes(folder); }
+                        catch (Exception e)
+                        {
+                            if (folder == root && (e is FileNotFoundException || e is DirectoryNotFoundException))
+                            { summary.RootMissing = true; continue; }
+                            throw;
+                        }
                         using (var parents = new DirectoryGuard(folder))
                         foreach (string path in Directory.EnumerateFileSystemEntries(folder))
                         {
                             cancel.ThrowIfCancellationRequested();
-                            if (visited >= MaxVisited || rows.Count >= MaxFiles || total >= MaxBytes)
-                            { limited = true; break; }
+                            if (visited >= visitLimit || rows.Count >= MaxFiles || total >= MaxBytes)
+                            { limited = true; summary.IsLimited = true; break; }
                             visited++;
+                            summary.ExaminedCount++;
                             try
                             {
                                 // Explorer's thumbnail category covers only matching direct files.
-                                if (category == "Thumbnail" && !IsThumbnailName(path)) { skipped++; continue; }
+                                if (category == "Thumbnail" && !IsThumbnailName(path)) { summary.UnsupportedCount++; continue; }
                                 FileAttributes a = File.GetAttributes(path);
-                                if ((a & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
+                                if ((a & FileAttributes.ReparsePoint) != 0) { summary.UnsupportedCount++; continue; }
                                 if ((a & FileAttributes.Directory) != 0)
                                 {
-                                    if (category == "Thumbnail") skipped++;
-                                    else pending.Push(path);
+                                    if (category == "Thumbnail") summary.UnsupportedCount++;
+                                    else { pending.Push(path); summary.TraversedDirectoryCount++; }
                                     continue;
                                 }
-                                if (excludedPaths.Contains(path)) { skipped++; excluded++; continue; }
+                                if (excludedPaths.Contains(path)) { summary.ExcludedCount++; continue; }
+                                StorageCleanupCandidate candidate;
                                 using (SafeFileHandle handle = OpenOrdinary(path, Read, ShareRead))
                                 {
                                     CleanupFileIdentity identity = Inspect(handle, path);
                                     DateTime stamp = DateTime.FromFileTimeUtc(identity.Modified);
-                                    if (!MeetsAge(identity, cutoff) ||
-                                        identity.Size <= 0 || identity.Size > MaxFileBytes || identity.Size > MaxBytes - total)
-                                    { skipped++; continue; }
+                                    if (identity.Created < 0 || identity.Modified < 0) throw new IOException("File timestamps could not be verified.");
+                                    if (!MeetsAge(identity, cutoff)) { summary.TooNewCount++; continue; }
+                                    if (identity.Size <= 0 || identity.Size > MaxFileBytes || identity.Size > MaxBytes - total)
+                                    { summary.IneligibleSizeCount++; continue; }
                                     using (var stream = new FileStream(handle, FileAccess.Read))
                                     {
                                         identity.SecurityDescriptor = SourceSecurity(stream);
                                         string hash = HashStream(stream, identity.Size, cancel);
-                                        if (!identity.Matches(Inspect(handle, path))) { skipped++; continue; }
-                                        rows.Add(new StorageCleanupCandidate { Path = path, Category = category, SizeBytes = identity.Size,
-                                            LastWriteUtc = stamp, Identity = identity, Hash = hash });
-                                        total += identity.Size;
+                                        if (!identity.Matches(Inspect(handle, path))) throw new IOException("File changed during verification.");
+                                        candidate = new StorageCleanupCandidate { Path = path, Category = category, SizeBytes = identity.Size,
+                                            LastWriteUtc = stamp, Identity = identity, Hash = hash };
                                     }
                                 }
+                                rows.Add(candidate);
+                                total += candidate.SizeBytes;
+                                summary.CandidateCount++;
+                                summary.CandidateBytes += candidate.SizeBytes;
                             }
-                            catch (Exception e) { if (!Expected(e)) throw; skipped++; }
+                            catch (UnsupportedCleanupFileException) { summary.UnsupportedCount++; }
+                            catch (Exception e) { if (!Expected(e)) throw; summary.VerificationFailureCount++; }
                             finally { report(category, false, false); }
                         }
                     }
-                    catch (Exception e) { if (!Expected(e)) throw; skipped++; }
+                    catch (Exception e) { if (reportingProgress || !Expected(e)) throw; summary.TraversalFailureCount++; }
                 }
             }
             cancel.ThrowIfCancellationRequested();
@@ -411,7 +463,8 @@ namespace Wsm
             cancel.ThrowIfCancellationRequested();
             return new StorageCleanupPreview(rows.ToArray(), selectedCategories, minimumAgeDays, cutoff, exclusions.Revision) { Scope = scope, Destination = destination,
                 BackupDirectory = destination == null ? BackupRoot(scope) : destination.BackupDirectory,
-                IsLimited = limited, SkippedCount = skipped, ExcludedCount = excluded, TotalBytes = total, ExaminedCount = visited, FreeBytes = free,
+                IsLimited = limited, SkippedCount = summaries.Sum(s => s.SkippedCount), ExcludedCount = summaries.Sum(s => s.ExcludedCount),
+                TotalBytes = total, ExaminedCount = visited, FreeBytes = free, CategorySummaries = summaries,
                 BackupFreeBytes = backupFree };
         }
         private static string CurrentSid()
@@ -1897,7 +1950,7 @@ namespace Wsm
                 // so restore cannot silently substitute a different security descriptor.
                 if (identity.Owner==null || !identity.Owner.Equals(security.GetOwner(typeof(SecurityIdentifier))) ||
                     security.AreAccessRulesProtected || security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count != 0)
-                    throw new IOException("File ownership or explicit permissions are unsupported.");
+                    throw new UnsupportedCleanupFileException("File ownership or explicit permissions are unsupported.");
             return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
         private static void VerifyPrivateBackup(string scope)
@@ -2138,6 +2191,10 @@ namespace Wsm
         }
         private static SafeFileHandle OpenOrdinary(string path, uint access, uint share)
         { return OpenNative(path, access, share, OpenExisting, OpenReparse); }
+        private sealed class UnsupportedCleanupFileException : IOException
+        {
+            internal UnsupportedCleanupFileException(string message) : base(message) { }
+        }
         private static SafeFileHandle OpenNative(string path, uint access, uint share, uint disposition, uint flags)
         {
             SafeFileHandle handle = CreateFile(path, access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
@@ -2148,7 +2205,7 @@ namespace Wsm
         {
             var info = Info(handle);
             if (GetFileType(handle) != 1 || (info.Attributes & ~AllowedFileAttributes) != 0 || info.Links != 1)
-                throw new IOException("Unsupported file type, attributes or hard links.");
+                throw new UnsupportedCleanupFileException("Unsupported file type, attributes or hard links.");
             VerifyPath(handle, path);
             VerifySingleStream(handle);
             return new CleanupFileIdentity { Volume = info.Volume, Index = ((ulong)info.IndexHigh << 32) | info.IndexLow,
@@ -2184,7 +2241,7 @@ namespace Wsm
                 int nameBytes = Marshal.ReadInt32(buffer, 4);
                 if (Marshal.ReadInt32(buffer) != 0 || nameBytes != 14 ||
                     Marshal.PtrToStringUni(IntPtr.Add(buffer, 24), nameBytes / 2) != "::$DATA")
-                    throw new IOException("Alternate data streams are unsupported.");
+                    throw new UnsupportedCleanupFileException("Alternate data streams are unsupported.");
             }
             finally { Marshal.FreeHGlobal(buffer); }
         }

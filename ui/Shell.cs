@@ -78,8 +78,10 @@ public partial class Shell : Window {
             if(serviceEventCancellation!=null)serviceEventCancellation.Cancel();
             if(serviceRecoveryReviewCancellation!=null)serviceRecoveryReviewCancellation.Cancel();
             if(serviceTriggerCancellation!=null)serviceTriggerCancellation.Cancel();
+            if(serviceFailureCancellation!=null)serviceFailureCancellation.Cancel();
             if(storageHealthCancellation!=null)storageHealthCancellation.Cancel();
             if(storageEventCancellation!=null)storageEventCancellation.Cancel();
+            if(storageTrimCancellation!=null)storageTrimCancellation.Cancel();
             if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();
             if(restorePointCancellation!=null)restorePointCancellation.Cancel();
             if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();
@@ -158,7 +160,7 @@ public partial class Shell : Window {
             (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
             (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(cleanupBatchRead!=null&&!cleanupBatchRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
-            fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||storageEventCancellation!=null||busy;
+            fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;

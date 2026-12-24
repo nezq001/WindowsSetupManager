@@ -370,6 +370,10 @@ namespace Wsm.Tests
                 Assert(checkButtons.All(b=>!b.IsEnabled),"A standard user can launch an administrative filesystem check.");
                 Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Read-only check requires administrator access.":"Проверка без исправлений требует прав администратора.")),"Missing filesystem-check permission explanation.");
             }
+            string trimLabel=english?"Device TRIM status":"TRIM устройства";
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,trimLabel)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b).StartsWith(trimLabel+" ",StringComparison.Ordinal)),
+                "Ready local volume lacks accessible read-only TRIM descriptor entry point.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage events":"События накопителей")),"Missing read-only storage event diagnostics.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
@@ -569,6 +573,39 @@ namespace Wsm.Tests
                 "Cancelled archive review accepted late verification or retained its pending request.");
             Assert(keys.All(key=>option(key).IsEnabled)&&age().IsEnabled&&scan().IsEnabled,"Scan filters did not become available after cancelling review.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void CleanupScanBreakdown(bool english)
+        {
+            var candidate=CleanupFixture("winquora-breakdown-fixture.tmp","Temp",4096);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{candidate}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,4096L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-breakdown-backup"),null);
+            var measured=HealthFixture<StorageCleanupCategorySummary>(new Dictionary<string,object>{
+                {"Category","Temp"},{"WasScanned",true},{"ExaminedCount",12},{"CandidateCount",1},{"CandidateBytes",4096L},
+                {"ExcludedCount",2},{"TooNewCount",3},{"UnsupportedCount",1},{"IneligibleSizeCount",1},{"VerificationFailureCount",1},
+                {"TraversedDirectoryCount",3},{"TraversalFailureCount",2},{"IsLimited",true}
+            });
+            var notReached=HealthFixture<StorageCleanupCategorySummary>(new Dictionary<string,object>{{"Category","Shader"},{"WasScanned",false}});
+            typeof(StorageCleanupPreview).GetProperty("CategorySummaries").SetValue(preview,new[]{measured,notReached},null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Func<string,bool> text=value=>Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(value));
+            Assert(text(english?"Observed results by category":"Результаты проверки по категориям")&&
+                text(english?"Examined entries: 12 · Candidate files: 1 · Logical size: ":"Проверено элементов: 12 · Кандидатов: 1 · Логический размер: ")&&
+                text(english?"Exact path exclusions: 2 · Too new: 3 · Unsupported or unsafe: 1":"Совпадения точных исключений: 2 · Слишком новые: 3 · Неподдерживаемые или небезопасные: 1")&&
+                text(english?"Ineligible size: 1 · Unavailable or verification failures: 1":"Неподходящий размер: 1 · Недоступно или ошибки проверки: 1")&&
+                text(english?"Directories queued: 3 · Traversal failures: 2 · Skipped (including traversal failures): 10":"Папок в очереди обхода: 3 · Ошибки обхода: 2 · Пропущено (с учётом ошибок обхода): 10"),
+                "Category transparency metrics are missing or incorrectly labelled.");
+            Assert(text(english?"Category scan stopped at the overall limit.":"Проверка категории прервана общим пределом.")&&
+                text(english?"Category not reached: the overall scan limit was reached.":"Категория не проверена: достигнут общий предел сканирования."),
+                "Incomplete category coverage was not distinguished from a completed category.");
+            var missing=HealthFixture<StorageCleanupCategorySummary>(new Dictionary<string,object>{{"Category","Thumbnail"},{"WasScanned",true},{"RootMissing",true}});
+            var fixturePanel=new StackPanel();
+            Call("RenderCleanupCategorySummaries",fixturePanel,new[]{missing});
+            Assert(Descendants<TextBlock>(fixturePanel).Any(t=>t.Text==(english?"Category folder was absent when checked.":"Папка категории отсутствовала при проверке.")),
+                "An absent category root was not explicitly reported.");
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
         }
 
         private static void CleanupMinimumAgeSelection(bool english)
@@ -1012,6 +1049,10 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,triggerLabel)&&b.IsEnabled&&
                 System.Windows.Automation.AutomationProperties.GetName(b)==triggerLabel),
                 "Protected services retain the accessible read-only trigger view.");
+            string failureLabel=english?"Failure policy":"Политика восстановления службы";
+            Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,failureLabel)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b)==failureLabel),
+                "Protected services retain the accessible read-only recovery policy view.");
             Assert(!Descendants<Button>(details).Any(b=>Equals(b.Content,english?"Review recovery readiness":"Проверить готовность восстановления")),
                 "Protected service received a review for an unsupported journal scope.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
@@ -1137,6 +1178,7 @@ namespace Wsm.Tests
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
                     CleanupMinimumAgeSelection(english);
+                    CleanupScanBreakdown(english);
                     CleanupExclusionsSelection(english);
                     RestorePointSelection(english);
                     CleanupBatchVerification(english);

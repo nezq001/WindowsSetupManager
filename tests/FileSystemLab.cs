@@ -28,6 +28,10 @@ internal static class FileSystemLab
         var preview=FileSystemCheck.Prepare(volume);
         Check(preview.Root==root.ToUpperInvariant()&&preview.Kind==DriveType.Fixed&&
             preview.VolumeId!=Guid.Empty&&preview.CapacityBytes==volume.TotalBytes.Value,"native volume identity prepared");
+        var trim=VolumeTrimDiagnostics.Read(volume,CancellationToken.None);
+        Check(trim.VolumeId==preview.VolumeId&&(trim.Status==VolumeTrimStatus.Reported||trim.Status==VolumeTrimStatus.Unavailable)&&
+            (trim.Status==VolumeTrimStatus.Reported)==trim.TrimEnabled.HasValue,"native read-only TRIM query binds the exact hosted volume and returns truthful availability");
+        Console.WriteLine("Native device TRIM status: "+trim.Status+"; indicator: "+(trim.TrimEnabled.HasValue?trim.TrimEnabled.Value.ToString():"unavailable")+"; code: "+trim.NativeError);
         var result=FileSystemCheck.Run(preview,CancellationToken.None);
         Console.WriteLine("Native process outcome: "+result.Outcome+"; raw exit code: "+
             (result.ExitCode.HasValue?result.ExitCode.Value.ToString():"unavailable")+

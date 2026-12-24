@@ -18,6 +18,16 @@ The scan uses the shared native event-log reader with a 200-record cap, 15-secon
 
 Microsoft documents the interpretation of common storage error and warning IDs, including 129, 153, 157 and NTFS 55/98, in its [storage troubleshooting guidance](https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors) and [event ID 51 reference](https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/event-id-51-information).
 
+## Device TRIM status
+
+For a ready local drive-letter volume, **Device TRIM status** opens an independent read-only query. The current mount-manager GUID, direct DOS-device mapping, volume serial, filesystem and capacity are observed before the request. The query opens that exact native volume path with desired access zero and requests the `StorageDeviceTrimProperty` descriptor through `IOCTL_STORAGE_QUERY_PROPERTY`. The returned buffer size, descriptor header and `TrimEnabled` boolean are checked, and the mounted-volume identity is rechecked before displaying the result.
+
+The report distinguishes a device-reported enabled or disabled value from an unavailable, malformed, changed or cancelled observation. The observed value belongs to the selected volume's Windows storage stack. Windows delete-notification configuration remains available separately through the existing TRIM diagnostic command. Some virtual storage devices, controllers or standard-user sessions may not expose the device property. Cancellation discards a late native result; the dialog can be closed while Windows finishes its current read.
+
+- [DEVICE_TRIM_DESCRIPTOR](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-device_trim_descriptor)
+- [IOCTL_STORAGE_QUERY_PROPERTY](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-ioctl_storage_query_property)
+- [fsutil behavior](https://learn.microsoft.com/windows-server/administration/windows-commands/fsutil-behavior)
+
 Microsoft's documented Windows interfaces
 
 - [MSFT_PhysicalDisk](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk)
