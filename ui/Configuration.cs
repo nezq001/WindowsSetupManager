@@ -93,6 +93,10 @@ public partial class Shell {
         setup.Children.Add(Btn(T("Проверить среду разработки","Check developer environment"),delegate{
             bool english=en;RunRead("developer-software",T("Среда разработки","Developer environment"),()=>DeveloperEnvironment.Report(english));
         },false));
+        setup.Children.Add(Btn(T("История WinGet","WinGet history"),delegate{
+            bool english=en;
+            RunRead("software-history",T("История WinGet","WinGet history"),()=>SoftwareEngine.History(english));
+        },false));
         setup.Children.Add(Btn(T("Снять все отметки","Clear selection"),delegate{packages.Clear();Render();},false));
         body.Children.Add(setup);
         var row=new WrapPanel();body.Children.Add(row);

@@ -71,13 +71,40 @@ namespace Wsm
             if(ids==null || ids.Length>Ids.Length || ids.Distinct().Count()!=ids.Length || ids.Except(Ids).Any()) throw new InvalidDataException("Invalid package set / некорректный набор программ.");
             return ids;
         }
+        internal static string HistoryDirectory {get{return Path.Combine(ProfileEngine.Data,"software");}}
+        public static string History(bool en){return PackageHistory.Report(HistoryDirectory,en);}
+
+        internal static string ManagePackage(string id,string op,bool en,string directory,Func<string,string,bool,int> execute)
+        {
+            int? code=null;
+            Exception failure=null;
+            try {code=execute(id,op,en);}
+            catch(Exception error){failure=error;}
+            bool saved=PackageHistory.Record(directory,op,id,code);
+            string result=id+"   •   "+(code.HasValue?
+                (en?"WinGet exit code: ":"Код завершения WinGet: ")+"0x"+code.Value.ToString("X8"):
+                failure.GetBaseException().Message);
+            if(!saved)result+=en?" (history not saved)":" (история не сохранена)";
+            if(code!=0)throw new InvalidOperationException(result);
+            return result;
+        }
+
         public static string Run(string[] ids,string operation,bool en)
+        {
+            return RunPackages(ids,operation,en,HistoryDirectory,SystemEngine.ExecutePackage);
+        }
+        internal static string RunPackages(string[] ids,string operation,bool en,string directory,Func<string,string,bool,int> execute)
         {
             if(!new[]{"install","upgrade","uninstall"}.Contains(operation)) throw new ArgumentException("Unknown operation");
             var result=new List<string>();
-            foreach(string id in Validate(ids)){
-                try {result.Add(SystemEngine.ManagePackage(id,operation,en));}
-                catch(Exception ex) {result.Add(id+" • "+ex.GetBaseException().Message); break;}
+            string[] selected=Validate(ids);
+            for(int i=0;i<selected.Length;i++){
+                try {result.Add(ManagePackage(selected[i],operation,en,directory,execute));}
+                catch(Exception ex) {
+                    result.Add(ex.GetBaseException().Message);
+                    if(i+1<selected.Length) result.Add((en?"Not attempted: ":"Не запускались: ")+String.Join(", ",selected.Skip(i+1)));
+                    break;
+                }
             }
             return String.Join(Environment.NewLine,result);
         }

@@ -105,7 +105,7 @@ namespace Wsm
             }
             if(id!=null && (id.StartsWith("skip.",StringComparison.Ordinal) || id.StartsWith("unskip.",StringComparison.Ordinal))) return SetSkip(id,en);
             foreach(string pkg in PackageIds)
-                if(string.Equals(id,"install."+pkg,StringComparison.Ordinal)) return ManagePackage(pkg,"install",en);
+                if(string.Equals(id,"install."+pkg,StringComparison.Ordinal)) return SoftwareEngine.ManagePackage(pkg,"install",en,SoftwareEngine.HistoryDirectory,ExecutePackage);
             throw new ArgumentException("Unknown operation","id");
         }
 
@@ -207,7 +207,7 @@ namespace Wsm
             return PowerShellAppx("Appx\\Get-AppxPackage | Sort-Object Name | ForEach-Object { $p=$_; $state=if ($p.NonRemovable -or $p.IsFramework -or $p.IsResourcePackage) {'"+protectedText+"'}else{'"+removable+"'}; $p.Name+'   •   '+$p.Version+'   •   '+$state; if ($p.Dependencies) {'   ↳ '+(($p.Dependencies | ForEach-Object {$_.Name}) -join ', ')} }");
         }
 
-        internal static string ManagePackage(string pkg,string op,bool en)
+        internal static int ExecutePackage(string pkg,string op,bool en)
         {
             if(!PackageIds.Contains(pkg,StringComparer.Ordinal) || (op!="install" && op!="upgrade" && op!="uninstall")) throw new ArgumentException("Unknown package operation");
             string location=PowerShellAppx("(Appx\\Get-AppxPackage -Name Microsoft.DesktopAppInstaller | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'} | Select-Object -First 1).InstallLocation").Trim();
@@ -224,9 +224,7 @@ namespace Wsm
             using(var process=Process.Start(start))
             {
                 process.WaitForExit();
-                string result=pkg+"   •   "+T(en,"Код завершения WinGet: ","WinGet exit code: ")+"0x"+process.ExitCode.ToString("X8");
-                if(process.ExitCode!=0) throw new InvalidOperationException(result);
-                return result;
+                return process.ExitCode;
             }
         }
 

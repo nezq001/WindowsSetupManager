@@ -16,7 +16,7 @@ Review Windows 11 settings, find compatible drivers and undo supported changes.<
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-586170"></a>
 </p>
 
-**[Winluma 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0) is the stable release.** Setup and Portable are unsigned. Winquora 1.1.0 cannot follow the GitHub redirect. Download Setup manually to upgrade.
+**[Winluma 1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1) is the stable release.** Setup and Portable are unsigned. Winquora 1.1.0 cannot follow the GitHub redirect. Download Setup manually to upgrade.
 
 ![System overview in the Winluma development build](docs/screenshots/dashboard.png)
 
@@ -40,14 +40,14 @@ Review Windows 11 settings, find compatible drivers and undo supported changes.<
 
 ## Download and install
 
-Requires **Windows 11 x64** and .NET Framework 4.8 or later. Choose a file from the [1.2.0 release](https://github.com/nezq001/Winluma/releases/tag/v1.2.0).
+Requires **Windows 11 x64** and .NET Framework 4.8 or later. Choose a file from the [1.2.1 release](https://github.com/nezq001/Winluma/releases/tag/v1.2.1).
 
 | Package | When to use it |
 |---|---|
-| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Setup-x64.exe) | Install for all users or upgrade 1.1.0 in place. Includes the administrator component for driver changes. |
-| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Portable-x64.zip) | Extract into a separate folder and run WindowsSetupManager.exe. Driver installation and rollback require Setup. |
+| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.1/Winluma-Setup-x64.exe) | Install for all users or upgrade 1.1.0 or 1.2.0 in place. Includes the administrator component for driver changes. |
+| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.1/Winluma-Portable-x64.zip) | Extract into a separate folder and run WindowsSetupManager.exe. Driver installation and rollback require Setup. |
 
-**Before running 1.2.0**, compare the file's SHA-256 with [SHA256SUMS.txt](https://github.com/nezq001/Winluma/releases/download/v1.2.0/SHA256SUMS.txt). A checksum checks file contents but cannot identify the publisher. Windows may display a SmartScreen warning. This release can find new versions. Install updates manually. App rollback is unavailable in 1.2.0.
+**Before running 1.2.1**, compare the file's SHA-256 with [SHA256SUMS.txt](https://github.com/nezq001/Winluma/releases/download/v1.2.1/SHA256SUMS.txt). A checksum checks file contents but cannot identify the publisher. Windows may display a SmartScreen warning. This release can find new versions. Install updates manually. App rollback is unavailable in 1.2.1.
 
 ## Safety and privacy
 

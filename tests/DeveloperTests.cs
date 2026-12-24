@@ -10,8 +10,41 @@ internal static class DeveloperTests
         Console.WriteLine("PASS developer environment: "+name);
     }
 
+    private static void TestSoftwareHistory()
+    {
+        string dir=Path.Combine(ProfileEngine.Data,"software-test-"+Guid.NewGuid().ToString("N"));
+        string log=Path.Combine(dir,"winget-v1.tsv");
+        try {
+            Check(PackageHistory.Report(dir,true).Contains("No package") && !Directory.Exists(dir),"empty history is read-only");
+            int calls=0;
+            string report=SoftwareEngine.RunPackages(new[]{"Git.Git","7zip.7zip","Mozilla.Firefox"},"upgrade",true,dir,
+                (pkg,op,en)=>++calls==1?0:-1);
+            string history=PackageHistory.Report(dir,true);
+            Check(calls==2 && report.Contains("Not attempted: Mozilla.Firefox") && !history.Contains("Firefox") &&
+                history.Contains("0xFFFFFFFF") && history.Contains("0x00000000") &&
+                history.IndexOf("7zip.7zip")<history.IndexOf("Git.Git"),"WinGet batch preserves prior success and stops on nonzero exit");
+            SoftwareEngine.RunPackages(new[]{"Git.Git"},"uninstall",false,dir,
+                (pkg,op,en)=>{throw new IOException("private diagnostic");});
+            Check(PackageHistory.Report(dir,false).Contains("Удаление") && PackageHistory.Report(dir,false).Contains("Нет кода") &&
+                !File.ReadAllText(log).Contains("private diagnostic"),"WinGet history omits raw errors");
+            string first=File.ReadAllLines(log).Last();
+            File.WriteAllText(log,String.Join("\n",Enumerable.Repeat(first,PackageHistory.Limit))+"\n");
+            Check(PackageHistory.Record(dir,"install","Mozilla.Firefox",0) &&
+                File.ReadAllLines(log).Length==PackageHistory.Limit && File.ReadAllLines(log)[0].Contains("Firefox"),"WinGet history bounded and newest first");
+            File.WriteAllText(log,"broken");
+            report=SoftwareEngine.RunPackages(new[]{"Git.Git"},"install",true,dir,(pkg,op,en)=>0);
+            Check(report.Contains("0x00000000") && report.Contains("history not saved") &&
+                File.ReadAllText(log)=="broken" && PackageHistory.Report(dir,true).Contains("Cannot read"),"history failures do not change WinGet results or overwrite corrupt records");
+        } finally {
+            if(File.Exists(log))File.Delete(log);
+            if(File.Exists(log+".lock"))File.Delete(log+".lock");
+            if(Directory.Exists(dir))Directory.Delete(dir);
+        }
+    }
+
     internal static void Run()
     {
+        TestSoftwareHistory();
         var basics=SoftwareEngine.DeveloperPreset();
         var optional=new[]{"Python.Python.3.14","OpenJS.NodeJS.LTS","Rustlang.Rustup","Microsoft.VisualStudio.2022.BuildTools"};
         Check(basics.Length==4 && basics.Contains("Microsoft.WindowsTerminal") && basics.Contains("Microsoft.PowerShell"),"basic developer selection");

@@ -1,7 +1,7 @@
 # Known issues and limits
 
-- Winquora 1.1.0 cannot follow GitHub API redirects. Download [Winluma 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0) manually. Its checker uses GitHub repository ID 1509151846.
-- Published 1.1.0 and 1.2.0 packages are unsigned. Install updates manually. In-app rollback of the application is unavailable.
+- Winquora 1.1.0 cannot follow GitHub API redirects. Download [Winluma 1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1) manually. Its checker uses GitHub repository ID 1509151846.
+- Published 1.1.0, 1.2.0 and 1.2.1 packages are unsigned. Install updates manually. In-app rollback of the application is unavailable.
 - Driver acceptance covers two virtual Red Hat VirtIO network adapters on Windows 11 Enterprise LTSC x64. Physical Home/Pro systems and discrete graphics, chipset and vendor-specific packages still need hardware testing.
 - Some vendors use interactive download gateways, and external driver offers require exact compatible signed INF verification.
 - Policy, Windows edition and hardware capabilities can make configuration options unavailable.

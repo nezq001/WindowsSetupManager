@@ -16,7 +16,7 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-586170"></a>
 </p>
 
-**[Winluma 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0) — стабильная версия.** Установщик и Portable не подписаны. Если вы используете Winquora 1.1.0, скачайте Setup вручную. Старая версия не следует перенаправлению GitHub.
+**[Winluma 1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1) — стабильная версия.** Установщик и Portable не подписаны. Если вы используете Winquora 1.1.0, скачайте Setup вручную. Старая версия не следует перенаправлению GitHub.
 
 ![Обзор системы в разрабатываемой версии Winluma](docs/screenshots/dashboard.png)
 
@@ -40,14 +40,14 @@
 
 ## Загрузка и установка
 
-Потребуются **Windows 11 x64** и .NET Framework 4.8 или новее. Выберите файл из [выпуска 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0).
+Потребуются **Windows 11 x64** и .NET Framework 4.8 или новее. Выберите файл из [выпуска 1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1).
 
 | Пакет | Когда выбрать |
 |---|---|
-| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Setup-x64.exe) | Для установки всем пользователям или обновления поверх 1.1.0. Включает административный компонент для работы с драйверами. |
-| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Portable-x64.zip) | Распакуйте в отдельную папку и запустите WindowsSetupManager.exe. Для установки и отката драйверов нужен Setup. |
+| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.1/Winluma-Setup-x64.exe) | Для установки всем пользователям или обновления поверх 1.1.0 или 1.2.0. Включает административный компонент для работы с драйверами. |
+| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.1/Winluma-Portable-x64.zip) | Распакуйте в отдельную папку и запустите WindowsSetupManager.exe. Для установки и отката драйверов нужен Setup. |
 
-**Перед запуском 1.2.0** сверьте SHA-256 со [списком контрольных сумм](https://github.com/nezq001/Winluma/releases/download/v1.2.0/SHA256SUMS.txt). Сумма позволяет проверить содержимое файла, но не подтверждает личность издателя. Windows может показать предупреждение SmartScreen. Версия 1.2.0 умеет искать выпуски. Обновлять приложение нужно вручную, встроенного отката приложения нет.
+**Перед запуском 1.2.1** сверьте SHA-256 со [списком контрольных сумм](https://github.com/nezq001/Winluma/releases/download/v1.2.1/SHA256SUMS.txt). Сумма позволяет проверить содержимое файла, но не подтверждает личность издателя. Windows может показать предупреждение SmartScreen. Версия 1.2.1 умеет искать выпуски. Обновлять приложение нужно вручную, встроенного отката приложения нет.
 
 ## Безопасность и данные
 

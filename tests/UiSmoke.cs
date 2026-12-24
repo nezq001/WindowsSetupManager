@@ -319,6 +319,7 @@ namespace Wsm.Tests
             if(privacyAvailable!=null)privacyAvailable.IsChecked=true;
             Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Privacy selection altered the optimization profile.");
             Call("Go","software");panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"WinGet history":"История WinGet")),"WinGet history action missing.");
             Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select basic developer tools":"Выбрать базовый набор разработки")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(Field<HashSet<string>>("packages").SetEquals(SoftwareEngine.DeveloperPreset()),"Developer starter package selection failed.");
             Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Any(c=>Equals(c.Tag,"Rustlang.Rustup")&&c.IsChecked==false),"Optional Rust package missing or preselected.");
