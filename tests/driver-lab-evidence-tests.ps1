@@ -13,7 +13,7 @@ function Require-Rejection([scriptblock]$Check, [string]$Expected) {
 function New-Report([string]$Phase, [datetime]$Boot, [datetime]$Observed, $Devices) {
     [pscustomobject]@{
         Phase=$Phase; Machine='cf9a53e8-a2e1-400a-b293-24e7135ef76c'; OsInstalledUtc='fixture'
-        OsBuild='26100'; ApplicationHash='fixture app'; BrokerHash='fixture broker'
+        InstallationHash='fixture installation'; OsBuild='26100'; ApplicationHash='fixture app'; BrokerHash='fixture broker'
         BootUtc=$Boot.ToString('o'); ObservedUtc=$Observed.ToString('o'); Devices=@($Devices); BackupId=$null
     }
 }
@@ -60,6 +60,11 @@ Require-Rejection { Assert-LabTransition $baseline $baseline $sameBoot $rows $fa
 $otherMachine = $installed.PSObject.Copy()
 $otherMachine.Machine = [guid]::NewGuid().ToString('D')
 Require-Rejection { Assert-LabTransition $baseline $baseline $otherMachine $rows $false } 'Machine changed'
+$otherInstall = $installed.PSObject.Copy()
+$otherInstall.OsInstalledUtc = 'audit mode refreshed'
+Assert-LabSameMachine $otherInstall $baseline
+$otherInstall.InstallationHash = 'other installation'
+Require-Rejection { Assert-LabSameMachine $otherInstall $baseline } 'InstallationHash changed'
 Require-Rejection { Assert-LabTransition $baseline $baseline $installed @($rows[0]) $false } 'Unique journal'
 $rows[1].BackupId = [guid]::NewGuid()
 Require-Rejection { Assert-LabTransition $baseline $baseline $installed $rows $false } 'share one backup batch'

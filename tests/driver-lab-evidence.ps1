@@ -36,7 +36,10 @@ function Get-LabUtc([string]$Value) {
 }
 
 function Assert-LabSameMachine($Current, $Previous) {
-    foreach ($field in @('Machine','OsInstalledUtc','OsBuild','ApplicationHash','BrokerHash')) {
+    # Audit mode can refresh InstallDate at each boot. Pin the Windows installation
+    # and volume directly, retaining the original check for legacy phase reports.
+    $identity = if ($Previous.InstallationHash) { 'InstallationHash' } else { 'OsInstalledUtc' }
+    foreach ($field in @('Machine',$identity,'OsBuild','ApplicationHash','BrokerHash')) {
         if ([string]::IsNullOrWhiteSpace($Previous.$field) -or $Current.$field -ine $Previous.$field) {
             throw "Lab $field changed between phases."
         }
@@ -176,7 +179,16 @@ $app = Get-Item -LiteralPath $ApplicationPath
 $broker = Get-Item -LiteralPath (Join-Path $app.DirectoryName 'Wsm.DriverHost.exe')
 $reportPath = Join-Path $directory.FullName "$Phase.json"
 $null = [Reflection.Assembly]::LoadFrom($app.FullName)
+$machineGuid = [guid](Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid)
+$volume = (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'").VolumeSerialNumber
+if ($machineGuid -eq [guid]::Empty -or !$volume) { throw 'Windows installation identity unavailable.' }
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    $identityBytes = [Text.Encoding]::UTF8.GetBytes("$machineGuid|$volume")
+    $installationHash = [BitConverter]::ToString($sha.ComputeHash($identityBytes)).Replace('-','')
+} finally { $sha.Dispose() }
 $current = [pscustomobject]@{
+    InstallationHash=$installationHash
     Schema=1; Phase=$Phase; Machine=([guid](Get-CimInstance Win32_ComputerSystemProduct).UUID).ToString('D')
     OsInstalledUtc=$os.InstallDate.ToUniversalTime().ToString('o'); OsBuild=$os.BuildNumber
     ApplicationHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $app.FullName).Hash
