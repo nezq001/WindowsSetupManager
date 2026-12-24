@@ -131,6 +131,10 @@ if ($HostedObservation) {
     if (!$network) { throw 'No healthy hosted network adapter for readback.' }
     $active = Get-LabActiveDriver $network.InstanceId
     $independent = [Wsm.DriverNative]::GetActive($network.InstanceId)
+    $liveInf = [Wsm.DriverNative].GetMethod('LiveInf',[Reflection.BindingFlags]'Static,NonPublic')
+    $published = $liveInf.Invoke($null,[object[]]@([string]$network.InstanceId))
+    if ($published -ine $active.Inf) { throw 'Configuration Manager returned a different active INF.' }
+    Write-Output 'PASS live Configuration Manager INF agrees with the PnP device property.'
     Assert-LabIdentity $active (Get-LabSelectionIdentity $independent) 'Hosted PnP versus SetupAPI'
     if ($active.ProblemCode -ne 0 -or $independent.ProblemCode -ne 0) { throw 'Hosted device problem code differed from zero.' }
     Write-Output 'PASS hosted read-only PnP readback: active INF, SHA-256, section, version, provider, class and problem code agree with SetupAPI.'
