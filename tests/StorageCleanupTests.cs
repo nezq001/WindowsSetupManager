@@ -323,6 +323,266 @@ internal static class StorageCleanupTests
             File.GetLastWriteTimeUtc(veryOld).ToFileTimeUtc() == history.Identity.Modified,
             "90-day cleanup retains exact rollback behavior");
     }
+    private static void TestPersistentExclusions(string parentScope)
+    {
+        string scope = Path.Combine(parentScope, "exclusion-lab");
+        string temp = Path.Combine(scope, "Temp"), nested = Path.Combine(temp, "nested"),
+            shader = Path.Combine(scope, "D3DSCache"), outside = Path.Combine(scope, "outside");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(shader);
+        Directory.CreateDirectory(outside);
+        string root = Path.Combine(scope, "WindowsSetupManager", "CleanupBackups");
+        string protectedPath = Path.Combine(temp, "keep.bin"), similar = Path.Combine(nested, "keep.bin"),
+            otherCategory = Path.Combine(shader, "keep.bin"), other = Path.Combine(temp, "another.bin"),
+            rollback = Path.Combine(temp, "rollback.bin"), sentinel = Path.Combine(outside, "sentinel.bin");
+        foreach (string path in new[] { protectedPath, similar, otherCategory, other, rollback, sentinel })
+        {
+            File.WriteAllText(path, new string('k', 16384));
+            Age(path);
+        }
+        string fileLink = null, directoryLink = null, hardLink = null;
+        bool fileLinkCreated = false, directoryLinkCreated = false, hardLinkCreated = false;
+        try
+        {
+            var empty = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(empty.IsAvailable && empty.Records.Length == 0 && empty.Revision == StorageCleanup.EmptyExclusionRevision &&
+                !Directory.Exists(Path.Combine(scope, "WindowsSetupManager")), "absent exclusion list is read-only and empty");
+            string invalidParent = Path.Combine(scope, "WindowsSetupManager");
+            Directory.CreateDirectory(invalidParent);
+            File.WriteAllText(root, "fixture invalid exclusion root");
+            var invalidRoot = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(!invalidRoot.IsAvailable && invalidRoot.Revision == null && File.ReadAllText(root) == "fixture invalid exclusion root",
+                "invalid private exclusion root fails closed and is not treated as empty");
+            File.Delete(root);
+            Directory.Delete(invalidParent);
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Check(Cancelled(() => StorageCleanup.Exclusions(scope, cancel.Token)) && !Directory.Exists(root),
+                    "pre-cancelled exclusions read writes no directory or record");
+            }
+            var initial = StorageCleanup.Preview(scope, CancellationToken.None);
+            var keep = initial.Candidates.Single(c => c.Path == protectedPath);
+            Check(initial.ExclusionRevision == empty.Revision && initial.ExcludedCount == 0,
+                "preview binds available empty exclusion revision");
+            var added = StorageCleanup.Exclude(scope, initial, keep);
+            Check(added.State == "Active" && added.CanRemove && added.Path == protectedPath && added.Category == "Temp" &&
+                File.Exists(added.RecordPath) && File.ReadAllText(protectedPath) == new string('k', 16384) &&
+                Directory.GetFiles(root).SequenceEqual(new[] { added.RecordPath }),
+                "explicit exact-file exclusion creates only private metadata");
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var security = File.GetAccessControl(added.RecordPath);
+                var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                Check(security.AreAccessRulesProtected && identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) &&
+                    rules.Count == 1 && identity.User.Equals(((FileSystemAccessRule)rules[0]).IdentityReference),
+                    "exclusion record has explicit protected current-user-only permissions");
+            }
+            var available = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(available.IsAvailable && available.Records.Length == 1 && available.Revision != initial.ExclusionRevision,
+                "persistent exclusion revision changes when record is added");
+            try
+            {
+                StorageCleanup.Apply(scope, initial, new[] { keep }, CancellationToken.None);
+                throw new InvalidOperationException("Stale exclusion preview accepted.");
+            }
+            catch (InvalidOperationException error)
+            {
+                Check(error.Message.Contains("exclusions changed") && File.Exists(protectedPath) && Directory.GetFiles(root).Length == 1,
+                    "new exclusion rejects previous reviewed cleanup before archive creation");
+            }
+            var filtered = StorageCleanup.Preview(scope, CancellationToken.None);
+            Check(filtered.ExclusionRevision == available.Revision && filtered.ExcludedCount == 1 &&
+                !filtered.Candidates.Any(c => c.Path == protectedPath) &&
+                filtered.Candidates.Any(c => c.Path == similar) && filtered.Candidates.Any(c => c.Path == otherCategory),
+                "exact path exclusion leaves matching names in other folders/categories eligible");
+            string uppercase = Path.Combine(temp, "KEEP.BIN"), intermediate = Path.Combine(temp, "fixture-rename.bin");
+            File.Move(protectedPath, intermediate);
+            File.Move(intermediate, uppercase);
+            File.Delete(uppercase);
+            File.WriteAllText(uppercase, new string('r', 16384));
+            Age(uppercase);
+            var replaced = StorageCleanup.Preview(scope, CancellationToken.None);
+            Check(replaced.ExcludedCount == 1 && !replaced.Candidates.Any(c => String.Equals(c.Path, uppercase, StringComparison.OrdinalIgnoreCase)) &&
+                File.ReadAllText(uppercase) == new string('r', 16384), "exact-path exclusion protects case-renamed replacement file");
+            var forged = new StorageCleanupPreview(new[] { keep }, new[] { "Temp" }, 14, initial.AgeCutoffUtc, available.Revision)
+                { Scope = scope, BackupDirectory = root };
+            try
+            {
+                StorageCleanup.Apply(scope, forged, forged.Candidates, CancellationToken.None);
+                throw new InvalidOperationException("Excluded candidate accepted.");
+            }
+            catch (InvalidOperationException error)
+            {
+                Check(error.Message.Contains("exclusions changed") && File.Exists(uppercase) && Directory.GetFiles(root).Length == 1,
+                    "forged matching-revision preview cannot clean an explicitly excluded path");
+            }
+            byte[] beforeCancel = File.ReadAllBytes(added.RecordPath);
+            CancelWhileProcessLockHeld(token => Cancelled(() => StorageCleanup.Exclusions(scope, token)),
+                "exclusion read cancellation interrupts process-lock wait");
+            CancelWhileProcessLockHeld(token => Cancelled(() => StorageCleanup.Preview(scope, token)),
+                "preview exclusion preflight cancellation interrupts process-lock wait");
+            Check(File.ReadAllBytes(added.RecordPath).SequenceEqual(beforeCancel) && File.Exists(uppercase),
+                "cancelled exclusion list and preview leave record and source unchanged");
+            StorageCleanup.RemoveExclusion(scope, available.Records.Single());
+            var cleared = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(cleared.IsAvailable && cleared.Records.Length == 0 && !File.Exists(added.RecordPath) && File.Exists(uppercase),
+                "explicit removal deletes only reviewed exclusion metadata");
+            try
+            {
+                StorageCleanup.Apply(scope, replaced, replaced.Candidates.Where(c => c.Path == other), CancellationToken.None);
+                throw new InvalidOperationException("Stale preview accepted after exclusion removal.");
+            }
+            catch (InvalidOperationException error)
+            { Check(error.Message.Contains("exclusions changed") && File.Exists(other), "exclusion removal requires fresh preview"); }
+            var refreshed = StorageCleanup.Preview(scope, CancellationToken.None);
+            Check(refreshed.Candidates.Any(c => String.Equals(c.Path, uppercase, StringComparison.OrdinalIgnoreCase)),
+                "removed exact exclusion allows file in a fresh preview");
+
+            var beforeRollback = StorageCleanup.Preview(scope, CancellationToken.None);
+            var rollbackCandidate = beforeRollback.Candidates.Single(c => c.Path == rollback);
+            var removed = StorageCleanup.Apply(scope, beforeRollback, new[] { rollbackCandidate }, CancellationToken.None).Items.Single();
+            Check(removed.State == "Removed" && !File.Exists(rollback), "prior cleanup backup fixture created");
+            var rollbackExclusion = StorageCleanup.Exclude(scope, beforeRollback, rollbackCandidate);
+            var oldHistory = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+            Check(rollbackExclusion.State == "Active" && StorageCleanup.Restore(scope, oldHistory).State == "Restored" &&
+                File.Exists(rollback) && !StorageCleanup.Preview(scope, CancellationToken.None).Candidates.Any(c => c.Path == rollback),
+                "exclusion protects future regenerated path without blocking prior cleanup restoration");
+            Check(StorageCleanup.VerifyBackup(scope, StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId),
+                CancellationToken.None).ArchiveVerified, "backup verification unaffected by current exclusion");
+
+            var malformedPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var malformed = StorageCleanup.Exclude(scope, malformedPreview, malformedPreview.Candidates.Single(c => c.Path == other));
+            File.WriteAllText(malformed.RecordPath, "{untrusted content " + sentinel);
+            var broken = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            var brokenRow = broken.Records.Single(r => r.Id == malformed.Id);
+            byte[] malformedBytes = File.ReadAllBytes(malformed.RecordPath);
+            Check(!broken.IsAvailable && broken.Revision == null && brokenRow.State == "Unavailable" && brokenRow.CanRemove &&
+                brokenRow.Path == malformed.RecordPath && !brokenRow.Message.Contains(sentinel),
+                "bounded private malformed record is visible with safe diagnostic and explicit removal");
+            var blockedProgress = new ScanRecorder();
+            try { StorageCleanup.Preview(scope, CancellationToken.None, blockedProgress); throw new InvalidOperationException("Corrupt exclusions accepted."); }
+            catch (InvalidOperationException error)
+            { Check(error.Message.Contains("could not be verified") && blockedProgress.Reports.Count == 0, "unreadable exclusions fail closed before scanning"); }
+            var filesBeforeBlocked = Directory.GetFiles(root).OrderBy(p => p).ToArray();
+            try
+            {
+                StorageCleanup.Apply(scope, malformedPreview, malformedPreview.Candidates.Where(c => c.Path == similar), CancellationToken.None);
+                throw new InvalidOperationException("Corrupt exclusions accepted at Apply.");
+            }
+            catch (InvalidOperationException error)
+            {
+                Check(error.Message.Contains("could not be verified") && File.Exists(similar) &&
+                    Directory.GetFiles(root).OrderBy(p => p).SequenceEqual(filesBeforeBlocked),
+                    "corrupt exclusions fail closed before any archive or journal write");
+            }
+            try { StorageCleanup.RemoveExclusion(scope, malformed); throw new InvalidOperationException("Changed exclusion accepted."); }
+            catch (InvalidOperationException error)
+            { Check(error.Message.Contains("changed") && File.ReadAllBytes(malformed.RecordPath).SequenceEqual(malformedBytes), "stale reviewed exclusion removal is refused"); }
+            StorageCleanup.RemoveExclusion(scope, brokenRow);
+            Check(StorageCleanup.Exclusions(scope, CancellationToken.None).IsAvailable && !File.Exists(malformed.RecordPath) && File.Exists(other),
+                "explicit observed malformed record removal restores safe exclusion inventory");
+
+            var aclPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var aclRecord = StorageCleanup.Exclude(scope, aclPreview, aclPreview.Candidates.Single(c => c.Path == other));
+            var acl = File.GetAccessControl(aclRecord.RecordPath);
+            var extra = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                FileSystemRights.Read, AccessControlType.Allow);
+            acl.AddAccessRule(extra);
+            File.SetAccessControl(aclRecord.RecordPath, acl);
+            var unsafeAcl = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            var unsafeRow = unsafeAcl.Records.Single(r => r.Id == aclRecord.Id);
+            Check(!unsafeAcl.IsAvailable && unsafeRow.State == "Unavailable" && !unsafeRow.CanRemove &&
+                unsafeRow.Message.Contains("permissions"), "nonprivate exclusion ACL fails closed without automatic removal");
+            try { StorageCleanup.RemoveExclusion(scope, unsafeRow); throw new InvalidOperationException("Unsafe ACL removal accepted."); }
+            catch (InvalidOperationException error)
+            { Check(error.Message.Contains("unavailable") && File.Exists(aclRecord.RecordPath), "unverified ACL record is not deleted"); }
+            acl = File.GetAccessControl(aclRecord.RecordPath);
+            acl.RemoveAccessRuleSpecific(extra);
+            File.SetAccessControl(aclRecord.RecordPath, acl);
+            var validAcl = StorageCleanup.Exclusions(scope, CancellationToken.None).Records.Single(r => r.Id == aclRecord.Id);
+            StorageCleanup.RemoveExclusion(scope, validAcl);
+
+            var firstPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var first = StorageCleanup.Exclude(scope, firstPreview, firstPreview.Candidates.Single(c => c.Path == similar));
+            var secondPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var second = StorageCleanup.Exclude(scope, secondPreview, secondPreview.Candidates.Single(c => c.Path == otherCategory));
+            var serializer = new JavaScriptSerializer();
+            var duplicate = serializer.Deserialize<StorageCleanupExclusionRecord>(File.ReadAllText(first.RecordPath));
+            duplicate.Id = second.Id;
+            File.WriteAllText(second.RecordPath, serializer.Serialize(duplicate));
+            var duplicated = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            var duplicateRows = duplicated.Records.Where(r => r.Id == first.Id || r.Id == second.Id).ToArray();
+            Check(!duplicated.IsAvailable && duplicateRows.Length == 2 &&
+                duplicateRows.All(r => r.State == "Unavailable" && r.CanRemove && r.Message.Contains("Duplicate") && r.Path == r.RecordPath),
+                "duplicate exact-path records fail closed and expose individually reviewed metadata");
+            StorageCleanup.RemoveExclusion(scope, duplicateRows.Single(r => r.Id == second.Id));
+            var remaining = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(remaining.IsAvailable && remaining.Records.Any(r => r.Id == first.Id && r.State == "Active"),
+                "removing one duplicate retains other exact-path protection");
+            var limited = StorageCleanup.Exclusions(scope, CancellationToken.None, 1);
+            Check(!limited.IsAvailable && limited.Records.Length == 1 && limited.Revision == null &&
+                limited.Message.Contains("limit"), "bounded exclusion record enumeration fails closed at limit");
+            StorageCleanup.RemoveExclusion(scope, remaining.Records.Single(r => r.Id == first.Id));
+
+            var traversalPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var traversalRecord = StorageCleanup.Exclude(scope, traversalPreview, traversalPreview.Candidates.Single(c => c.Path == other));
+            var traversal = serializer.Deserialize<StorageCleanupExclusionRecord>(File.ReadAllText(traversalRecord.RecordPath));
+            traversal.RelativePath = "..\\outside\\sentinel.bin";
+            File.WriteAllText(traversalRecord.RecordPath, serializer.Serialize(traversal));
+            var invalidPath = StorageCleanup.Exclusions(scope, CancellationToken.None).Records.Single(r => r.Id == traversalRecord.Id);
+            Check(invalidPath.State == "Unavailable" && invalidPath.CanRemove && invalidPath.Path == traversalRecord.RecordPath &&
+                !invalidPath.Message.Contains(sentinel), "traversal exclusion metadata is unavailable without exposing target path");
+            StorageCleanup.RemoveExclusion(scope, invalidPath);
+            var oversizedPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var oversized = StorageCleanup.Exclude(scope, oversizedPreview, oversizedPreview.Candidates.Single(c => c.Path == other));
+            File.WriteAllBytes(oversized.RecordPath, new byte[16385]);
+            var tooLarge = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(!tooLarge.IsAvailable && !tooLarge.Records.Single(r => r.Id == oversized.Id).CanRemove &&
+                tooLarge.Records.Single(r => r.Id == oversized.Id).Message.Contains("size limit"),
+                "oversized record cannot be removed without bounded hash evidence");
+            File.Delete(oversized.RecordPath); // isolated fixture record only
+            string invalidName = Path.Combine(root, "not-a-guid.exclude");
+            File.WriteAllText(invalidName, "fixture");
+            var invalidNamed = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(!invalidNamed.IsAvailable && invalidNamed.Records.Any(r => r.RecordPath == invalidName && !r.CanRemove),
+                "unknown exclusion filename is unavailable and not automatically removable");
+            File.Delete(invalidName);
+            fileLink = Path.Combine(root, Guid.NewGuid().ToString("N") + ".exclude");
+            directoryLink = Path.Combine(root, Guid.NewGuid().ToString("N") + ".exclude");
+            hardLink = Path.Combine(root, Guid.NewGuid().ToString("N") + ".exclude");
+            fileLinkCreated = TrySymbolicLink(fileLink, sentinel, false);
+            directoryLinkCreated = TrySymbolicLink(directoryLink, outside, true);
+            hardLinkCreated = CreateHardLink(hardLink, sentinel, IntPtr.Zero);
+            Check(hardLinkCreated, "exclusion hardlink fixture");
+            var linked = StorageCleanup.Exclusions(scope, CancellationToken.None);
+            Check(!linked.IsAvailable && linked.Records.Any(r => r.RecordPath == hardLink && !r.CanRemove) &&
+                (!fileLinkCreated || linked.Records.Any(r => r.RecordPath == fileLink && !r.CanRemove)) &&
+                (!directoryLinkCreated || linked.Records.Any(r => r.RecordPath == directoryLink && !r.CanRemove)) &&
+                File.ReadAllText(sentinel) == new string('k', 16384),
+                "hardlinked and reparse exclusion records cannot be removed or redirect to outside fixture data");
+            if (fileLinkCreated) { File.Delete(fileLink); fileLinkCreated = false; }
+            if (directoryLinkCreated) { Directory.Delete(directoryLink, false); directoryLinkCreated = false; }
+            File.Delete(hardLink); hardLinkCreated = false;
+            Check(StorageCleanup.Exclusions(scope, CancellationToken.None).IsAvailable && File.Exists(rollback),
+                "remaining valid exclusions survive malformed-record fixture recovery");
+        }
+        finally
+        {
+            if (fileLinkCreated) File.Delete(fileLink);
+            if (directoryLinkCreated) Directory.Delete(directoryLink, false);
+            if (hardLinkCreated) File.Delete(hardLink);
+            foreach (string directory in new[] { nested, temp, shader, outside, root })
+                if (Directory.Exists(directory))
+                {
+                    foreach (string file in Directory.EnumerateFiles(directory)) File.Delete(file);
+                    Directory.Delete(directory);
+                }
+            string app = Path.Combine(scope, "WindowsSetupManager");
+            if (Directory.Exists(app)) Directory.Delete(app);
+            Directory.Delete(scope);
+        }
+    }
     private static void TestHistoryCancellation(string scope, string backupDirectory)
     {
         var before = Directory.GetFiles(backupDirectory).OrderBy(p => p).Select(path =>
@@ -1086,6 +1346,7 @@ internal static class StorageCleanupTests
             TestHistoryCancellation(scope, historyRoot);
             TestArchiveVerification(scope, historyRoot);
             TestMinimumAge(scope, historyRoot);
+            TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {

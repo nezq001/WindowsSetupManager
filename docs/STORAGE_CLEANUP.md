@@ -33,6 +33,14 @@ Choose the current-user temporary files, DirectX shader cache and Explorer thumb
 
 The minimum age selector offers 14 days (default), 30 days or 90 days. Both creation and last-write times must meet the selected minimum. Choosing a different age clears the previous preview and file selection. The scan records the exact selected age and UTC cutoff. Apply verifies the original native file identity and both timestamps against the reviewed cutoff and current eligibility before archiving and again before removal; an altered, stale or overly broad preview is refused.
 
+## Persistent exact-path exclusions
+
+Select a single reviewed candidate and choose **Exclude selected path**. The confirmation shows the exact path. The exclusion is stored in a protected current-user metadata record and applies to later scans even if an application regenerates the file. Exact paths are compared case-insensitively for conservative protection on Windows. This can also protect case-only aliases in a case-sensitive directory. Other files in the same folder remain eligible according to the current category and age criteria.
+
+The exclusions list shows active records and unavailable records. Refresh and cancellation apply to the list independently. To remove a record, review and confirm the exact entry. Any change invalidates the previous preview and selected files. Cleanup scans and apply require a complete verified list. Apply additionally checks the reviewed exclusion revision and the exact selected paths while holding the existing transaction locks, before writing archives or deleting source files. Existing cleanup history and restoration remain available.
+
+A malformed record can be individually removed only when its exact ordinary private file identity, security and bounded byte hash were verified, and then reverified at removal. The UI identifies the potential loss of an unknown path protection. Other inaccessible, redirected, nonprivate or oversized records remain unavailable for automatic removal. Resolve the explicitly identified metadata record before a new cleanup. There is no automatic reset. The application never uses excluded paths as file deletion targets; removing an exclusion removes only its private metadata record.
+
 The alternate-volume chooser and the read-only archive review can be canceled. Canceling volume discovery keeps the previous destination and preview. Canceling archive verification discards the result before showing the release confirmation. Cleanup can also stop while waiting for the transaction lock, leaving the original data and journal unchanged for a request that has yet to acquire the lock.
 
 ## Verify a retained backup

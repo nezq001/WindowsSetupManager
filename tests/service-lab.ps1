@@ -18,7 +18,7 @@ $backups = @(foreach ($journal in $journals) {
     if (Test-Path -LiteralPath $journal) { (Get-Item -LiteralPath $journal).GetValueNames() }
 })
 $name = $names | Where-Object { $_ -notin $backups -and -not (Get-Service -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
-if (!$name) { Write-Output 'All fixture names already registered; no existing service will be changed.'; exit 0 }
+if (!$name) { throw 'No absent optional-service name available for the required native fixture. Existing services remain untouched.' }
 $marker = 'Winquora CI fixture ' + [Guid]::NewGuid().ToString('N')
 $binary = '"' + $fixtureApp + '" ' + $name
 $created = New-Service -Name $name -DisplayName $marker -BinaryPathName $binary -StartupType Manual

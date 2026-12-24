@@ -626,6 +626,70 @@ namespace Wsm.Tests
                 Field<CancellationTokenSource>("cleanupScan")==null,"Returning to the default age retained a stale preview or launched a scan.");
         }
 
+        private static StorageCleanupExclusionSnapshot CleanupExclusionFixture(bool available, string revision, StorageCleanupExclusion[] records)
+        {
+            var snapshot=new StorageCleanupExclusionSnapshot();
+            foreach(var value in new Dictionary<string,object>{{"IsAvailable",available},{"Revision",revision},{"Records",records}})
+                typeof(StorageCleanupExclusionSnapshot).GetProperty(value.Key).SetValue(snapshot,value.Value,null);
+            return snapshot;
+        }
+
+        private static void CleanupExclusionsSelection(bool english)
+        {
+            var file=CleanupFixture("winquora-exclusion-fixture.tmp","Temp",4096);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{file}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,4096L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-exclusion-backup"),null);
+            var active=new StorageCleanupExclusion();
+            foreach(var value in new Dictionary<string,object>{{"Path",file.Path+".protected"},{"RecordPath",file.Path+".json"},{"State","Active"},{"CanRemove",true}})
+                typeof(StorageCleanupExclusion).GetProperty(value.Key).SetValue(active,value.Value,null);
+            var blocked=new StorageCleanupExclusion();
+            foreach(var value in new Dictionary<string,object>{{"Path",file.Path+".invalid"},{"RecordPath",file.Path+".invalid"},{"State","Unavailable"},{"CanRemove",false}})
+                typeof(StorageCleanupExclusion).GetProperty(value.Key).SetValue(blocked,value.Value,null);
+            var valid=CleanupExclusionFixture(true,preview.ExclusionRevision,new[]{active});
+            typeof(Shell).GetField("cleanupExclusions",Private).SetValue(window,valid);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            Field<HashSet<StorageCleanupCandidate>>("cleanupSelected").Add(file);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Exclude selected path…":"Исключить выбранный путь…")).IsEnabled==StorageCleanup.CanMutate,
+                "Single selected path exclusion is missing or has incorrect privilege gating.");
+            typeof(Shell).GetField("cleanupExclusions",Private).SetValue(window,CleanupExclusionFixture(true,"changed-fixture",new[]{active}));
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…")).IsEnabled&&
+                !Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Exclude selected path…":"Исключить выбранный путь…")).IsEnabled,
+                "A changed exclusion revision still permits acting on an old preview.");
+            var unavailable=CleanupExclusionFixture(false,"unavailable-fixture",new[]{active,blocked});
+            typeof(Shell).GetField("cleanupExclusions",Private).SetValue(window,unavailable);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы")).IsEnabled&&
+                !Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…")).IsEnabled,
+                "Unavailable exclusions must block scan and cleanup.");
+            var history=new StackPanel();
+            Call("RenderCleanupHistorySession",history,new[]{new StorageCleanupHistoryItem{State="Removed",Path=file.Path,BackupPath=file.Path+".gz",CanRestore=true}});
+            Assert(Descendants<Button>(history).Single(b=>Equals(b.Content,english?"Restore…":"Восстановить…")).IsEnabled==StorageCleanup.CanMutate,
+                "Unavailable exclusions incorrectly block existing cleanup recovery.");
+            var list=Descendants<Expander>(panel).Single(e=>Convert.ToString(e.Header).StartsWith(english?"Manage exclusions":"Управление исключениями"));
+            list.IsExpanded=true;Pump();
+            Assert(Descendants<Button>(list).Count(b=>Equals(b.Content,english?"Remove exclusion…":"Удалить исключение…"))==1,
+                "Only a safely reviewed exclusion may expose individual removal.");
+            var pending=new TaskCompletionSource<StorageCleanupExclusionSnapshot>();
+            var cancellation=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupExclusionsRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("cleanupExclusionsCancellation",Private).SetValue(window,cancellation);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Call("CompleteCleanupExclusionsRead",pending.Task,cancellation);
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel exclusions read":"Отменить чтение исключений"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(cancellation.IsCancellationRequested,"Exclusions read could not be cancelled.");
+            pending.SetResult(valid);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<StorageCleanupExclusionSnapshot>("cleanupExclusions")==null&&Field<Task<StorageCleanupExclusionSnapshot>>("cleanupExclusionsRead")==null&&
+                Field<StorageCleanupPreview>("cleanupPreview")==null&&Field<HashSet<StorageCleanupCandidate>>("cleanupSelected").Count==0&&
+                !Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы")).IsEnabled,
+                "Cancelled exclusions read accepted late data or retained stale preview.");
+            typeof(Shell).GetField("cleanupExclusions",Private).SetValue(window,CleanupExclusionFixture(true,preview.ExclusionRevision,new StorageCleanupExclusion[0]));
+            typeof(Shell).GetField("cleanupExclusionsNote",Private).SetValue(window,null);
+        }
+
         private static void CleanupBackupVerification(bool english)
         {
             var original=CleanupFixture("winquora-verify-fixture.tmp","Temp",8192);
@@ -847,6 +911,10 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,dependencyLabel)&&b.IsEnabled&&
                 System.Windows.Automation.AutomationProperties.GetName(b)==dependencyLabel),
                 "Protected services retain the accessible read-only dependency view from the observed inventory.");
+            string triggerLabel=english?"Trigger details":"Сведения о триггерах";
+            Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,triggerLabel)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b)==triggerLabel),
+                "Protected services retain the accessible read-only trigger view.");
             Assert(!Descendants<Button>(details).Any(b=>Equals(b.Content,english?"Review recovery readiness":"Проверить готовность восстановления")),
                 "Protected service received a review for an unsupported journal scope.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
@@ -926,6 +994,10 @@ namespace Wsm.Tests
                     Left = SystemParameters.VirtualScreenLeft - 1400, Top = SystemParameters.VirtualScreenTop
                 };
                 window.Show();
+                var emptyCleanupPreview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
+                    new object[]{new StorageCleanupCandidate[0]},null);
+                typeof(Shell).GetField("cleanupExclusions",Private).SetValue(window,
+                    CleanupExclusionFixture(true,emptyCleanupPreview.ExclusionRevision,new StorageCleanupExclusion[0]));
                 NavigationSmoke();
                 var clock = Stopwatch.StartNew();
                 var inventory = Field<Dictionary<string,string>>("cache");
@@ -968,6 +1040,7 @@ namespace Wsm.Tests
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
                     CleanupMinimumAgeSelection(english);
+                    CleanupExclusionsSelection(english);
                     CleanupBackupVerification(english);
                     StorageHealthSelection(english);
                     ServiceInventory(english);

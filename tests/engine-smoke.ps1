@@ -35,6 +35,10 @@ class ReadOnlyProbe {
             serviceEvents.Matches.Any(e=>(e.Level!=2&&e.Level!=3)||e.TimeUtc<serviceEvents.WindowStartUtc||e.TimeUtc>serviceEvents.WindowEndUtc))return 10;
         Console.WriteLine("service events: {0} reviewed, {1} selected, status={2}, partial={3}",serviceEvents.Reviewed,
             serviceEvents.Matches.Length,serviceEvents.Status,serviceEvents.IsPartial);
+        var triggers=ServiceTriggerOverview.Read("EventLog",System.Threading.CancellationToken.None);
+        if(triggers.Records==null||triggers.Records.Length>512||
+            (triggers.Status!=ServiceTriggerReadStatus.Available&&triggers.Records.Length!=0))return 12;
+        Console.WriteLine("service triggers: {0} records, status={1}",triggers.Records.Length,triggers.Status);
         var storageEvents=StorageEventDiagnostics.Read(System.Threading.CancellationToken.None);
         if(storageEvents.Events==null||storageEvents.Reviewed>200||storageEvents.Events.Length>storageEvents.Reviewed||
             storageEvents.Events.Any(e=>e.Level<1||e.Level>3||e.TimeUtc<storageEvents.WindowStartUtc||e.TimeUtc>storageEvents.WindowEndUtc))return 11;

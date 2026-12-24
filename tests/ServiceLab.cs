@@ -1,5 +1,7 @@
 using System;
+using System.ComponentModel;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using Wsm;
 
@@ -26,6 +28,66 @@ internal static class ServiceLab
         try{operation();}
         catch(InvalidOperationException){Check(true,message);return;}
         throw new InvalidOperationException("Accepted: "+message);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FixtureTriggerInfo { internal uint Count; internal IntPtr Triggers, Reserved; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FixtureTrigger { internal uint Type, Action; internal IntPtr Subtype; internal uint DataCount; internal IntPtr Data; }
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    private static extern IntPtr OpenSCManagerW(string machine,string database,uint access);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    private static extern IntPtr OpenServiceW(IntPtr manager,string name,uint access);
+    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeServiceConfig2W(IntPtr service,uint level,ref FixtureTriggerInfo info);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseServiceHandle(IntPtr handle);
+
+    private static void VerifyTriggerFixture(string name,string marker,string binary)
+    {
+        var before=Fixture(name,marker,binary);
+        Check(before.State=="Stopped"&&before.Configuration.Mode==ServiceStartupMode.Manual&&before.Backup==null&&before.RuntimeBackup==null,
+            "trigger fixture mutation authorized only for inert unjournaled disposable service");
+        var empty=ServiceTriggerOverview.Read(name,System.Threading.CancellationToken.None);
+        Check(empty.Status==ServiceTriggerReadStatus.Available&&empty.Records.Length==0,"fresh inert fixture returns an available empty trigger configuration");
+        IntPtr manager=IntPtr.Zero,service=IntPtr.Zero,guidPointer=IntPtr.Zero,triggerPointer=IntPtr.Zero;
+        bool created=false;
+        Guid subtype=Guid.NewGuid(); // Synthetic ETW provider with no emitter.
+        try{
+            manager=OpenSCManagerW(null,null,1);
+            if(manager==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+            service=OpenServiceW(manager,name,2); // Fixture-only SERVICE_CHANGE_CONFIG.
+            if(service==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+            guidPointer=Marshal.AllocHGlobal(16);
+            triggerPointer=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(FixtureTrigger)));
+            Marshal.StructureToPtr(subtype,guidPointer,false);
+            Marshal.StructureToPtr(new FixtureTrigger{Type=20,Action=1,Subtype=guidPointer},triggerPointer,false);
+            var info=new FixtureTriggerInfo{Count=1,Triggers=triggerPointer};
+            if(!ChangeServiceConfig2W(service,8,ref info))throw new Win32Exception(Marshal.GetLastWin32Error());
+            created=true;
+            var actual=ServiceTriggerOverview.Read(name,System.Threading.CancellationToken.None);
+            Check(actual.Status==ServiceTriggerReadStatus.Available&&actual.Records.Length==1&&actual.Records[0].Action==1&&
+                actual.Records[0].Type==20&&actual.Records[0].Subtype==subtype&&actual.Records[0].DataItemCount==0,
+                "native SCM trigger inspection returns exact action, event type, synthetic subtype and data count");
+            Check(Fixture(name,marker,binary).State=="Stopped","reading the synthetic trigger leaves service stopped");
+        }finally{
+            try{
+                if(created){
+                    var clear=new FixtureTriggerInfo();
+                    if(!ChangeServiceConfig2W(service,8,ref clear))throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }finally{
+                if(triggerPointer!=IntPtr.Zero)Marshal.FreeHGlobal(triggerPointer);
+                if(guidPointer!=IntPtr.Zero)Marshal.FreeHGlobal(guidPointer);
+                if(service!=IntPtr.Zero)CloseServiceHandle(service);
+                if(manager!=IntPtr.Zero)CloseServiceHandle(manager);
+            }
+        }
+        var cleared=ServiceTriggerOverview.Read(name,System.Threading.CancellationToken.None);
+        Check(cleared.Status==ServiceTriggerReadStatus.Available&&cleared.Records.Length==0&&Fixture(name,marker,binary).State=="Stopped",
+            "disposable synthetic trigger removed and original fixture configuration restored");
     }
 
     private static void CheckRecoveryReview(ServiceEntry before,string name,string marker,string binary,
@@ -96,6 +158,7 @@ internal static class ServiceLab
             throw new InvalidOperationException("Fixture must be stopped with manual startup and no existing backup.");
         try
         {
+            VerifyTriggerFixture(name,marker,binary);
             ServiceManager.Apply(initial.Configuration,ServiceStartupMode.Disabled,true);
             var changed=Fixture(name,marker,binary);
             Check(changed.Configuration.Mode==ServiceStartupMode.Disabled,"native startup change readback");

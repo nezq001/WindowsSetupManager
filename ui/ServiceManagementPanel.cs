@@ -218,6 +218,7 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents),13,Muted,false));
             }
             AddServiceDependencyDetails(panel,entry);
+            AddServiceTriggerDetails(panel,entry);
             AddServiceEventDiagnostics(panel,entry);
             AddServiceRecoveryReview(panel,entry);
             if(entry.Backup!=null){

@@ -40,6 +40,10 @@ namespace Wsm
         private string cleanupBackupVerificationFailure;
         private string cleanupScanNote;
         private DateTime cleanupScannedAt;
+        private StorageCleanupExclusionSnapshot cleanupExclusions;
+        private Task<StorageCleanupExclusionSnapshot> cleanupExclusionsRead;
+        private CancellationTokenSource cleanupExclusionsCancellation;
+        private string cleanupExclusionsNote;
 
         private string CleanupSize(long bytes)
         {
@@ -107,11 +111,12 @@ namespace Wsm
                 "Available space on the backup volume is checked before creating each backup. Files are skipped when space is insufficient or cannot be verified."), 13, Muted, false));
             RenderCleanupScanCategories(card);
             RenderCleanupMinimumAge(card);
+            RenderCleanupExclusions(card);
             var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             card.Children.Add(tools);
             var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
             scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
-                !cleanupDestinationUnavailable && cleanupScanCategories.Count > 0 && CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays);
+                !cleanupDestinationUnavailable && CleanupExclusionsAvailable() && cleanupScanCategories.Count > 0 && CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays);
             tools.Children.Add(scan);
             if (cleanupScan != null)
             {
@@ -269,6 +274,187 @@ namespace Wsm
                 "Both file creation and last modification must meet the selected age threshold."), 12, Muted, false));
         }
 
+        private bool CleanupExclusionsAvailable()
+        {
+            return cleanupExclusionsRead == null && cleanupExclusions != null && cleanupExclusions.IsAvailable &&
+                !String.IsNullOrEmpty(cleanupExclusions.Revision);
+        }
+
+        private bool CleanupExclusionControlsIdle()
+        {
+            return cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null && cleanupExclusionsRead == null;
+        }
+
+        private void RenderCleanupExclusions(StackPanel card)
+        {
+            if (cleanupExclusions == null && cleanupExclusionsRead == null && cleanupExclusionsNote == null)
+                BeginCleanupExclusionsRead();
+            var title = Txt(T("Исключения путей", "Path exclusions"), 14, Fg, true);
+            title.Margin = new Thickness(0, 10, 0, 4);
+            card.Children.Add(title);
+            card.Children.Add(Txt(T("Сохранённые точные пути защищены при последующих сканированиях, даже если файлы будут созданы заново.",
+                "Saved exact paths are protected in future cleanup scans, including regenerated files."), 12, Muted, false));
+            var tools = new WrapPanel { Margin = new Thickness(0, 5, 0, 3) };
+            card.Children.Add(tools);
+            var refresh = Btn(T("Обновить исключения", "Refresh exclusions"), delegate { BeginCleanupExclusionsRead(); Render(); }, false);
+            refresh.IsEnabled = CleanupExclusionControlsIdle();
+            tools.Children.Add(refresh);
+            if (cleanupExclusionsRead != null)
+            {
+                var source = cleanupExclusionsCancellation;
+                var read = cleanupExclusionsRead;
+                var status = Txt(source.IsCancellationRequested ? T("Отмена чтения исключений…", "Cancelling exclusions read…") :
+                    T("Чтение исключений…", "Reading exclusions…"), 13, Accent, true);
+                card.Children.Add(status);
+                Button cancel = null;
+                cancel = Btn(T("Отменить чтение исключений", "Cancel exclusions read"), delegate
+                {
+                    if (cleanupExclusionsRead != read) return;
+                    source.Cancel();
+                    status.Text = T("Отмена чтения исключений…", "Cancelling exclusions read…");
+                    cancel.IsEnabled = false;
+                }, false);
+                cancel.IsEnabled = !source.IsCancellationRequested;
+                tools.Children.Add(cancel);
+            }
+            else if (!String.IsNullOrEmpty(cleanupExclusionsNote))
+                card.Children.Add(Txt(cleanupExclusionsNote, 13, Accent, false));
+            if (!CleanupExclusionsAvailable()) card.Children.Add(Txt(T("Сканирование и очистка доступны после проверки списка исключений.",
+                "Scanning and cleanup are available once the exclusions list is verified."), 13, Accent, true));
+            if (cleanupExclusions == null) return;
+            var snapshot = cleanupExclusions;
+            if (!String.IsNullOrEmpty(snapshot.Message)) card.Children.Add(Txt(snapshot.Message, 12, Muted, false));
+            var records = new StackPanel();
+            foreach (var item in snapshot.Records)
+            {
+                var row = new StackPanel { Margin = new Thickness(0, 4, 0, 6) };
+                row.Children.Add(Txt(item.Path, 13, Fg, true));
+                row.Children.Add(Txt(item.State == "Active" ? T("Активно", "Active") : T("Запись недоступна", "Record unavailable"), 12, Accent, false));
+                if (item.State == "Active" && !String.IsNullOrEmpty(item.Category))
+                    row.Children.Add(Txt(CleanupCategory(item.Category), 12, Muted, false));
+                if (!String.IsNullOrEmpty(item.Message)) row.Children.Add(Txt(item.Message, 12, Muted, false));
+                if (item.CanRemove)
+                {
+                    var remove = Btn(T("Удалить исключение…", "Remove exclusion…"), () => ConfirmRemoveCleanupExclusion(item), false);
+                    remove.IsEnabled = CleanupExclusionControlsIdle() && StorageCleanup.CanMutate;
+                    AutomationProperties.SetName(remove, T("Удалить исключение ", "Remove exclusion ") + item.Path);
+                    remove.HorizontalAlignment = HorizontalAlignment.Left;
+                    row.Children.Add(remove);
+                }
+                records.Children.Add(row);
+            }
+            if (snapshot.Records.Length == 0)
+                card.Children.Add(Txt(T("Сохранённых исключений нет.", "No saved exclusions."), 12, Muted, false));
+            else
+            {
+                var list = new Expander { Header = T("Управление исключениями", "Manage exclusions") + " (" + snapshot.Records.Length + ")",
+                    Content = new ScrollViewer { Content = records, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+                    Foreground = Fg };
+                AutomationProperties.SetName(list, T("Управление исключениями", "Manage exclusions"));
+                card.Children.Add(list);
+            }
+        }
+
+        private void BeginCleanupExclusionsRead()
+        {
+            if (cleanupExclusionsRead != null) return;
+            cleanupExclusionsNote = null;
+            var source = new CancellationTokenSource();
+            cleanupExclusionsCancellation = source;
+            var read = Task.Run(() => StorageCleanup.Exclusions(source.Token));
+            cleanupExclusionsRead = read;
+            CompleteCleanupExclusionsRead(read, source);
+        }
+
+        private async void CompleteCleanupExclusionsRead(Task<StorageCleanupExclusionSnapshot> read, CancellationTokenSource source)
+        {
+            try
+            {
+                await Task.Yield();
+                var snapshot = await read;
+                source.Token.ThrowIfCancellationRequested();
+                cleanupExclusions = snapshot;
+                if (cleanupPreview != null && (!snapshot.IsAvailable || cleanupPreview.ExclusionRevision != snapshot.Revision))
+                    InvalidateCleanupExclusionPreview();
+            }
+            catch (OperationCanceledException)
+            {
+                cleanupExclusions = null;
+                cleanupExclusionsNote = T("Чтение исключений отменено.", "Exclusions read cancelled.");
+                InvalidateCleanupExclusionPreview();
+            }
+            catch (Exception error)
+            {
+                cleanupExclusions = null;
+                cleanupExclusionsNote = T("Не удалось прочитать исключения. ", "Unable to read exclusions. ") + error.GetBaseException().Message;
+                InvalidateCleanupExclusionPreview();
+            }
+            finally
+            {
+                if (cleanupExclusionsRead == read)
+                {
+                    cleanupExclusionsRead = null;
+                    cleanupExclusionsCancellation = null;
+                }
+                source.Dispose();
+                if (!closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text)) Render();
+                else if (!closed) UpdateStatus();
+            }
+        }
+
+        private void InvalidateCleanupExclusionPreview()
+        {
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Проверьте список исключений и выполните новое сканирование.", "Verify exclusions and scan files again.");
+        }
+
+        private void ConfirmExcludeCleanupPath()
+        {
+            var preview = cleanupPreview;
+            if (!CleanupExclusionsAvailable() || !CleanupExclusionControlsIdle() || !StorageCleanup.CanMutate ||
+                preview == null || preview.ExclusionRevision != cleanupExclusions.Revision || cleanupSelected.Count != 1) return;
+            var item = preview.Candidates.SingleOrDefault(cleanupSelected.Contains);
+            if (item == null) return;
+            string title = T("Исключить точный путь?", "Exclude exact path?");
+            string detail = item.Path + Environment.NewLine + Environment.NewLine +
+                T("Этот точный путь будет сохранён в исключениях очистки даже при повторном создании файла. Исключение можно удалить отдельно.",
+                    "This exact path will be saved in cleanup exclusions even if the file is regenerated. You can remove the exclusion individually.");
+            if (!PreviewConfirm(title, detail, T("Сохранить исключение", "Save exclusion"))) return;
+            InvalidateCleanupExclusionPreview();
+            cleanupExclusions = null;
+            cleanupExclusionsNote = null;
+            RunCleanupJob(title, token =>
+            {
+                token.ThrowIfCancellationRequested();
+                var saved = StorageCleanup.Exclude(preview, item);
+                return T("Исключение сохранено: ", "Exclusion saved: ") + saved.Path;
+            }, true);
+        }
+
+        private void ConfirmRemoveCleanupExclusion(StorageCleanupExclusion item)
+        {
+            if (!CleanupExclusionControlsIdle() || !StorageCleanup.CanMutate || cleanupExclusions == null ||
+                !item.CanRemove || !cleanupExclusions.Records.Contains(item)) return;
+            string title = T("Удалить исключение?", "Remove exclusion?");
+            string detail = item.Path + Environment.NewLine + item.RecordPath + Environment.NewLine + Environment.NewLine +
+                (item.State == "Active" ?
+                    T("После удаления исключения этот путь снова может попасть в будущие результаты сканирования.",
+                        "After removing the exclusion, this path may appear in future cleanup scans.") :
+                    T("Содержимое этой записи недоступно для проверки. Удаление записи может отменить неизвестную защиту пути.",
+                        "The contents of this record cannot be verified. Removing it may remove an unknown path protection."));
+            if (!PreviewConfirm(title, detail, T("Удалить исключение", "Remove exclusion"))) return;
+            InvalidateCleanupExclusionPreview();
+            cleanupExclusions = null;
+            cleanupExclusionsNote = null;
+            RunCleanupJob(title, token =>
+            {
+                token.ThrowIfCancellationRequested();
+                StorageCleanup.RemoveExclusion(item);
+                return T("Исключение удалено: ", "Exclusion removed: ") + item.Path;
+            }, true);
+        }
+
         private void ChangeCleanupMinimumAge(int days, bool restoreFocus)
         {
             if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
@@ -285,7 +471,7 @@ namespace Wsm
         private async void StartCleanupScan()
         {
             if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || cleanupDestinationUnavailable ||
-                cleanupScanCategories.Count == 0 || !CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays)) return;
+                !CleanupExclusionsAvailable() || cleanupScanCategories.Count == 0 || !CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays)) return;
             string[] categories = CleanupScanCategoryOrder.Where(cleanupScanCategories.Contains).ToArray();
             int minimumAgeDays = cleanupMinimumAgeDays;
             var source = new CancellationTokenSource();
@@ -309,8 +495,17 @@ namespace Wsm
                 var destination = cleanupDestination;
                 var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination, categories, minimumAgeDays));
                 source.Token.ThrowIfCancellationRequested();
-                cleanupPreview = preview;
-                cleanupScannedAt = DateTime.Now;
+                if (cleanupExclusions == null || preview.ExclusionRevision != cleanupExclusions.Revision)
+                {
+                    cleanupExclusions = null;
+                    cleanupExclusionsNote = null;
+                    cleanupScanNote = T("Исключения изменились. Выполните новое сканирование.", "Exclusions changed. Scan files again.");
+                }
+                else
+                {
+                    cleanupPreview = preview;
+                    cleanupScannedAt = DateTime.Now;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -319,6 +514,8 @@ namespace Wsm
             catch (Exception error)
             {
                 if (cleanupDestination != null && IsCleanupDestinationUnavailable(error)) cleanupDestinationUnavailable = true;
+                cleanupExclusions = null;
+                cleanupExclusionsNote = null;
                 cleanupScanNote = T("Не удалось выполнить сканирование. ", "Scan failed. ") + error.GetBaseException().Message;
             }
             finally
@@ -542,6 +739,7 @@ namespace Wsm
             summary.Children.Add(Txt(String.Format(T("Найдено {0} файлов · {1}", "{0} files found · {1}"),
                 candidates.Length, CleanupSize(preview.TotalBytes)), 17, Fg, true));
             summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
+            summary.Children.Add(Txt(String.Format(T("Исключено по сохранённым путям: {0}", "Excluded by saved paths: {0}"), preview.ExcludedCount), 13, Muted, false));
             summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
             summary.Children.Add(Txt(T("Категории проверки: ", "Scan scope categories: ") +
@@ -572,6 +770,9 @@ namespace Wsm
             var review = Btn(T("Просмотр и очистка…", "Review and clean…"), ConfirmCleanup, true);
             review.HorizontalAlignment = HorizontalAlignment.Left;
             summary.Children.Add(review);
+            var exclude = Btn(T("Исключить выбранный путь…", "Exclude selected path…"), ConfirmExcludeCleanupPath, false);
+            exclude.HorizontalAlignment = HorizontalAlignment.Left;
+            summary.Children.Add(exclude);
             Action update = delegate
             {
                 selectedText.Text = String.Format(T("Выбрано: {0} · {1}", "Selected: {0} · {1}"), cleanupSelected.Count,
@@ -591,7 +792,10 @@ namespace Wsm
                 spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 review.IsEnabled = cleanupSelected.Count > 0 && preview.MinimumAgeDays == cleanupMinimumAgeDays &&
                     cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
+                    CleanupExclusionsAvailable() && preview.ExclusionRevision == cleanupExclusions.Revision &&
                     !cleanupDestinationUnavailable && StorageCleanup.CanMutate;
+                exclude.IsEnabled = cleanupSelected.Count == 1 && CleanupExclusionsAvailable() && CleanupExclusionControlsIdle() &&
+                    preview.ExclusionRevision == cleanupExclusions.Revision && StorageCleanup.CanMutate;
             };
             body.Children.Add(Surface(summary));
 
@@ -693,6 +897,7 @@ namespace Wsm
             var preview = cleanupPreview;
             if (preview == null || preview.MinimumAgeDays != cleanupMinimumAgeDays || cleanupSelected.Count == 0 ||
                 cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
+                !CleanupExclusionsAvailable() || preview.ExclusionRevision != cleanupExclusions.Revision ||
                 cleanupDestinationUnavailable || !StorageCleanup.CanMutate) return;
             var selected = preview.Candidates.Where(cleanupSelected.Contains).ToArray();
             var detail = new StringBuilder();
@@ -701,6 +906,7 @@ namespace Wsm
             detail.AppendLine(T("Минимальный возраст в этом сканировании: ", "Minimum age in this scan: ") + CleanupAgeLabel(preview.MinimumAgeDays));
             detail.AppendLine(T("Возраст по дате создания и последнего изменения будет проверен повторно.",
                 "The creation and last-modification age will be checked again."));
+            detail.AppendLine(T("Список исключений будет проверен повторно перед очисткой.", "The exclusions list will be checked again before cleanup."));
             detail.AppendLine();
             detail.AppendLine(T("Перед удалением каждого файла будет сохранена резервная копия. Файлы с изменившимся состоянием или недоступной резервной копией будут пропущены.",
                 "Each file is backed up before removal. Changed files and files that cannot be backed up will be skipped."));
@@ -736,10 +942,12 @@ namespace Wsm
             cleanupPreview = null;
             cleanupSelected.Clear();
             cleanupScanNote = T("Выполните новое сканирование для следующей очистки.", "Scan again for another cleanup.");
+            cleanupExclusions = null;
+            cleanupExclusionsNote = null;
             RunCleanupJob(title, token => FormatCleanupResult(StorageCleanup.Apply(preview, selected, token)));
         }
 
-        private void RunCleanupJob(string title,Func<CancellationToken,string> operation)
+        private void RunCleanupJob(string title,Func<CancellationToken,string> operation, bool exclusionChange = false)
         {
             using(var cancellationSource=new CancellationTokenSource())
             {
@@ -747,9 +955,12 @@ namespace Wsm
                 var dialog=new Window{Owner=this,Title=title,Width=520,Height=220,WindowStartupLocation=WindowStartupLocation.CenterOwner,
                     ResizeMode=ResizeMode.NoResize,Background=Bg,Foreground=Fg,FontFamily=FontFamily};
                 var content=new StackPanel{Margin=new Thickness(18)};dialog.Content=content;
-                var note=Txt(T("Обрабатываются подтверждённые файлы…","Processing approved files…"),16,Fg,true);content.Children.Add(note);
+                var note=Txt(exclusionChange ? T("Обновляется запись исключения…","Updating exclusion record…") :
+                    T("Обрабатываются подтверждённые файлы…","Processing approved files…"),16,Fg,true);content.Children.Add(note);
                 if(BrandDesign.Motion)content.Children.Add(new ProgressBar{IsIndeterminate=true,Height=4,Foreground=Accent,Margin=new Thickness(0,12,0,12)});
-                content.Children.Add(Txt(T("Операция может занять некоторое время. Отмена остановит очередь на безопасной границе.",
+                content.Children.Add(Txt(exclusionChange ?
+                    T("Отмена применяется до начала изменения записи.", "Cancellation applies before the record update begins.") :
+                    T("Операция может занять некоторое время. Отмена остановит очередь на безопасной границе.",
                     "This may take some time. Cancellation stops the queue at a safe boundary."),13,Muted,false));
                 Button cancel=null;
                 Action requestCancel=delegate{
@@ -763,13 +974,16 @@ namespace Wsm
                 dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(!finished){e.Cancel=true;requestCancel();}};
                 dialog.Loaded+=async delegate{
                     try{result=await Task.Run(()=>operation(cancellationSource.Token));}
-                    catch(OperationCanceledException){result=T("Операция отменена. Проверьте журнал восстановления.","Operation cancelled. Review the recovery journal.");}
+                    catch(OperationCanceledException){result=exclusionChange ? T("Изменение исключения отменено.","Exclusion update cancelled.") :
+                        T("Операция отменена. Проверьте журнал восстановления.","Operation cancelled. Review the recovery journal.");}
                     catch(Exception error){
                         if(cleanupDestination!=null && IsCleanupDestinationUnavailable(error)) cleanupDestinationUnavailable=true;
                         result=error.GetBaseException().Message;
                     }
                     finally{
-                        if(cancellationSource.IsCancellationRequested)result=T("Запрошена отмена. Завершённые действия отражены в журнале.","Cancellation requested. Completed actions are recorded in the journal.")+"\n\n"+result;
+                        if(cancellationSource.IsCancellationRequested)result=(exclusionChange ?
+                            T("Запрошена отмена. Проверьте обновлённый список исключений.","Cancellation requested. Check the refreshed exclusions list.") :
+                            T("Запрошена отмена. Завершённые действия отражены в журнале.","Cancellation requested. Completed actions are recorded in the journal."))+"\n\n"+result;
                         finished=true;dialog.Close();
                     }
                 };

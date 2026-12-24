@@ -31,10 +31,13 @@ namespace Wsm
         private readonly string[] categories;
         private readonly int minimumAgeDays;
         private readonly DateTime ageCutoffUtc;
+        private readonly string exclusionRevision;
         public StorageCleanupCandidate[] Candidates { get { return (StorageCleanupCandidate[])candidates.Clone(); } }
         public string[] Categories { get { return (string[])categories.Clone(); } }
         public int MinimumAgeDays { get { return minimumAgeDays; } }
         internal DateTime AgeCutoffUtc { get { return ageCutoffUtc; } }
+        public string ExclusionRevision { get { return exclusionRevision; } }
+        public int ExcludedCount { get; internal set; }
         public int SkippedCount { get; internal set; }
         public int ExaminedCount { get; internal set; }
         public bool IsLimited { get; internal set; }
@@ -50,11 +53,15 @@ namespace Wsm
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories, int ageDays)
             : this(rows, selectedCategories, ageDays, StorageCleanup.CutoffForMinimumAge(ageDays)) { }
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories, int ageDays, DateTime reviewedCutoffUtc)
+            : this(rows, selectedCategories, ageDays, reviewedCutoffUtc, StorageCleanup.EmptyExclusionRevision) { }
+        internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories, int ageDays, DateTime reviewedCutoffUtc,
+            string reviewedExclusionRevision)
         {
             candidates = (StorageCleanupCandidate[])rows.Clone();
             categories = (string[])selectedCategories.Clone();
             minimumAgeDays = ageDays;
             ageCutoffUtc = reviewedCutoffUtc;
+            exclusionRevision = reviewedExclusionRevision;
         }
     }
     public sealed class StorageCleanupDestination
@@ -90,6 +97,7 @@ namespace Wsm
         public string Category { get; internal set; }
         public int ExaminedCount { get; internal set; }
         public int SkippedCount { get; internal set; }
+        public int ExcludedCount { get; internal set; }
         public int CandidateCount { get; internal set; }
         public long TotalBytes { get; internal set; }
         public bool IsLimited { get; internal set; }
@@ -186,7 +194,7 @@ namespace Wsm
                 Size == other.Size && Created == other.Created && Modified == other.Modified && Attributes == other.Attributes;
         }
     }
-    public static class StorageCleanup
+    public static partial class StorageCleanup
     {
         public const int DefaultMinimumAgeDays = 14;
         private const int MaxFiles = 2000, MaxVisited = 20000;
@@ -305,9 +313,12 @@ namespace Wsm
             cancel.ThrowIfCancellationRequested();
             var selectedCategories = ValidateCategories(categories);
             ValidateMinimumAge(minimumAgeDays);
+            var exclusions = Exclusions(scope, cancel);
+            RequireAvailableExclusions(exclusions);
+            var excludedPaths = ExcludedPaths(exclusions);
             if (destination != null) ValidateDestination(scope, destination, access, cancel);
             var rows = new List<StorageCleanupCandidate>();
-            int visited = 0, skipped = 0;
+            int visited = 0, skipped = 0, excluded = 0;
             long total = 0;
             bool limited = false;
             DateTime cutoff = DateTime.UtcNow.AddDays(-minimumAgeDays);
@@ -325,7 +336,8 @@ namespace Wsm
                 }
                 lastReport = clock.ElapsedMilliseconds;
                 progress.Report(new StorageCleanupScanProgress { Category = category, ExaminedCount = visited,
-                    SkippedCount = skipped, CandidateCount = rows.Count, TotalBytes = total, IsLimited = limited, IsComplete = complete });
+                    SkippedCount = skipped, ExcludedCount = excluded, CandidateCount = rows.Count, TotalBytes = total,
+                    IsLimited = limited, IsComplete = complete });
             };
             string lastCategory = null;
             foreach (string category in selectedCategories)
@@ -362,6 +374,7 @@ namespace Wsm
                                     else pending.Push(path);
                                     continue;
                                 }
+                                if (excludedPaths.Contains(path)) { skipped++; excluded++; continue; }
                                 using (SafeFileHandle handle = OpenOrdinary(path, Read, ShareRead))
                                 {
                                     CleanupFileIdentity identity = Inspect(handle, path);
@@ -395,9 +408,9 @@ namespace Wsm
             cancel.ThrowIfCancellationRequested();
             report(lastCategory, true, true);
             cancel.ThrowIfCancellationRequested();
-            return new StorageCleanupPreview(rows.ToArray(), selectedCategories, minimumAgeDays, cutoff) { Scope = scope, Destination = destination,
+            return new StorageCleanupPreview(rows.ToArray(), selectedCategories, minimumAgeDays, cutoff, exclusions.Revision) { Scope = scope, Destination = destination,
                 BackupDirectory = destination == null ? BackupRoot(scope) : destination.BackupDirectory,
-                IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = visited, FreeBytes = free,
+                IsLimited = limited, SkippedCount = skipped, ExcludedCount = excluded, TotalBytes = total, ExaminedCount = visited, FreeBytes = free,
                 BackupFreeBytes = backupFree };
         }
         private static string CurrentSid()
@@ -624,6 +637,12 @@ namespace Wsm
                 using (var processLock = new ProcessGuard(cancel))
                 {
                     cancel.ThrowIfCancellationRequested();
+                    var exclusions = ReadExclusions(scope, cancel);
+                    RequireAvailableExclusions(exclusions);
+                    var excludedPaths = ExcludedPaths(exclusions);
+                    if (!String.Equals(preview.ExclusionRevision, exclusions.Revision, StringComparison.Ordinal) ||
+                        selection.Any(candidate => excludedPaths.Contains(candidate.Path)))
+                        throw new InvalidOperationException("Cleanup exclusions changed. Refresh the preview before cleanup.");
                     if (selection.Length > 0)
                     {
                         if (destination != null) volume = ValidateDestination(scope, destination, access, cancel);
@@ -713,7 +732,7 @@ namespace Wsm
                                 stage = "archive creation";
                                 using (var archiveHandle = item.ArchiveVolume == null
                                     ? OpenNative(item.NativeBackupPath, Read | Write | Delete, 0, CreateNew, OpenReparse)
-                                    : CreatePrivateArchive(item.NativeBackupPath))
+                                    : CreateExplicitPrivateFile(item.NativeBackupPath))
                                 {
                                     stage = "archive stream";
                                     FileStream archive;
@@ -734,7 +753,7 @@ namespace Wsm
                                             stage = "archive volume identity verification";
                                             item.DestinationAccess.VerifyVolume(archiveHandle, item.ArchiveVolume, item.BackupPath);
                                             stage = "archive private permissions before writing";
-                                            createdArchiveSecurity = ExplicitArchiveSecurity(archive);
+                                            createdArchiveSecurity = ExplicitPrivateFileSecurity(archive);
                                         }
                                         stage = "archive compression";
                                         using (var gzip = new GZipStream(archive, CompressionLevel.Optimal, true))
@@ -759,7 +778,7 @@ namespace Wsm
                                         item.BackupHash = HashStream(archive, item.BackupBytes, cancel);
                                         stage = "archive private permissions after writing";
                                         if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
-                                        else if (ExplicitArchiveSecurity(archive) != createdArchiveSecurity)
+                                        else if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
                                             throw new IOException("Archive permissions changed after creation.");
                                         stage = "source identity and permissions recheck";
                                         if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
@@ -793,7 +812,7 @@ namespace Wsm
                                             InspectArchive(item, archiveHandle);
                                             stage = "final archive permissions verification";
                                             if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
-                                            else if (ExplicitArchiveSecurity(archive) != createdArchiveSecurity)
+                                            else if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
                                                 throw new IOException("Archive permissions changed after creation.");
                                             cancel.ThrowIfCancellationRequested();
                                             stage = "source native removal";
@@ -1737,11 +1756,10 @@ namespace Wsm
             }
             return security;
         }
-        private static SafeFileHandle CreatePrivateArchive(string nativePath)
+        private static SafeFileHandle CreateExplicitPrivateFile(string nativePath)
         {
-            // Specify the file ACL explicitly. The destination directory is
-            // already verified private, but archive creation must not depend
-            // on a different volume's inheritance behavior.
+            // Specify the file ACL explicitly rather than depending on a
+            // destination volume's directory inheritance behavior.
             var security = new FileSecurity();
             security.SetAccessRuleProtection(true, false);
             using (var identity = WindowsIdentity.GetCurrent())
@@ -1766,7 +1784,7 @@ namespace Wsm
             }
             finally { pinned.Free(); }
         }
-        private static string ExplicitArchiveSecurity(FileStream stream)
+        private static string ExplicitPrivateFileSecurity(FileStream stream)
         {
             var security = stream.GetAccessControl();
             using (var identity = WindowsIdentity.GetCurrent())
@@ -1774,12 +1792,12 @@ namespace Wsm
                 var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
                 if (!identity.User.Equals(security.GetOwner(typeof(SecurityIdentifier))) || !security.AreAccessRulesProtected ||
                     rules.Count != 1)
-                    throw new IOException("New archive must have explicit private permissions.");
+                    throw new IOException("File must have explicit private permissions.");
                 var rule = (FileSystemAccessRule)rules[0];
                 if (!identity.User.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow ||
                     (rule.FileSystemRights & FileSystemRights.FullControl) != FileSystemRights.FullControl || rule.IsInherited ||
                     rule.InheritanceFlags != InheritanceFlags.None || rule.PropagationFlags != PropagationFlags.None)
-                    throw new IOException("New archive must have explicit private permissions.");
+                    throw new IOException("File must have explicit private permissions.");
             }
             return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
@@ -1920,11 +1938,11 @@ namespace Wsm
                 VolumeId = item.ArchiveVolumeId.Value, SerialNumber = item.ArchiveVolumeSerial.Value, CreatedUtc = item.CreatedUtc };
             return WritePrivateRecord(MarkerPath(scope, item, "prepare"), preparation);
         }
-        private static FileStream WritePrivateRecord(string path, object record)
+        private static FileStream WritePrivateRecord(string path, object record, bool explicitPermissions = false)
         {
             byte[] json = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record));
             if (json.Length == 0 || json.Length > 32768) throw new IOException("Invalid cleanup journal size.");
-            var handle = OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
+            var handle = explicitPermissions ? CreateExplicitPrivateFile(path) : OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
             FileStream file = null;
             try
             {
@@ -1932,7 +1950,8 @@ namespace Wsm
                 file.Write(json, 0, json.Length);
                 file.Flush(true);
                 if (Inspect(handle, path).Size != json.Length) throw new IOException("Cleanup journal size changed.");
-                PrivateFileSecurity(file);
+                if (explicitPermissions) ExplicitPrivateFileSecurity(file);
+                else PrivateFileSecurity(file);
                 file.Position = 0;
                 byte[] readback = new byte[json.Length];
                 int offset = 0;
