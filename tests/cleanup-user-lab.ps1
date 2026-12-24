@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Path $folder | Out-Null
 $app = Join-Path $folder 'WindowsSetupManager.exe'
 Copy-Item -LiteralPath (Join-Path $root 'build\WindowsSetupManager.exe') -Destination $app
 $runner = Join-Path $folder 'CleanupPublicLab.exe'
-& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupPublicLab.cs')
+& (Join-Path $framework 'csc.exe') /nologo /utf8output /codepage:65001 /platform:x64 /target:exe /r:System.IO.Compression.dll "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupPublicLab.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Public cleanup fixture runner compilation failed' }
 & $runner --assert-elevated-guard
 if ($LASTEXITCODE -ne 0) { throw 'Elevated cleanup permission gate test failed' }

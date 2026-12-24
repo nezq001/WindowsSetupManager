@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 using System.IO;
+using System.Web.Script.Serialization;
 using Wsm;
 
 internal static class ServiceManagerTests
@@ -68,6 +70,7 @@ internal static class ServiceManagerTests
     {
         try{action();}
         catch(InvalidOperationException){Console.WriteLine("PASS service manager: "+name);return;}
+        catch(InvalidDataException){Console.WriteLine("PASS service manager: "+name);return;}
         catch(IOException){Console.WriteLine("PASS service manager: "+name);return;}
         throw new InvalidOperationException("Accepted: "+name);
     }
@@ -139,6 +142,8 @@ internal static class ServiceManagerTests
         ServiceManager.ApplyCore(backend,store,original,ServiceStartupMode.Manual);
         Check(backend.Current.Mode==ServiceStartupMode.Manual&&backend.Current.Delayed&&store.Record.Original.Matches(original)&&
             store.Record.Version==2&&store.Record.VerifiedTarget&&store.Record.RecoveryStatus(backend.Current)=="Changed","exact startup configuration and verified target saved");
+        Check(store.Record.CreatedUtcTicks.HasValue&&store.Record.CreatedUtc.HasValue&&store.Record.CreatedUtc.Value.Kind==DateTimeKind.Utc&&
+            store.Record.CreatedUtc.Value.Ticks==store.Record.CreatedUtcTicks.Value,"new startup transaction records exact UTC creation ticks");
         Reject(()=>ServiceManager.ApplyCore(backend,store,backend.Current,ServiceStartupMode.Disabled),"existing backup cannot be overwritten");
         var replacement=Fixture();replacement.Mode=ServiceStartupMode.Manual;replacement.Account="LocalService";
         backend.Current=replacement;
@@ -223,6 +228,8 @@ internal static class ServiceManagerTests
         backend.BeforeDependents=null;backend.Current=disabled;
         Restore(backend,store);
 
+        TimestampFixtures(backend,store,original);
+
         // Read-only native SCM integration on every Windows test host.
         // No service is created, changed, started or stopped for this probe.
         using(var service=new NativeServiceBackend().Open("EventLog",false)){
@@ -231,5 +238,59 @@ internal static class ServiceManagerTests
                 "native SCM configuration query");
             Check(service.Dependents()!=null,"native SCM dependent enumeration");
         }
+    }
+
+    private static void TimestampFixtures(Backend backend,Store store,ServiceSnapshot original)
+    {
+        var json=new JavaScriptSerializer();
+        long exact=new DateTime(2026,2,3,14,25,40,DateTimeKind.Utc).Ticks+1234567;
+        var record=new ServiceBackup{Version=2,Id=Guid.NewGuid().ToString("N"),CreatedUtcTicks=exact,
+            Original=original,Target=ServiceStartupMode.Manual};
+        string encoded=json.Serialize(record);
+        var decoded=json.Deserialize<ServiceBackup>(encoded);
+        Check(encoded.Contains("\"CreatedUtcTicks\":"+exact.ToString(CultureInfo.InvariantCulture))&&
+            !encoded.Contains("\"CreatedUtc\":")&&record.Matches(decoded)&&decoded.CreatedUtc.Value.Ticks==exact&&
+            decoded.CreatedUtc.Value.Kind==DateTimeKind.Utc,"startup creation ticks survive exact numeric JSON serialization");
+        var verified=decoded.WithVerifiedTarget();
+        var pending=verified.WithRestorePending();
+        Check(verified.CreatedUtcTicks==exact&&pending.CreatedUtcTicks==exact&&
+            pending.Matches(json.Deserialize<ServiceBackup>(json.Serialize(pending))),
+            "startup verification and inverse markers preserve creation ticks exactly");
+        var changed=json.Deserialize<ServiceBackup>(json.Serialize(verified));
+        changed.CreatedUtcTicks=exact+1;
+        Check(!verified.Matches(changed),"startup journal identity detects a one-tick metadata change");
+
+        var legacy1=json.Deserialize<ServiceBackup>(json.Serialize(new{
+            Version=1,Id=Guid.NewGuid().ToString("N"),Original=original,Target=ServiceStartupMode.Manual
+        }));
+        var legacy2=json.Deserialize<ServiceBackup>(json.Serialize(new{
+            Version=2,Id=Guid.NewGuid().ToString("N"),Original=original,Target=ServiceStartupMode.Manual,VerifiedTarget=true
+        }));
+        Check(!legacy1.CreatedUtcTicks.HasValue&&!legacy1.CreatedUtc.HasValue&&!legacy2.CreatedUtcTicks.HasValue&&!legacy2.CreatedUtc.HasValue,
+            "serialized legacy startup v1/v2 records retain unavailable creation time");
+        backend.Current=original.WithMode(ServiceStartupMode.Manual);store.Record=legacy1;
+        int previous=backend.Writes;
+        Reject(()=>Restore(backend,store),"legacy startup timestamp absence does not permit unverified reverse");
+        backend.Current=original;Restore(backend,store);
+        Check(backend.Writes==previous&&store.Record==null,"legacy v1 startup record still finalizes original without write");
+        backend.Current=original.WithMode(ServiceStartupMode.Manual);store.Record=legacy2;
+        backend.BeforeWrite=()=>Check(store.Record.RestorePending&&!store.Record.CreatedUtcTicks.HasValue,
+            "legacy v2 startup inverse marker preserves unknown creation time");
+        Restore(backend,store);backend.BeforeWrite=null;
+        Check(store.Record==null&&backend.Current.Matches(original),"legacy verified v2 startup record remains restorable");
+
+        foreach(long invalid in new[]{-1L,DateTime.MaxValue.Ticks+1}){
+            var malformed=json.Deserialize<ServiceBackup>(json.Serialize(verified));
+            malformed.CreatedUtcTicks=invalid;store.Record=malformed;backend.Current=original;
+            previous=backend.Writes;
+            Reject(()=>Restore(backend,store),"out-of-range startup creation ticks rejected");
+            Check(!malformed.CreatedUtc.HasValue&&store.Record==malformed&&backend.Writes==previous,
+                "invalid startup timestamp is unavailable and blocks journal mutation");
+        }
+        store.Record=verified;backend.Current=original.WithMode(ServiceStartupMode.Manual);previous=backend.Writes;
+        Reject(()=>ServiceManager.RestoreCore(backend,store,changed,backend.Current,ServiceRestoreIntent.ReverseVerifiedTarget),
+            "changed startup timestamp in preview blocks inverse write");
+        Check(backend.Writes==previous&&store.Record==verified,"timestamp mismatch leaves startup control and journal untouched");
+        backend.Current=original;Restore(backend,store);
     }
 }

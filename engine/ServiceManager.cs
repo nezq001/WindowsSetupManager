@@ -49,6 +49,9 @@ namespace Wsm
     {
         public int Version {get;set;}
         public string Id {get;set;}
+        public long? CreatedUtcTicks {get;set;}
+        [ScriptIgnore]
+        public DateTime? CreatedUtc {get{return ServiceManager.CreationUtc(CreatedUtcTicks);}}
         public ServiceSnapshot Original {get;set;}
         public ServiceStartupMode Target {get;set;}
         public bool VerifiedTarget {get;set;}
@@ -56,7 +59,7 @@ namespace Wsm
 
         internal bool Matches(ServiceBackup other)
         {
-            return other!=null&&Version==other.Version&&Id==other.Id&&Target==other.Target&&
+            return other!=null&&Version==other.Version&&Id==other.Id&&CreatedUtcTicks==other.CreatedUtcTicks&&Target==other.Target&&
                 VerifiedTarget==other.VerifiedTarget&&RestorePending==other.RestorePending&&Original.Matches(other.Original);
         }
         internal ServiceBackup WithVerifiedTarget()
@@ -154,11 +157,20 @@ namespace Wsm
         {
             return mode==ServiceStartupMode.Automatic || mode==ServiceStartupMode.Manual || mode==ServiceStartupMode.Disabled;
         }
+        internal static bool ValidCreationTicks(long? ticks)
+        {
+            return !ticks.HasValue||(ticks.Value>=DateTime.MinValue.Ticks&&ticks.Value<=DateTime.MaxValue.Ticks);
+        }
+        internal static DateTime? CreationUtc(long? ticks)
+        {
+            return ticks.HasValue&&ValidCreationTicks(ticks)?(DateTime?)new DateTime(ticks.Value,DateTimeKind.Utc):null;
+        }
         private static void ValidateBackup(ServiceBackup backup,string name)
         {
             Guid id;
             if(backup==null || (backup.Version!=1&&backup.Version!=2) || (backup.Version==1&&(backup.VerifiedTarget||backup.RestorePending)) ||
                 (backup.RestorePending&&!backup.VerifiedTarget) ||
+                !ValidCreationTicks(backup.CreatedUtcTicks) ||
                 !Guid.TryParseExact(backup.Id,"N",out id) ||
                 id==Guid.Empty || !Supported(backup.Original) ||
                 !String.Equals(name,backup.Original.Name,StringComparison.OrdinalIgnoreCase) ||
@@ -277,7 +289,8 @@ namespace Wsm
             using(var service=backend.Open(preview.Name,true)){
                 if(store.Load(preview.Name)!=null)throw new InvalidOperationException("Restore the existing service backup first.");
                 CheckCurrent(service,preview,target,true);
-                var backup=new ServiceBackup{Version=2,Id=Guid.NewGuid().ToString("N"),Original=preview,Target=target};
+                var backup=new ServiceBackup{Version=2,Id=Guid.NewGuid().ToString("N"),CreatedUtcTicks=DateTime.UtcNow.Ticks,
+                    Original=preview,Target=target};
                 store.Save(backup);
                 RequireNoRuntimeBackup(hasRuntimeBackup,preview.Name);
                 if(!backup.Matches(store.Load(preview.Name)))

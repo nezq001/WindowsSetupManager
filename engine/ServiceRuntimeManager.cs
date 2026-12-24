@@ -49,6 +49,9 @@ namespace Wsm
     {
         public int Version {get;set;}
         public string Id {get;set;}
+        public long? CreatedUtcTicks {get;set;}
+        [ScriptIgnore]
+        public DateTime? CreatedUtc {get{return ServiceManager.CreationUtc(CreatedUtcTicks);}}
         public ServiceSnapshot Configuration {get;set;}
         public ServiceRuntimeObservation Original {get;set;}
         public ServiceRuntimeState Target {get;set;}
@@ -57,7 +60,8 @@ namespace Wsm
 
         internal bool Matches(ServiceRuntimeBackup other)
         {
-            return other!=null && Version==other.Version && Id==other.Id && Target==other.Target && RestorePending==other.RestorePending &&
+            return other!=null && Version==other.Version && Id==other.Id && CreatedUtcTicks==other.CreatedUtcTicks &&
+                Target==other.Target && RestorePending==other.RestorePending &&
                 Configuration.Matches(other.Configuration) && Original.MatchesRecord(other.Original) &&
                 (VerifiedTarget==null?other.VerifiedTarget==null:VerifiedTarget.MatchesRecord(other.VerifiedTarget));
         }
@@ -148,6 +152,7 @@ namespace Wsm
             Guid id;
             if(backup==null || (backup.Version!=1&&backup.Version!=2) ||
                 (backup.RestorePending&&(backup.Version!=2||backup.VerifiedTarget==null)) ||
+                !ServiceManager.ValidCreationTicks(backup.CreatedUtcTicks) ||
                 !Guid.TryParseExact(backup.Id,"N",out id) || id==Guid.Empty ||
                 !ReversibleConfiguration(backup.Configuration) ||
                 !String.Equals(name,backup.Configuration.Name,StringComparison.OrdinalIgnoreCase) ||
@@ -210,7 +215,7 @@ namespace Wsm
                 if(store.Load(configuration.Name)!=null)throw new InvalidOperationException("Restore the existing service runtime backup first.");
                 CheckReady(backend,service,configuration,observation,cancellation);
                 cancellation.ThrowIfCancellationRequested();
-                var backup=new ServiceRuntimeBackup{Version=2,Id=Guid.NewGuid().ToString("N"),Configuration=configuration,
+                var backup=new ServiceRuntimeBackup{Version=2,Id=Guid.NewGuid().ToString("N"),CreatedUtcTicks=DateTime.UtcNow.Ticks,Configuration=configuration,
                     Original=observation,Target=target};
                 store.Save(backup);
                 cancellation.ThrowIfCancellationRequested();

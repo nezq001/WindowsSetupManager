@@ -428,10 +428,16 @@ namespace Wsm.Tests
                 ArchiveVolumeSerial=0x12345678,ArchiveVolumeUnavailable=true };
             var disconnectedRelease=new StorageCleanupHistoryItem { State="Restored",Path=fourth.Path,CanReviewRelease=true,ArchiveVolumeId=volumeId,
                 ArchiveVolumeSerial=0x12345678,ArchiveVolumeUnavailable=true };
-            Call("RenderCleanupHistorySession",historyPanel,new[]{restored,removed,released,invalid,disconnectedRestore,disconnectedRelease});
+            var historyFixtures=new[]{restored,removed,released,invalid,disconnectedRestore,disconnectedRelease};
+            foreach(var item in historyFixtures)typeof(StorageCleanupHistoryItem).GetProperty("CanVerifyBackup").SetValue(item,true,null);
+            Call("RenderCleanupHistorySession",historyPanel,historyFixtures);
             var releaseButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")).ToArray();
             Assert(releaseButtons.Length==1&&releaseButtons[0].IsEnabled==StorageCleanup.CanMutate,"Only a finalized redundant backup should offer archive release with the correct elevation gate.");
             Assert(Descendants<Button>(historyPanel).Count(b=>Equals(b.Content,english?"Restore…":"Восстановить…"))==1,"Only the removed fixture should offer restoration.");
+            var verifyButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")).ToArray();
+            Assert(verifyButtons.Length==2&&verifyButtons.All(b=>b.IsEnabled)&&verifyButtons.All(b=>
+                System.Windows.Automation.AutomationProperties.GetName(b).Contains("winquora-ui-fixture-")),
+                "Read-only backup verification should be accessible for retained available records regardless of elevation, excluding released or unavailable records.");
             Assert(Descendants<TextBlock>(historyPanel).Any(t=>t.Text.StartsWith(english?"Archive volume unavailable: ":"Том архива недоступен: ")&&
                 t.Text.Contains(volumeId.ToString("D"))),"Disconnected journal volume identity is missing.");
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
@@ -559,6 +565,89 @@ namespace Wsm.Tests
                 (english?"Backup verification cancelled.":"Проверка архива отменена.")),
                 "Cancelled archive review accepted late verification or retained its pending request.");
             Assert(keys.All(key=>option(key).IsEnabled)&&scan().IsEnabled,"Scan categories did not become available after cancelling review.");
+            typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void CleanupBackupVerification(bool english)
+        {
+            var original=CleanupFixture("winquora-verify-fixture.tmp","Temp",8192);
+            var volumeId=new Guid("2c9145ad-835b-4b38-ac0a-3d862c928eb8");
+            DateTime stamp=new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc);
+            var selected=new StorageCleanupHistoryItem{State="Restored",Path=original.Path,BackupPath=@"Q:\Winquora-Cleanup-fixture\backup.gz",
+                ArchiveVolumeId=volumeId,ArchiveVolumeSerial=0x12345678,SizeBytes=8192,BackupBytes=72};
+            typeof(StorageCleanupHistoryItem).GetProperty("CanVerifyBackup").SetValue(selected,true,null);
+            var verified=new StorageCleanupHistoryItem{State="Restored",Path=selected.Path,BackupPath=selected.BackupPath,
+                ArchiveVolumeId=volumeId,ArchiveVolumeSerial=0x12345678,SizeBytes=8192,BackupBytes=72,CanReleaseBackup=true};
+            typeof(StorageCleanupHistoryItem).GetProperty("ArchiveVerified").SetValue(verified,true,null);
+            typeof(StorageCleanupHistoryItem).GetProperty("RawArchiveHashVerified").SetValue(verified,true,null);
+            typeof(StorageCleanupHistoryItem).GetProperty("VerifiedUtc").SetValue(verified,stamp,null);
+            var format=typeof(Shell).GetMethod("FormatCleanupBackupVerification",Private);
+            string report=(string)format.Invoke(window,new object[]{selected,verified,null});
+            Assert(report.Contains(selected.Path)&&report.Contains(selected.BackupPath)&&report.Contains(volumeId.ToString("D"))&&
+                report.Contains("2026-01-02 03:04:05")&&report.Contains(english?"Compressed archive SHA-256 matches the journal.":"SHA-256 сжатого архива соответствует журналу."),
+                "Verified backup report is missing exact paths, volume, UTC or observed compressed hash.");
+            typeof(StorageCleanupHistoryItem).GetProperty("RawArchiveHashVerified").SetValue(verified,false,null);
+            report=(string)format.Invoke(window,new object[]{selected,verified,null});
+            Assert(report.Contains(english?"Compressed archive SHA-256 is absent from the journal.":"В журнале отсутствует SHA-256 сжатого архива.")&&
+                !report.Contains(english?"Compressed archive SHA-256 matches the journal.":"SHA-256 сжатого архива соответствует журналу."),
+                "Legacy payload-only verification falsely claims compressed archive hash verification.");
+            typeof(StorageCleanupHistoryItem).GetProperty("RawArchiveHashVerified").SetValue(verified,true,null);
+            var failed=new StorageCleanupHistoryItem{State="BackupUnavailable",Path=selected.Path,ArchiveVolumeId=volumeId,
+                ArchiveVolumeUnavailable=true,Message="Fixture archive unavailable"};
+            report=(string)format.Invoke(window,new object[]{selected,failed,null});
+            Assert(report.Contains(selected.Path)&&report.Contains("Fixture archive unavailable")&&report.Contains(volumeId.ToString("D"))&&
+                report.Contains(english?"Backup integrity was not verified.":"Целостность копии не подтверждена.")&&
+                !report.Contains(english?"Verified at (UTC): ":"Проверено (UTC): "),"Unavailable archive report falsely claims successful verification or hides the observed failure.");
+            var corrupt=new StorageCleanupHistoryItem{State="BackupUnavailable",Path=selected.Path,BackupPath=selected.BackupPath,
+                ArchiveVolumeId=volumeId,Message="Fixture archive SHA-256 mismatch"};
+            report=(string)format.Invoke(window,new object[]{selected,corrupt,null});
+            Assert(report.Contains(selected.BackupPath)&&report.Contains("Fixture archive SHA-256 mismatch")&&
+                !report.Contains(english?"Verified at (UTC): ":"Проверено (UTC): "),"Corrupt archive report does not preserve the failure reason.");
+
+            var pending=new TaskCompletionSource<StorageCleanupHistoryItem>();
+            var cancellation=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupReleaseReviewPath",Private).SetValue(window,selected.BackupPath);
+            typeof(Shell).GetField("cleanupReleaseReviewRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("cleanupReleaseReviewCancellation",Private).SetValue(window,cancellation);
+            typeof(Shell).GetField("cleanupArchiveVerificationOnly",Private).SetValue(window,true);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Verifying retained backup…":"Проверка сохранённой копии…")),
+                "Ordinary backup verification is not visibly distinct from release review.");
+            var history=new StackPanel();Call("RenderCleanupHistorySession",history,new[]{selected});
+            Assert(!Descendants<Button>(history).Single(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")).IsEnabled,
+                "A pending backup verification permits a duplicate report request.");
+            Call("CompleteCleanupBackupVerification",pending.Task,cancellation,Field<int>("revision"),selected);
+            // Even contradictory release evidence in a fixture must remain an ordinary read-only report.
+            pending.SetResult(verified);Pump();panel=Field<StackPanel>("body");
+            Assert(Object.ReferenceEquals(Field<StorageCleanupHistoryItem>("cleanupBackupVerificationSelection"),selected)&&
+                Object.ReferenceEquals(Field<StorageCleanupHistoryItem>("cleanupBackupVerificationResult"),verified)&&
+                Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead")==null&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Backup verification result":"Результат проверки копии"))&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("2026-01-02 03:04:05")),
+                "Ordinary verification did not produce a transient read-only result.");
+            typeof(Shell).GetField("cleanupBackupVerificationSelection",Private).SetValue(window,null);
+            typeof(Shell).GetField("cleanupBackupVerificationResult",Private).SetValue(window,null);
+            typeof(Shell).GetField("cleanupBackupVerificationFailure",Private).SetValue(window,null);
+
+            var late=new TaskCompletionSource<StorageCleanupHistoryItem>();
+            var cancel=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupReleaseReviewPath",Private).SetValue(window,selected.BackupPath);
+            typeof(Shell).GetField("cleanupReleaseReviewRead",Private).SetValue(window,late.Task);
+            typeof(Shell).GetField("cleanupReleaseReviewCancellation",Private).SetValue(window,cancel);
+            typeof(Shell).GetField("cleanupArchiveVerificationOnly",Private).SetValue(window,true);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            Call("CompleteCleanupBackupVerification",late.Task,cancel,Field<int>("revision"),selected);
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel backup verification":"Отменить проверку архива"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(cancel.IsCancellationRequested,"Ordinary backup verification did not signal cancellation.");
+            late.SetResult(verified);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<StorageCleanupHistoryItem>("cleanupBackupVerificationSelection")==null&&
+                Field<StorageCleanupHistoryItem>("cleanupBackupVerificationResult")==null&&
+                Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead")==null&&
+                Field<CancellationTokenSource>("cleanupReleaseReviewCancellation")==null&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Backup verification cancelled.":"Проверка архива отменена."))&&
+                !Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Backup verification result":"Результат проверки копии")),
+                "Cancelled ordinary verification displayed a late verification result.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
         }
 
@@ -811,6 +900,7 @@ namespace Wsm.Tests
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
+                    CleanupBackupVerification(english);
                     StorageHealthSelection(english);
                     ServiceInventory(english);
                     RuntimeServiceSelection(english);

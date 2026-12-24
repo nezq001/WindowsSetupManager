@@ -33,6 +33,12 @@ Choose the current-user temporary files, DirectX shader cache and Explorer thumb
 
 The alternate-volume chooser and the read-only archive review can be canceled. Canceling volume discovery keeps the previous destination and preview. Canceling archive verification discards the result before showing the release confirmation. Cleanup can also stop while waiting for the transaction lock, leaving the original data and journal unchanged for a request that has yet to acquire the lock.
 
+## Verify a retained backup
+
+Choose **Verify backup** on an eligible history entry to read and check the retained archive without initiating recovery or release. The report identifies the original path, current recorded archive location, volume availability, verification time and result. It checks the recorded compressed SHA-256 when available and always checks the decompressed content against the original SHA-256. Legacy journals without a compressed hash explicitly report payload-only verification. Cancellation discards any late result.
+
+Actual restoration repeats archive, source and volume checks. For records with a compressed hash, it verifies that hash using the held archive handle before copying from the archive. The restored content and metadata are verified before committing the original path. A verification result is an observation at the time of the read.
+
 ## Separate backup volume
 
 The default storage location is selected initially. **Choose backup volume** lets you explicitly select a different ready fixed, local NTFS drive-letter volume. Winquora displays its exact private directory, volume identity and observed capacity. Changing the destination clears the previous preview and selection. The next scan checks the destination identity and shows available space on both volumes, the largest selected archive workspace and the 4 MiB local journal reserve.

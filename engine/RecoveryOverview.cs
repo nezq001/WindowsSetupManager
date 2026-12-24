@@ -399,8 +399,10 @@ namespace Wsm
                 state=RecoveryStatus.Unavailable;
                 detail=T("Не удалось определить статус восстановления.","Recovery status is unavailable.");
             }
-            return Item(state,true,Id(backup.Id),title,title,
+            var item=Item(state,true,Id(backup.Id),title,title,
                 ServiceTransition(Mode(backup.Original),Mode(backup.Original.WithMode(backup.Target)),Mode(entry.Configuration)),detail);
+            item.RecordedUtc=backup.CreatedUtc;
+            return item;
         }
         private static RecoveryOverviewItem ServiceRuntime(ServiceEntry entry)
         {
@@ -450,8 +452,10 @@ namespace Wsm
                 state=RecoveryStatus.Unavailable;
                 detail=T("Не удалось определить статус восстановления.","Recovery status is unavailable.");
             }
-            return Item(state,true,Id(backup.Id),title,title,
+            var item=Item(state,true,Id(backup.Id),title,title,
                 ServiceTransition(Runtime(backup.Original),Runtime(new ServiceRuntimeObservation{State=backup.Target}),Runtime(entry.RuntimeObservation)),detail);
+            item.RecordedUtc=backup.CreatedUtc;
+            return item;
         }
 
         private static RecoveryOverviewItem[] Storage(StorageCleanupHistoryItem[] entries,CancellationToken cancellation)

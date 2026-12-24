@@ -28,13 +28,50 @@ internal static class ServiceLab
         throw new InvalidOperationException("Accepted: "+message);
     }
 
+    private static int CrossProcessPhase(string name,string marker,string binary,string phase)
+    {
+        var entry=Fixture(name,marker,binary);
+        if(phase=="startup-apply"||phase=="runtime-apply"){
+            if(entry.Backup!=null||entry.RuntimeBackup!=null||entry.State!="Stopped"||entry.Configuration.Mode!=ServiceStartupMode.Manual)
+                throw new InvalidOperationException("Cross-process fixture did not have its expected original state.");
+            if(phase=="startup-apply"){
+                ServiceManager.Apply(entry.Configuration,ServiceStartupMode.Disabled,true);
+                entry=Fixture(name,marker,binary);
+                Check(entry.Configuration.Mode==ServiceStartupMode.Disabled&&entry.BackupStatus=="Changed"&&entry.Backup.CreatedUtcTicks.HasValue,
+                    "startup change and timestamp retained when the applying process exits");
+            }else{
+                ServiceRuntimeManager.Apply(entry.Configuration,entry.RuntimeObservation,ServiceRuntimeState.Running,true);
+                entry=Fixture(name,marker,binary);
+                Check(entry.State=="Running"&&entry.RuntimeBackupStatus=="Changed"&&entry.RuntimeBackup.CreatedUtcTicks.HasValue,
+                    "runtime change and timestamp retained when the applying process exits");
+            }
+            return 0;
+        }
+        if(phase=="startup-restore"){
+            Check(entry.State=="Stopped"&&entry.Configuration.Mode==ServiceStartupMode.Disabled&&entry.Backup!=null&&
+                entry.BackupStatus=="Changed"&&entry.Backup.CreatedUtc.HasValue&&entry.RuntimeBackup==null,
+                "fresh process observes durable verified startup journal and exact creation time");
+            ServiceManager.Restore(entry.Backup,entry.Configuration,ServiceRestoreIntent.ReverseVerifiedTarget,true);
+        }else if(phase=="runtime-restore"){
+            Check(entry.State=="Running"&&entry.Configuration.Mode==ServiceStartupMode.Manual&&entry.RuntimeBackup!=null&&
+                entry.RuntimeBackupStatus=="Changed"&&entry.RuntimeBackup.CreatedUtc.HasValue&&entry.Backup==null,
+                "fresh process observes durable verified runtime journal and exact creation time");
+            ServiceRuntimeManager.Restore(entry.RuntimeBackup,entry.Configuration,entry.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);
+        }else return 2;
+        entry=Fixture(name,marker,binary);
+        Check(entry.State=="Stopped"&&entry.Configuration.Mode==ServiceStartupMode.Manual&&entry.Backup==null&&entry.RuntimeBackup==null,
+            "fresh process restores original service state and finalizes the saved journal");
+        return 0;
+    }
+
     public static int Main(string[] args)
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            args.Length!=3 || !args[1].StartsWith("Winquora CI fixture ",StringComparison.Ordinal) || !ServiceManager.Administrator)
+            (args.Length!=3&&args.Length!=4) || !args[1].StartsWith("Winquora CI fixture ",StringComparison.Ordinal) || !ServiceManager.Administrator)
             return 2;
         string name=args[0],marker=args[1],binary="\""+args[2]+"\" "+name;
+        if(args.Length==4)return CrossProcessPhase(name,marker,binary,args[3]);
         var initial=Fixture(name,marker,binary);
         if(initial.Backup!=null || initial.RuntimeBackup!=null || initial.State!="Stopped" ||
             initial.Configuration.Mode!=ServiceStartupMode.Manual)
@@ -46,6 +83,9 @@ internal static class ServiceLab
             Check(changed.Configuration.Mode==ServiceStartupMode.Disabled,"native startup change readback");
             Check(changed.Backup!=null&&changed.Backup.Version==2&&changed.Backup.VerifiedTarget&&
                 changed.Backup.Original.Mode==ServiceStartupMode.Manual&&changed.BackupStatus=="Changed","durable original configuration and verified target");
+            Check(changed.Backup.CreatedUtcTicks.HasValue&&changed.Backup.CreatedUtc.HasValue&&
+                changed.Backup.CreatedUtc.Value.Kind==DateTimeKind.Utc&&changed.Backup.CreatedUtc.Value.Ticks==changed.Backup.CreatedUtcTicks.Value,
+                "startup journal retains exact UTC creation ticks");
             ServiceManager.Restore(changed.Backup,changed.Configuration,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var restored=Fixture(name,marker,binary);
             Check(restored.Configuration.Mode==ServiceStartupMode.Manual&&restored.Backup==null,"original startup type restored and journal finalized");
@@ -67,6 +107,9 @@ internal static class ServiceLab
                 started.RuntimeBackup.Original.State==ServiceRuntimeState.Stopped&&started.RuntimeBackup.VerifiedTarget!=null&&
                 started.RuntimeBackup.VerifiedTarget.ProcessId!=0&&started.RuntimeBackup.VerifiedTarget.ProcessCreationFileTime>0,
                 "native StartServiceW, running observation and durable runtime backup");
+            Check(started.RuntimeBackup.CreatedUtcTicks.HasValue&&started.RuntimeBackup.CreatedUtc.HasValue&&
+                started.RuntimeBackup.CreatedUtc.Value.Kind==DateTimeKind.Utc&&started.RuntimeBackup.CreatedUtc.Value.Ticks==started.RuntimeBackup.CreatedUtcTicks.Value,
+                "runtime journal retains exact UTC creation ticks");
             Reject(()=>ServiceManager.Apply(started.Configuration,ServiceStartupMode.Automatic,true),"runtime backup blocks native startup-mode changes");
             Check(Fixture(name,marker,binary).Configuration.Mode==ServiceStartupMode.Manual,"runtime interlock preserves startup mode");
             ServiceRuntimeManager.Restore(started.RuntimeBackup,started.Configuration,started.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);

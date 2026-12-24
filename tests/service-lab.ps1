@@ -24,6 +24,10 @@ $binary = '"' + $fixtureApp + '" ' + $name
 $created = New-Service -Name $name -DisplayName $marker -BinaryPathName $binary -StartupType Manual
 $created.Dispose()
 try {
+    foreach ($phase in @('startup-apply','startup-restore','runtime-apply','runtime-restore')) {
+        & $runner $name $marker $fixtureApp $phase
+        if ($LASTEXITCODE -ne 0) { throw "Cross-process native service fixture phase $phase failed with exit code $LASTEXITCODE" }
+    }
     & $runner $name $marker $fixtureApp
     if ($LASTEXITCODE -ne 0) { throw "Native service fixture test failed with exit code $LASTEXITCODE" }
 } finally {

@@ -107,3 +107,7 @@ The first cross-version maintenance matrix [51471254343](https://github.com/nezq
 ## Alpha.18 in development
 
 Adding explicit read-only selected-backup integrity verification, raw compressed archive SHA-256 enforcement during restore when recorded, exact held archive identity and metadata checks, and creation timestamps for new service recovery journals. Legacy records remain supported.
+
+Alpha.17 repeated regression passed 20 consecutive suites (15,180 explicit PASS lines, no skipped fixtures). The corrected compatibility matrix passed both Windows Server 2022 and 2025 jobs, including the 2022 build-host 7-Zip fallback with pinned hashes, real replacement-VHD recovery on both versions, portable package startup and 2025 installer acceptance. [Stress](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471860888) · [Matrix](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471856084).
+
+Alpha.18 versioned local build and packaging passed with 817 explicit PASS lines (138 storage cleanup, 242 service checks), all 17 bilingual UI pages, 12 read-only reports and compiled hosted lab extensions. The prerelease gate adds the real archive verification/header tamper test and startup/runtime recovery across separate processes. Owner-system mutation paths remain confined to disposable hosted runners.

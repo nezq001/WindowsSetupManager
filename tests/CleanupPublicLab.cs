@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -89,6 +90,42 @@ internal static class CleanupPublicLab
         }
     }
 
+    private static void VerifyRetainedFixture(StorageCleanupHistoryItem history,string originalPath)
+    {
+        string journal=Path.Combine(StorageCleanup.BackupDirectory,history.ItemId+".json");
+        byte[] archiveBytes=File.ReadAllBytes(history.BackupPath),journalBytes=File.ReadAllBytes(journal);
+        var records=Directory.GetFiles(StorageCleanup.BackupDirectory,history.ItemId+".*").Select(Path.GetFileName).OrderBy(name=>name).ToArray();
+        var verified=StorageCleanup.VerifyBackup(history,CancellationToken.None);
+        Check(verified.ArchiveVerified&&verified.RawArchiveHashVerified&&verified.VerifiedUtc.HasValue&&
+            verified.VerifiedUtc.Value.Kind==DateTimeKind.Utc&&!File.Exists(originalPath)&&
+            File.ReadAllBytes(history.BackupPath).SequenceEqual(archiveBytes)&&File.ReadAllBytes(journal).SequenceEqual(journalBytes)&&
+            Directory.GetFiles(StorageCleanup.BackupDirectory,history.ItemId+".*").Select(Path.GetFileName).OrderBy(name=>name).SequenceEqual(records),
+            "explicit retained archive verification confirms both hashes and leaves source, archive and journal unchanged");
+    }
+
+    private static void RawHashFixture(StorageCleanupHistoryItem history,string originalPath,byte[] expected)
+    {
+        byte[] exactArchive=File.ReadAllBytes(history.BackupPath);
+        byte[] changed=(byte[])exactArchive.Clone();
+        // A gzip MTIME header change leaves the original payload and compressed length intact.
+        if(changed.Length<10||changed[0]!=0x1f||changed[1]!=0x8b)throw new InvalidOperationException("Unexpected synthetic gzip header.");
+        changed[4]^=1;
+        try{
+            File.WriteAllBytes(history.BackupPath,changed);
+            using(var archive=new FileStream(history.BackupPath,FileMode.Open,FileAccess.Read))
+            using(var gzip=new GZipStream(archive,CompressionMode.Decompress))
+            using(var data=new MemoryStream()){
+                gzip.CopyTo(data);
+                Check(data.ToArray().SequenceEqual(expected),"altered compressed fixture still has an exact original payload");
+            }
+            var checkedArchive=StorageCleanup.VerifyBackup(history,CancellationToken.None);
+            var attemptedRestore=StorageCleanup.Restore(history);
+            Check(!checkedArchive.ArchiveVerified&&attemptedRestore.State!="Restored"&&!File.Exists(originalPath)&&
+                File.ReadAllBytes(history.BackupPath).SequenceEqual(changed),
+                "stored raw hash blocks verification and restoration of same-length altered gzip header");
+        }finally{File.WriteAllBytes(history.BackupPath,exactArchive);}
+    }
+
     private static int SeparateVolumeFixture(string local,Guid id,string phase,string expectedRoot)
     {
         string folder=Path.Combine(local,"Temp","winquora-external-fixture-"+id.ToString("N"));
@@ -147,6 +184,7 @@ internal static class CleanupPublicLab
             Check(history.ArchiveVolumeId==destination.VolumeId&&history.ArchiveVolumeSerial==destination.SerialNumber&&
                 !history.ArchiveVolumeUnavailable&&history.CanRestore&&history.BackupPath.StartsWith(destination.BackupDirectory+"\\",StringComparison.OrdinalIgnoreCase),
                 "separate-volume journal binds archive to native volume identity");
+            VerifyRetainedFixture(history,file);
             // Retain exact synthetic backup bytes for a decoy on the unrelated replacement volume.
             File.Copy(history.BackupPath,decoyTemplate,false);
             return 0;
@@ -159,6 +197,9 @@ internal static class CleanupPublicLab
                 "detached separate volume retains unavailable journal and blocks mutations");
             Check(StorageCleanup.Restore(recorded).State=="BackupUnavailable"&&!File.Exists(file),
                 "public restoration does not fall back to another archive location");
+            var unavailableVerify=StorageCleanup.VerifyBackup(recorded,CancellationToken.None);
+            Check(!unavailableVerify.ArchiveVerified&&unavailableVerify.ArchiveVolumeUnavailable&&!File.Exists(file),
+                "read-only verification refuses a detached archive volume");
             return 0;
         }
         if(phase=="replaced"){
@@ -176,6 +217,7 @@ internal static class CleanupPublicLab
                 var unavailable=StorageCleanup.History().Single(i=>i.ItemId==recorded.ItemId);
                 Check(unavailable.ArchiveVolumeUnavailable&&unavailable.State=="BackupUnavailable"&&!unavailable.CanRestore&&
                     unavailable.BackupPath==null&&StorageCleanup.Restore(unavailable).State=="BackupUnavailable"&&
+                    !StorageCleanup.VerifyBackup(unavailable,CancellationToken.None).ArchiveVerified&&
                     !File.Exists(file)&&File.ReadAllBytes(decoy).SequenceEqual(exactArchive),
                     "lookalike archive on a different volume at the original drive letter ignored");
             }finally{
@@ -188,6 +230,7 @@ internal static class CleanupPublicLab
         if(phase!="restore")return 2;
         Check(!recorded.ArchiveVolumeUnavailable&&recorded.CanRestore&&recorded.BackupPath.StartsWith(expectedRoot,StringComparison.OrdinalIgnoreCase)&&
             File.Exists(recorded.BackupPath),"reattached volume resolves verified archive at changed drive letter");
+        VerifyRetainedFixture(recorded,file);
         Check(StorageCleanup.Restore(recorded).State=="Restored"&&File.ReadAllBytes(file).SequenceEqual(expected),
             "separate-volume native restoration returns exact original bytes");
         var candidate=StorageCleanup.History().Single(i=>i.ItemId==recorded.ItemId);
@@ -246,6 +289,9 @@ internal static class CleanupPublicLab
             var removed=result.Items.Single();
             Check(removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath),"selected file removed only with a retained verified archive");
             var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
+            VerifyRetainedFixture(history,file);
+            RawHashFixture(history,file,expected);
+            VerifyRetainedFixture(StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId),file);
             var restored=StorageCleanup.Restore(history);
             Check(restored.State=="Restored"&&File.ReadAllBytes(file).SequenceEqual(expected),"public restoration returned original file content");
             var candidate=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);

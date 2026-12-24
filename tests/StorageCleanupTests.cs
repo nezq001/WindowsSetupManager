@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -81,6 +82,21 @@ internal static class StorageCleanupTests
             return read;
         }
     }
+    private sealed class CancellingArchiveStream : FileStream
+    {
+        private readonly CancellationTokenSource cancel;
+        private readonly int cancelRead;
+        internal int Reads;
+        internal CancellingArchiveStream(SafeFileHandle handle, CancellationTokenSource cancel, int cancelRead)
+            : base(handle, FileAccess.Read)
+        { this.cancel = cancel; this.cancelRead = cancelRead; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, count);
+            if (++Reads == cancelRead) cancel.Cancel();
+            return read;
+        }
+    }
     private static bool Cancelled(Action action)
     {
         try { action(); return false; }
@@ -88,8 +104,126 @@ internal static class StorageCleanupTests
     }
     private static bool NoRecoveryActions(StorageCleanupHistoryItem item)
     {
-        return !item.CanRestore && !item.CanReviewRelease && !item.CanReleaseBackup && item.Review == null &&
+        return !item.CanRestore && !item.CanReviewRelease && !item.CanReleaseBackup && !item.CanVerifyBackup && item.Review == null &&
             item.ArchiveReleasedBytes == 0;
+    }
+    private static void TestArchiveVerification(string scope, string backupDirectory)
+    {
+        string source = Path.Combine(scope, "Temp", "verification-fixture-" + Guid.NewGuid().ToString("N") + ".bin");
+        byte[] expected = Enumerable.Repeat((byte)'v', 16384).ToArray();
+        File.WriteAllBytes(source, expected);
+        Age(source);
+        var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
+        var removed = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == source),
+            CancellationToken.None).Items.Single();
+        Check(removed.State == "Removed" && !File.Exists(source), "verification fixture archive created through normal cleanup");
+        var history = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(history.CanVerifyBackup && !history.ArchiveVerified && !history.RawArchiveHashVerified && !history.VerifiedUtc.HasValue,
+            "history offers verification without inventing prior hash evidence");
+        string journalPath = Path.Combine(backupDirectory, history.ItemId + ".json");
+        byte[] archiveBytes = File.ReadAllBytes(history.BackupPath), journalBytes = File.ReadAllBytes(journalPath);
+        var before = Directory.GetFiles(backupDirectory).OrderBy(p => p).Select(path =>
+            new { Path = path, Bytes = File.ReadAllBytes(path) }).ToArray();
+        var verified = StorageCleanup.VerifyBackup(scope, history, CancellationToken.None);
+        Check(verified.State == "Removed" && verified.ArchiveVerified && verified.RawArchiveHashVerified && verified.VerifiedUtc.HasValue &&
+            verified.VerifiedUtc.Value.Kind == DateTimeKind.Utc && !verified.CanReleaseBackup && verified.Review == null && !File.Exists(source),
+            "explicit archive verification checks raw and payload hashes without release evidence");
+        var serializer = new JavaScriptSerializer();
+        string transient = serializer.Serialize(verified);
+        Check(!transient.Contains("\"CanVerifyBackup\"") && !transient.Contains("\"ArchiveVerified\"") &&
+            !transient.Contains("\"RawArchiveHashVerified\"") && !transient.Contains("\"VerifiedUtc\""),
+            "verification flags and time never serialize into journal data");
+        using (var cancel = new CancellationTokenSource())
+        {
+            cancel.Cancel();
+            Check(Cancelled(() => StorageCleanup.VerifyBackup(scope, history, cancel.Token)), "pre-cancelled verification returns no evidence");
+        }
+        CancelWhileProcessLockHeld(token => Cancelled(() => StorageCleanup.VerifyBackup(scope, history, token)),
+            "archive verification cancellation interrupts process-lock wait");
+        foreach (int cancelRead in new[] { 1, 3 })
+        {
+            using (var cancel = new CancellationTokenSource())
+            using (var handle = CreateFile(history.BackupPath, 0x80000000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero))
+            using (var stream = new CancellingArchiveStream(handle, cancel, cancelRead))
+            {
+                string hash;
+                Check(Cancelled(() => StorageCleanup.VerifyArchive(history, handle, stream, out hash, cancel.Token)) &&
+                    stream.Reads == cancelRead, cancelRead == 1 ? "raw archive hash cancellation returns no evidence" :
+                    "decompressed payload hash cancellation returns no evidence");
+            }
+        }
+        Check(Directory.GetFiles(backupDirectory).OrderBy(p => p).SequenceEqual(before.Select(p => p.Path)) &&
+            before.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)) && !File.Exists(source),
+            "successful and cancelled verification leave original and every backup artifact untouched");
+
+        File.WriteAllText(source, "fixture conflict");
+        var conflict = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
+        var verifiedConflict = StorageCleanup.VerifyBackup(scope, conflict, CancellationToken.None);
+        Check(conflict.State == "Conflict" && conflict.CanVerifyBackup && verifiedConflict.State == "Conflict" &&
+            verifiedConflict.ArchiveVerified && File.ReadAllText(source) == "fixture conflict",
+            "valid archive verification preserves an original-file conflict without overwrite");
+        File.Delete(source);
+        var headerTampered = (byte[])archiveBytes.Clone();
+        headerTampered[4] ^= 1; // gzip MTIME field, outside the compressed payload.
+        using (var compressed = new MemoryStream(headerTampered))
+        using (var gzip = new GZipStream(compressed, CompressionMode.Decompress))
+        using (var output = new MemoryStream())
+        {
+            gzip.CopyTo(output);
+            Check(headerTampered.Length == archiveBytes.Length && !headerTampered.SequenceEqual(archiveBytes) &&
+                output.ToArray().SequenceEqual(expected), "same-length gzip header change leaves decompressed payload unchanged");
+        }
+        File.WriteAllBytes(history.BackupPath, headerTampered);
+        var corrupted = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
+        var failed = StorageCleanup.VerifyBackup(scope, corrupted, CancellationToken.None);
+        Check(corrupted.CanVerifyBackup && failed.State == "BackupUnavailable" && !failed.ArchiveVerified &&
+            !failed.VerifiedUtc.HasValue && failed.Message.Contains("Compressed backup hash changed") &&
+            NoRecoveryActions(failed) && File.ReadAllBytes(history.BackupPath).SequenceEqual(headerTampered),
+            "same-length gzip header tampering fails explicit raw hash verification");
+        var refusedRestore = StorageCleanup.Restore(scope, corrupted);
+        Check(refusedRestore.State == "Conflict" && refusedRestore.Message.Contains("Compressed backup hash changed") &&
+            !File.Exists(source) && File.ReadAllBytes(journalPath).SequenceEqual(journalBytes) &&
+            File.ReadAllBytes(history.BackupPath).SequenceEqual(headerTampered),
+            "actual restoration refuses same-length changed compressed archive even with identical payload");
+
+        File.WriteAllText(journalPath, "{unreadable fixture journal");
+        var unavailable = StorageCleanup.VerifyBackup(scope, corrupted, CancellationToken.None);
+        Check(unavailable.State == "Uncertain" && !unavailable.ArchiveVerified && NoRecoveryActions(unavailable) &&
+            unavailable.Path == journalPath && unavailable.BackupPath == history.BackupPath,
+            "journal unreadable after review returns safe unavailable record");
+        File.WriteAllBytes(journalPath, journalBytes);
+        var legacy = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(journalPath));
+        legacy.Remove("BackupHash");
+        // A hand-edited journal must not be able to supply verification evidence.
+        legacy["CanVerifyBackup"] = true;
+        legacy["ArchiveVerified"] = true;
+        legacy["RawArchiveHashVerified"] = true;
+        legacy["VerifiedUtc"] = DateTime.UtcNow;
+        File.WriteAllText(journalPath, serializer.Serialize(legacy));
+        try
+        {
+            StorageCleanup.VerifyBackup(scope, corrupted, CancellationToken.None);
+            throw new InvalidOperationException("Stale backup verification accepted.");
+        }
+        catch (InvalidOperationException e)
+        {
+            Check(e.Message.Contains("reviewed cleanup backup"), "verification rejects stale journal identity");
+        }
+        var legacyHistory = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
+        Check(legacyHistory.BackupHash == null && legacyHistory.CanVerifyBackup && !legacyHistory.ArchiveVerified &&
+            !legacyHistory.RawArchiveHashVerified && !legacyHistory.VerifiedUtc.HasValue,
+            "legacy journal is compatible and persisted verification flags are ignored");
+        var legacyVerified = StorageCleanup.VerifyBackup(scope, legacyHistory, CancellationToken.None);
+        Check(legacyVerified.ArchiveVerified && !legacyVerified.RawArchiveHashVerified && legacyVerified.VerifiedUtc.HasValue,
+            "legacy archive without stored raw hash verifies exact decompressed payload only");
+        var legacyRestored = StorageCleanup.Restore(scope, legacyHistory);
+        Check(legacyRestored.State == "Restored" && File.ReadAllBytes(source).SequenceEqual(expected) &&
+            File.GetLastWriteTimeUtc(source).ToFileTimeUtc() == history.Identity.Modified,
+            "legacy archive restores exact original with payload hash and original metadata");
+        var retained = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
+        Check(retained.State == "Restored" && retained.CanVerifyBackup &&
+            StorageCleanup.VerifyBackup(scope, retained, CancellationToken.None).ArchiveVerified &&
+            File.ReadAllBytes(source).SequenceEqual(expected), "retained finalized backup remains independently verifiable");
     }
     private static void TestHistoryCancellation(string scope, string backupDirectory)
     {
@@ -368,6 +502,10 @@ internal static class StorageCleanupTests
                 i.BackupPath == null && NoRecoveryActions(i)), "disconnected destination reports unavailable without fallback");
             Check(StorageCleanup.Restore(scope, result.Items.Single(i => i.Path == random), access).State == "BackupUnavailable" &&
                 !File.Exists(random), "reviewed restore refuses disconnected destination without mutation");
+            var offlineVerified = StorageCleanup.VerifyBackup(scope, result.Items.Single(i => i.Path == random), access, CancellationToken.None);
+            Check(offlineVerified.State == "BackupUnavailable" && offlineVerified.ArchiveVolumeUnavailable &&
+                !offlineVerified.ArchiveVerified && NoRecoveryActions(offlineVerified) && !File.Exists(random),
+                "offline verification never falls back to local archive or returns evidence");
             connected = true;
             mappedSerial = serial + 1;
             Check(StorageCleanup.History(scope, CancellationToken.None, access).Where(i => result.Items.Any(r => r.ItemId == i.ItemId))
@@ -391,6 +529,22 @@ internal static class StorageCleanupTests
             }
             finally { Directory.Move(temporarilyMissing, mockRoot(secondRoot)); }
             var randomHistory = reconnected.Single(i => i.Path == random);
+            var externalVerified = StorageCleanup.VerifyBackup(scope, randomHistory, access, CancellationToken.None);
+            Check(externalVerified.ArchiveVerified && externalVerified.RawArchiveHashVerified && externalVerified.BackupPath == randomHistory.BackupPath &&
+                !File.Exists(random), "reconnected exact external archive independently verifies at new drive mapping");
+            using (var cancel = new CancellationTokenSource())
+            {
+                access.ReadVolume = root =>
+                {
+                    var volume = read(root);
+                    cancel.Cancel();
+                    return volume;
+                };
+                Check(Cancelled(() => StorageCleanup.VerifyBackup(scope, randomHistory, access, cancel.Token)) &&
+                    File.Exists(randomHistory.BackupPath) && !File.Exists(random),
+                    "external verification cancellation during volume discovery returns no evidence");
+            }
+            access.ReadVolume = read;
             var restored = StorageCleanup.Restore(scope, randomHistory, access);
             Check(restored.State == "Restored" && File.ReadAllBytes(random).SequenceEqual(randomBytes), "external incompressible original restored exactly");
             connected = false;
@@ -832,6 +986,7 @@ internal static class StorageCleanupTests
             Check(orphanRow.State == "Uncertain" && orphanRow.ArchivePresent && orphanRow.Path == orphan &&
                 NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
             TestHistoryCancellation(scope, historyRoot);
+            TestArchiveVerification(scope, historyRoot);
             TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {

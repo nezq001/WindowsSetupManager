@@ -53,6 +53,11 @@ namespace Wsm
         {
             return names==null?T("Недоступно","Unavailable"):names.Length==0?T("Нет","None"):String.Join(", ",names);
         }
+        private string ServiceBackupCreationTime(DateTime? utc)
+        {
+            return T("Создано (местное время): ","Created (local time): ")+
+                (utc.HasValue?utc.Value.ToLocalTime().ToString("G"):T("Время недоступно (старый журнал)","Time unavailable (legacy journal)"));
+        }
         private string ServiceDisableImpact(string name)
         {
             switch(name.ToUpperInvariant()){
@@ -218,6 +223,7 @@ namespace Wsm
                 var backup=entry.Backup;
                 string state=entry.BackupStatus;
                 panel.Children.Add(Txt(T("Сохранённый исходный тип запуска: ","Saved original startup mode: ")+ServiceMode(backup.Original),13,Fg,true));
+                panel.Children.Add(Txt(ServiceBackupCreationTime(backup.CreatedUtc),13,Muted,false));
                 panel.Children.Add(Txt(state=="Conflict"?T("Конфликт: настройки отличаются от резервной копии. Откат заблокирован.","Conflict: configuration differs from the backup. Rollback is blocked."):
                     state=="Original"?T("Исходная конфигурация уже присутствует. Можно завершить восстановление.","Original configuration is already present. Recovery can be finalized."):
                     state=="Unverified"?(backup.RestorePending?
@@ -300,6 +306,7 @@ namespace Wsm
                 var backup=entry.RuntimeBackup;
                 string state=entry.RuntimeBackupStatus;
                 panel.Children.Add(Txt(T("Исходное состояние: ","Saved original state: ")+ServiceState(backup.Original.State.ToString()),13,Fg,true));
+                panel.Children.Add(Txt(ServiceBackupCreationTime(backup.CreatedUtc),13,Muted,false));
                 string message=state=="Original"?T("Исходное состояние уже присутствует. Восстановление можно завершить.","Original state is already present. Recovery can be finalized."):
                     state=="Pending"?T("Служба переходит в другое состояние. Обновите список после завершения перехода.","Service state is changing. Refresh the list after the transition."):
                     state=="Unverified"?(backup.RestorePending?

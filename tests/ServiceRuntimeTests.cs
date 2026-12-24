@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Web.Script.Serialization;
 using Wsm;
 
 internal static class ServiceRuntimeTests
@@ -112,6 +114,7 @@ internal static class ServiceRuntimeTests
     {
         try{action();}
         catch(InvalidOperationException){Console.WriteLine("PASS service runtime: "+name);return;}
+        catch(InvalidDataException){Console.WriteLine("PASS service runtime: "+name);return;}
         catch(IOException){Console.WriteLine("PASS service runtime: "+name);return;}
         catch(TimeoutException){Console.WriteLine("PASS service runtime: "+name);return;}
         throw new InvalidOperationException("Accepted: "+name);
@@ -241,6 +244,8 @@ internal static class ServiceRuntimeTests
         Apply(backend,store,stopped,ServiceRuntimeState.Running);
         Check(Status(backend,store)=="Changed"&&store.Record.Version==2&&store.Record.Original.State==ServiceRuntimeState.Stopped&&
             store.Record.VerifiedTarget.MatchesPreview(service.Observation),"start verified and process observation recorded");
+        Check(store.Record.CreatedUtcTicks.HasValue&&store.Record.CreatedUtc.HasValue&&store.Record.CreatedUtc.Value.Kind==DateTimeKind.Utc&&
+            store.Record.CreatedUtc.Value.Ticks==store.Record.CreatedUtcTicks.Value,"new runtime transaction records exact UTC creation ticks");
         Reject(()=>Apply(backend,store,service.Observation,ServiceRuntimeState.Stopped),"existing runtime backup blocks another change");
         var verified=service.Observation;
         service.Observation=Running(300);
@@ -477,6 +482,8 @@ internal static class ServiceRuntimeTests
         store.AfterBeginRestore=null;
         Check(store.Record==null&&service.Observation.State==ServiceRuntimeState.Stopped,"legacy verified runtime backup can be restored");
 
+        TimestampFixtures(backend,store,original);
+
         // Native read-only SCM probe. No runtime control rights are requested.
         using(var native=new NativeServiceBackend().OpenRuntime("EventLog",false)){
             var observed=native.Observe();
@@ -488,5 +495,61 @@ internal static class ServiceRuntimeTests
             catch(OperationCanceledException){Check(true,"pre-canceled inventory exits before reading");return;}
         }
         throw new InvalidOperationException("Canceled service inventory unexpectedly completed.");
+    }
+
+    private static void TimestampFixtures(Backend backend,Store store,ServiceSnapshot original)
+    {
+        var json=new JavaScriptSerializer();
+        long exact=new DateTime(2026,2,3,14,25,40,DateTimeKind.Utc).Ticks+7654321;
+        var stopped=Stopped();
+        var running=Running(980);
+        var record=new ServiceRuntimeBackup{Version=2,Id=Guid.NewGuid().ToString("N"),CreatedUtcTicks=exact,
+            Configuration=original,Original=stopped,Target=ServiceRuntimeState.Running};
+        string encoded=json.Serialize(record);
+        var decoded=json.Deserialize<ServiceRuntimeBackup>(encoded);
+        Check(encoded.Contains("\"CreatedUtcTicks\":"+exact.ToString(CultureInfo.InvariantCulture))&&
+            !encoded.Contains("\"CreatedUtc\":")&&record.Matches(decoded)&&decoded.CreatedUtc.Value.Ticks==exact&&
+            decoded.CreatedUtc.Value.Kind==DateTimeKind.Utc,"runtime creation ticks survive exact numeric JSON serialization");
+        var verified=decoded.WithVerifiedTarget(running);
+        var pending=verified.WithRestorePending();
+        Check(verified.CreatedUtcTicks==exact&&pending.CreatedUtcTicks==exact&&
+            pending.Matches(json.Deserialize<ServiceRuntimeBackup>(json.Serialize(pending))),
+            "runtime verified observation and reverse marker preserve creation ticks exactly");
+        var changed=json.Deserialize<ServiceRuntimeBackup>(json.Serialize(verified));
+        changed.CreatedUtcTicks=exact+1;
+        Check(!verified.Matches(changed),"runtime journal identity detects a one-tick metadata change");
+
+        foreach(int version in new[]{1,2}){
+            var legacy=json.Deserialize<ServiceRuntimeBackup>(json.Serialize(new{
+                Version=version,Id=Guid.NewGuid().ToString("N"),Configuration=original,Original=stopped,
+                Target=ServiceRuntimeState.Running,VerifiedTarget=running
+            }));
+            Check(!legacy.CreatedUtcTicks.HasValue&&!legacy.CreatedUtc.HasValue,
+                "serialized legacy runtime record retains unavailable creation time");
+            store.Record=legacy;backend.Target.Observation=running;
+            store.AfterBeginRestore=()=>Check(store.Record.Version==2&&store.Record.RestorePending&&
+                !store.Record.CreatedUtcTicks.HasValue&&!store.Record.CreatedUtc.HasValue,
+                "legacy runtime reverse marker preserves unknown creation time");
+            Restore(backend,store);store.AfterBeginRestore=null;
+            Check(store.Record==null&&backend.Target.Observation.State==ServiceRuntimeState.Stopped,
+                "legacy verified runtime record remains restorable");
+        }
+        foreach(long invalid in new[]{-1L,DateTime.MaxValue.Ticks+1}){
+            var malformed=json.Deserialize<ServiceRuntimeBackup>(json.Serialize(verified));
+            malformed.CreatedUtcTicks=invalid;store.Record=malformed;backend.Target.Observation=stopped;
+            int previous=backend.Target.Transitions;
+            Reject(()=>Restore(backend,store),"out-of-range runtime creation ticks rejected");
+            Check(!malformed.CreatedUtc.HasValue&&store.Record==malformed&&backend.Target.Transitions==previous,
+                "invalid runtime timestamp is unavailable and blocks journal mutation");
+        }
+        store.Record=verified;backend.Target.Observation=running;
+        int before=backend.Target.Transitions;
+        Reject(()=>ServiceRuntimeManager.RestoreCore(backend,store,NoStartup,changed,original,running,
+            ServiceRestoreIntent.ReverseVerifiedTarget,TimeSpan.Zero),"changed runtime timestamp in preview blocks inverse control");
+        Check(backend.Target.Transitions==before&&store.Record==verified,"timestamp mismatch leaves runtime control and journal untouched");
+        backend.Target.Observation=stopped;Restore(backend,store);
+        Check(ServiceManager.CreationUtc(DateTime.MinValue.Ticks).Value.Ticks==DateTime.MinValue.Ticks&&
+            ServiceManager.CreationUtc(DateTime.MaxValue.Ticks).Value.Ticks==DateTime.MaxValue.Ticks&&
+            !ServiceManager.CreationUtc(null).HasValue,"timestamp accessor accepts exact DateTime range and preserves missing values");
     }
 }

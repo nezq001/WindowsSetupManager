@@ -101,6 +101,10 @@ namespace Wsm
         public bool CanRestore { get; set; }
         public bool CanReviewRelease { get; set; }
         public bool CanReleaseBackup { get; set; }
+        [ScriptIgnore] public bool CanVerifyBackup { get; internal set; }
+        [ScriptIgnore] public bool ArchiveVerified { get; internal set; }
+        [ScriptIgnore] public bool RawArchiveHashVerified { get; internal set; }
+        [ScriptIgnore] public DateTime? VerifiedUtc { get; internal set; }
         public bool ArchivePresent { get; set; }
         public long ArchiveReleasedBytes { get; set; }
         public long FreeBytesBefore { get; set; }
@@ -222,6 +226,10 @@ namespace Wsm
         { RequireNormalUser(); return ReviewRestoredBackup(LocalDirectory, reviewed); }
         public static StorageCleanupHistoryItem ReviewRestoredBackup(StorageCleanupHistoryItem reviewed, CancellationToken cancel)
         { cancel.ThrowIfCancellationRequested(); RequireNormalUser(); return ReviewRestoredBackup(LocalDirectory, reviewed, LocalAccess, cancel); }
+        public static StorageCleanupHistoryItem VerifyBackup(StorageCleanupHistoryItem reviewed)
+        { return VerifyBackup(reviewed, CancellationToken.None); }
+        public static StorageCleanupHistoryItem VerifyBackup(StorageCleanupHistoryItem reviewed, CancellationToken cancel)
+        { return VerifyBackup(LocalDirectory, reviewed, LocalAccess, cancel); }
 
         internal static string[] AllCategories() { return new[] { "Temp", "Shader", "Thumbnail" }; }
         private static string[] ValidateCategories(IEnumerable<string> categories)
@@ -858,27 +866,8 @@ namespace Wsm
                             }
                             catch (Exception e)
                             {
-                                if (!Expected(e) && !(e is FormatException) && !(e is OverflowException) && !(e is InvalidCastException)) throw;
-                                cancel.ThrowIfCancellationRequested();
-                                // A local external preparation can locate an
-                                // archive even when the later ready journal is corrupt.
-                                string preparationPath = Path.Combine(root, id + ".prepare");
-                                StorageCleanupHistoryItem unavailable = null;
-                                try
-                                {
-                                    if (PathPresent(preparationPath))
-                                    {
-                                        unavailable = PreparationHistory(scope, id, preparationPath, access, () => volumes.Value);
-                                        unavailable.Path = path;
-                                        unavailable.Message = "Completed journal is unreadable. External preparation identifies only the archive location.";
-                                    }
-                                }
-                                catch (Exception preparationError)
-                                {
-                                    if (!Expected(preparationError) && !(preparationError is FormatException) &&
-                                        !(preparationError is OverflowException) && !(preparationError is InvalidCastException)) throw;
-                                }
-                                items.Add(unavailable ?? UnavailableHistoryItem(scope, id, path));
+                                if (!JournalReadFailure(e)) throw;
+                                items.Add(UnreadableJournalHistory(scope, id, path, access, () => volumes.Value, cancel));
                             }
                         }
                         cancel.ThrowIfCancellationRequested();
@@ -891,7 +880,7 @@ namespace Wsm
                             try { items.Add(PreparationHistory(scope, id, path, access, () => volumes.Value)); }
                             catch (Exception e)
                             {
-                                if (!Expected(e) && !(e is FormatException) && !(e is OverflowException) && !(e is InvalidCastException)) throw;
+                                if (!JournalReadFailure(e)) throw;
                                 items.Add(UnavailableHistoryItem(scope, id, path));
                             }
                         }
@@ -911,6 +900,34 @@ namespace Wsm
                     }
                 }
             }
+        }
+        private static bool JournalReadFailure(Exception error)
+        {
+            return Expected(error) || error is FormatException || error is OverflowException || error is InvalidCastException;
+        }
+        private static StorageCleanupHistoryItem UnreadableJournalHistory(string scope, string id, string journalPath,
+            CleanupDestinationAccess access, Func<FileSystemCheckSnapshot[]> volumes, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            // A local external preparation can locate an archive even when the
+            // later ready journal is corrupt, without granting recovery actions.
+            string preparationPath = Path.Combine(BackupRoot(scope), id + ".prepare");
+            try
+            {
+                if (PathPresent(preparationPath))
+                {
+                    var unavailable = PreparationHistory(scope, id, preparationPath, access, volumes);
+                    unavailable.Path = journalPath;
+                    unavailable.Message = "Completed journal is unreadable. External preparation identifies only the archive location.";
+                    cancel.ThrowIfCancellationRequested();
+                    return unavailable;
+                }
+            }
+            catch (Exception e) { if (!JournalReadFailure(e)) throw; }
+            cancel.ThrowIfCancellationRequested();
+            var result = UnavailableHistoryItem(scope, id, journalPath);
+            cancel.ThrowIfCancellationRequested();
+            return result;
         }
         private static StorageCleanupHistoryItem PreparationHistory(string scope, string id, string path,
             CleanupDestinationAccess access, Func<FileSystemCheckSnapshot[]> volumes)
@@ -1015,11 +1032,13 @@ namespace Wsm
                 if (!item.CanRestore) return item;
                 try
                 {
-                  using (var archiveGuard = OpenArchiveGuard(item))
-                  {
-                    VerifyArchive(item, CancellationToken.None);
+                    using (var archiveGuard = OpenArchiveGuard(item))
+                    using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
+                    using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     {
+                        string archiveHash;
+                        var verifiedArchive = VerifyArchive(item, archiveHandle, archive, out archiveHash);
                         if (PathPresent(item.Path))
                         {
                             if (!OriginalMatches(item)) throw new IOException("A different file already exists at the original path.");
@@ -1034,28 +1053,40 @@ namespace Wsm
                                 {
                                     if (SourceSecurity(output) != item.Identity.SecurityDescriptor)
                                         throw new IOException("Original security permissions no longer match the parent directory.");
-                                    using (var archive = OpenArchive(item))
-                                    using (var gzip = new GZipStream(archive, CompressionMode.Decompress))
+                                    archive.Position = 0;
+                                    using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
                                         CopyChecked(gzip, output, item.SizeBytes, CancellationToken.None);
                                     output.Flush(true);
                                     output.Position = 0;
                                     if (HashStream(output, item.SizeBytes, CancellationToken.None) != item.Hash)
                                         throw new IOException("Restored content did not match the backup.");
+                                    // Keep the same read-locked archive handle throughout
+                                    // verification and copy, including the final raw hash.
+                                    archive.Position = 0;
+                                    if (HashStream(archive, item.BackupBytes, CancellationToken.None) != archiveHash)
+                                        throw new IOException("Backup archive content changed during restoration.");
+                                    VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
                                     SetOriginalMetadata(handle, item.Identity);
                                     EnsureCurrentArchiveVolume(item);
                                     Rename(handle, item.Path);
                                     VerifyPath(handle, item.Path);
                                 }
-                                catch { MarkDelete(handle); throw; }
+                                catch (Exception primary)
+                                {
+                                    string cleanup = TryDiscardOwnedHandle(handle);
+                                    if (cleanup != null)
+                                        throw new IOException("Restoration failed: " + OperationError(primary) + ". Temporary file cleanup: " + cleanup, primary);
+                                    throw;
+                                }
                             }
                         }
+                        if (!OriginalMatches(item)) throw new IOException("Restored file readback differs from the backup.");
+                        VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
+                        item.State = "Restored";
+                        item.CanRestore = false;
+                        WriteMarker(scope, item, "restored");
+                        Reconcile(scope, item);
                     }
-                    if (!OriginalMatches(item)) throw new IOException("Restored file readback differs from the backup.");
-                    item.State = "Restored";
-                    item.CanRestore = false;
-                    WriteMarker(scope, item, "restored");
-                    Reconcile(scope, item);
-                  }
                 }
                 catch (Exception e)
                 {
@@ -1075,6 +1106,10 @@ namespace Wsm
             item.CanRestore = false;
             item.CanReviewRelease = false;
             item.CanReleaseBackup = false;
+            item.CanVerifyBackup = false;
+            item.ArchiveVerified = false;
+            item.RawArchiveHashVerified = false;
+            item.VerifiedUtc = null;
             item.ArchiveReleasedBytes = 0;
             item.Review = null;
             IDisposable archiveGuard;
@@ -1099,6 +1134,7 @@ namespace Wsm
                 }
                 using (var archive = OpenArchive(item))
                     if (archive.Length != item.BackupBytes) throw new IOException("Backup size changed.");
+                item.CanVerifyBackup = !MarkerExists(scope, item, "released");
                 using (var guard = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                 {
                     if (PathPresent(item.Path))
@@ -1139,6 +1175,10 @@ namespace Wsm
             item.CanRestore = false;
             item.CanReviewRelease = false;
             item.CanReleaseBackup = false;
+            item.CanVerifyBackup = false;
+            item.ArchiveVerified = false;
+            item.RawArchiveHashVerified = false;
+            item.VerifiedUtc = null;
             item.Review = null;
             bool released = MarkerExists(scope, item, "restored") && MarkerExists(scope, item, "released");
             item.State = released ? "Released" : "BackupUnavailable";
@@ -1154,6 +1194,74 @@ namespace Wsm
                 item.Hash == reviewed.Hash && item.BackupHash == reviewed.BackupHash && item.SizeBytes == reviewed.SizeBytes &&
                 item.BackupBytes == reviewed.BackupBytes && item.Identity.Matches(reviewed.Identity) &&
                 item.Identity.SecurityDescriptor == reviewed.Identity.SecurityDescriptor;
+        }
+        internal static StorageCleanupHistoryItem VerifyBackup(string scope, StorageCleanupHistoryItem reviewed, CancellationToken cancel)
+        { return VerifyBackup(scope, reviewed, LocalAccess, cancel); }
+        internal static StorageCleanupHistoryItem VerifyBackup(string scope, StorageCleanupHistoryItem reviewed,
+            CleanupDestinationAccess access, CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (reviewed == null || !ValidId(reviewed.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
+            using (var mutation = new MutationGuard(cancel))
+            using (var processLock = new ProcessGuard(cancel))
+            {
+                cancel.ThrowIfCancellationRequested();
+                using (var backups = new DirectoryGuard(BackupRoot(scope)))
+                {
+                    VerifyPrivateBackup(scope);
+                    cancel.ThrowIfCancellationRequested();
+                    StorageCleanupHistoryItem item;
+                    var volumes = new Lazy<FileSystemCheckSnapshot[]>(() => AvailableVolumes(access, cancel));
+                    try { item = ReadJournal(scope, JournalPath(scope, reviewed), access, () => volumes.Value); }
+                    catch (Exception e)
+                    {
+                        if (!JournalReadFailure(e)) throw;
+                        cancel.ThrowIfCancellationRequested();
+                        var unavailable = UnreadableJournalHistory(scope, reviewed.ItemId, JournalPath(scope, reviewed),
+                            access, () => volumes.Value, cancel);
+                        cancel.ThrowIfCancellationRequested();
+                        return unavailable;
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    if (!ReviewedJournalMatches(item, reviewed) &&
+                        !(item.ArchiveVolumeUnavailable && ReviewedJournalIdentityMatches(item, reviewed)))
+                        throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
+                    Reconcile(scope, item, cancel);
+                    cancel.ThrowIfCancellationRequested();
+                    if (!item.CanVerifyBackup) return item;
+                    try
+                    {
+                        using (var archiveGuard = OpenArchiveGuard(item))
+                        using (var handle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
+                        using (var archive = new FileStream(handle, FileAccess.Read))
+                        {
+                            string currentHash;
+                            VerifyArchive(item, handle, archive, out currentHash, cancel);
+                        }
+                        cancel.ThrowIfCancellationRequested();
+                        item.ArchiveVerified = true;
+                        item.RawArchiveHashVerified = item.BackupHash != null;
+                        item.VerifiedUtc = DateTime.UtcNow;
+                    }
+                    catch (Exception e)
+                    {
+                        if (!Expected(e)) throw;
+                        cancel.ThrowIfCancellationRequested();
+                        if (!ArchiveVolumeCurrent(item)) ExternalUnavailable(scope, item);
+                        else
+                        {
+                            item.State = "BackupUnavailable";
+                            item.Message = e.Message;
+                            item.CanVerifyBackup = false;
+                            item.CanRestore = false;
+                            item.CanReviewRelease = false;
+                            item.CanReleaseBackup = false;
+                        }
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    return item;
+                }
+            }
         }
         private static void ReconcileRestored(string scope, StorageCleanupHistoryItem item)
         {
@@ -1180,7 +1288,8 @@ namespace Wsm
                 using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
                 using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                 {
-                    var archiveIdentity = ReleaseArchiveIdentity(item, archiveHandle, archive);
+                    var archiveIdentity = ArchiveIdentity(item, archiveHandle, archive);
+                    item.CanVerifyBackup = true;
                     item.State = intent != null ? "ReleasePending" : "Restored";
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
@@ -1244,7 +1353,7 @@ namespace Wsm
                             var originalIdentity = VerifyRestoredOriginal(item, originalHandle, original, cancel);
                             string archiveHash;
                             CleanupFileIdentity archiveIdentity;
-                            try { archiveIdentity = VerifyReleaseArchive(item, archiveHandle, archive, out archiveHash, cancel); }
+                            try { archiveIdentity = VerifyArchive(item, archiveHandle, archive, out archiveHash, cancel); }
                             catch (Exception e)
                             {
                                 if (!Expected(e)) throw;
@@ -1313,7 +1422,7 @@ namespace Wsm
                         string archiveHash;
                         var evidence = new ReleaseEvidence { ItemId = item.ItemId, SessionId = item.SessionId, Path = item.Path,
                             Original = VerifyRestoredOriginal(item, originalHandle, original),
-                            Archive = VerifyReleaseArchive(item, archiveHandle, archive, out archiveHash), ArchiveHash = archiveHash };
+                            Archive = VerifyArchive(item, archiveHandle, archive, out archiveHash), ArchiveHash = archiveHash };
                         if (!reviewed.Review.Matches(evidence))
                             throw new IOException("The reviewed restored file or archive has changed.");
                         using (var intent = OpenReleaseIntent(scope, item, evidence))
@@ -1370,23 +1479,28 @@ namespace Wsm
                 throw new IOException("The restored original differs from the verified backup.");
             return identity;
         }
-        private static CleanupFileIdentity VerifyReleaseArchive(StorageCleanupHistoryItem item, SafeFileHandle handle,
+        internal static CleanupFileIdentity VerifyArchive(StorageCleanupHistoryItem item, SafeFileHandle handle,
             FileStream archive, out string hash, CancellationToken cancel = default(CancellationToken))
         {
             cancel.ThrowIfCancellationRequested();
-            var identity = ReleaseArchiveIdentity(item, handle, archive);
+            var identity = ArchiveIdentity(item, handle, archive);
             hash = HashStream(archive, item.BackupBytes, cancel);
             if (item.BackupHash != null && hash != item.BackupHash) throw new IOException("Compressed backup hash changed.");
             archive.Position = 0;
             using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
                 if (HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
                     throw new IOException("Backup verification failed.");
-            if (!identity.Matches(InspectArchive(item, handle)) || PrivateFileSecurity(archive) != identity.SecurityDescriptor)
-                throw new IOException("Backup archive changed during verification.");
+            VerifyArchiveUnchanged(item, handle, archive, identity);
             cancel.ThrowIfCancellationRequested();
             return identity;
         }
-        private static CleanupFileIdentity ReleaseArchiveIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream archive)
+        private static void VerifyArchiveUnchanged(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream archive,
+            CleanupFileIdentity identity)
+        {
+            if (!identity.Matches(InspectArchive(item, handle)) || PrivateFileSecurity(archive) != identity.SecurityDescriptor)
+                throw new IOException("Backup archive changed during verification.");
+        }
+        private static CleanupFileIdentity ArchiveIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream archive)
         {
             var identity = InspectArchive(item, handle);
             identity.SecurityDescriptor = PrivateFileSecurity(archive);
@@ -1482,15 +1596,6 @@ namespace Wsm
                 catch { stream.Dispose(); throw; }
             }
             catch { handle.Dispose(); throw; }
-        }
-        private static void VerifyArchive(StorageCleanupHistoryItem item, CancellationToken cancel)
-        {
-            using (var archive = OpenArchive(item))
-            using (var gzip = new GZipStream(archive, CompressionMode.Decompress))
-            {
-                if (archive.Length != item.BackupBytes || HashStream(gzip, item.SizeBytes, cancel) != item.Hash)
-                    throw new IOException("Backup verification failed.");
-            }
         }
         internal static string HashStream(Stream source, long length, CancellationToken cancel)
         {
@@ -1831,6 +1936,10 @@ namespace Wsm
             item.FreeBytesAfter = -1;
             item.BackupFreeBytesBefore = -1;
             item.BackupFreeBytesAfter = -1;
+            item.CanVerifyBackup = false;
+            item.ArchiveVerified = false;
+            item.RawArchiveHashVerified = false;
+            item.VerifiedUtc = null;
             return item;
         }
         private static void WriteMarker(string scope, StorageCleanupHistoryItem item, string state)

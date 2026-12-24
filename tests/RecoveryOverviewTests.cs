@@ -139,6 +139,18 @@ internal static class RecoveryOverviewTests
         Check(startupRecovery.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==4&&
             startupRecovery.Items.Count(i=>i.Status==RecoveryStatus.FinalizeReview)==1,
             "legacy or interrupted service target and interrupted inverse requests require review while original state permits finalization");
+        var datedStartup=StartupService("MapsBroker","Changed");
+        var datedRuntime=RuntimeService("Fax","Changed");
+        datedRuntime.RuntimeBackup.Version=2;
+        var datedUtc=new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc).AddTicks(1234);
+        datedStartup.Backup.CreatedUtcTicks=datedUtc.Ticks;
+        datedRuntime.RuntimeBackup.CreatedUtcTicks=datedUtc.AddSeconds(1).Ticks;
+        var datedProviders=Empty();datedProviders.Services=token=>new[]{datedStartup,datedRuntime,legacyOriginal};
+        var datedSection=Section(RecoveryOverview.Read(datedProviders,CancellationToken.None),RecoveryModule.Services);
+        Check(datedSection.Items.Count(i=>i.RecordedUtc.HasValue)==2&&
+            datedSection.Items.Any(i=>i.RecordedUtc==datedUtc)&&datedSection.Items.Any(i=>i.RecordedUtc==datedUtc.AddSeconds(1))&&
+            datedSection.Items.All(i=>!i.RecordedUtc.HasValue||i.RecordedUtc.Value.Kind==DateTimeKind.Utc),
+            "service backup timestamps retain exact numeric UTC evidence while legacy time remains unavailable");
         var storage=Section(snapshot,RecoveryModule.StorageCleanup);
         Check(storage.Items.Count(i=>i.Status==RecoveryStatus.RollbackReview)==2&&
             storage.Items.Count(i=>i.Status==RecoveryStatus.ArchiveReview)==2&&

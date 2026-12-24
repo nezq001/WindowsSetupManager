@@ -164,3 +164,14 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Setup afdfcab874aaee61aea2b2a74855487721fb9cd1f0d466b3b4381c047a85fe7b.
 - Portable deb0b13cebe62e527bef3edcc352df2ebbe3af7c65800b4474e9dd88a3d4f079.
 - Cross-version [first matrix 51471254343](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471254343) passed on Windows Server 2025. Windows Server 2022's in-box tar lacks LZMA support and stopped before test execution. The next matrix uses a verified hash-preserving extractor fallback and portable-only acceptance on the older API runner.
+
+### Alpha.17 repeated regression and hosted compatibility
+
+- [Stress campaign 51471860888](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471860888) passed 20 suites. Each downloaded log contains 759 explicit PASS lines and no skipped fixture (15,180 total). The normal-user cleanup lab passed with its executable-only outbound network block.
+- Corrected [compatibility matrix 51471856084](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471856084) passed on Windows Server 2022 and 2025 runner images. The older runner used its installed build-host 7-Zip to extract the pinned upstream dependency after the in-box tar codec refusal, with the same input/output hash checks. It passed isolated suites, read-only reports and UI, native service recovery, standard-user cleanup, byte-identical wrong-volume decoy rejection, original remount and recovery, read-only filesystem check and portable package launch. The 2025 runner also passed installed hash, broker rejection, UI startup and uninstallation checks. Both runner checksum artifacts were downloaded. These runner images extend API coverage; the installer minimum build and independent Windows 11 Home/Pro hardware acceptance remain as documented.
+
+## 0.1.0-alpha.18 — local candidate verification
+
+- Complete versioned build emitted 817 explicit PASS lines, including 138 storage cleanup checks, 242 service journal/control checks and exact UTC timestamp mapping in Recovery Center. The installer reports 0.1.0-alpha.18 and the portable app entry matches the build artifact hash. The two unprivileged local symlink fixture skips remain hosted acceptance cases.
+- All 17 bilingual UI pages and 12 diagnostic reports passed. UI fixtures verify the ordinary read-only archive action, raw versus payload-only results, unavailable and corrupted states, and cancellation that discards a late result without showing mutation confirmation.
+- Expanded guarded hosted labs compiled and parsed locally. They will exercise actual public archive verification without changing journal/source/archive data, same-length gzip-header tampering and raw hash refusal, actual external volume verification, and independent service apply and restore processes observing durable journal timestamps. No native mutation path ran on the owner's computer.
