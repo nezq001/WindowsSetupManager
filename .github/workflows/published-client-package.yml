@@ -36,8 +36,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          WINQUORA_PUBLISHER_SHA256: ${{ vars.WINQUORA_PUBLISHER_SHA256 }}
-          WINQUORA_MANIFEST_SHA256: ${{ vars.WINQUORA_MANIFEST_SHA256 }}
+          WINLUMA_PUBLISHER_SHA256: ${{ vars.WINLUMA_PUBLISHER_SHA256 }}
+          WINLUMA_MANIFEST_SHA256: ${{ vars.WINLUMA_MANIFEST_SHA256 }}
           RELEASE_TAG: ${{ inputs.release }}
           RELEASE_SETUP_SHA256: ${{ inputs.setup_sha256 }}
           RELEASE_PORTABLE_SHA256: ${{ inputs.portable_sha256 }}

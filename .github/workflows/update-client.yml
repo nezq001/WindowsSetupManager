@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      WINQUORA_UPDATE_VM: 'true'
+      WINLUMA_UPDATE_VM: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,6 +20,6 @@ jobs:
         if: always()
         with:
           name: windows11-update-evidence
-          path: ${{ runner.temp }}/winquora-driver-vm-evidence/
+          path: ${{ runner.temp }}/winluma-driver-vm-evidence/
           retention-days: 14
           if-no-files-found: warn

@@ -18,10 +18,10 @@ function Test-OfflineLaunch($file){
     Write-Lab "Responsive $file"
 }
 $app=Join-Path $env:ProgramFiles 'Windows Setup Manager\WindowsSetupManager.exe'
-$release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
+$release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
 foreach($line in (Get-Content "$PSScriptRoot\media-sha256.txt" -Tail 2)){
     $hash,$name=$line -split '  '
-    $target=if($name.EndsWith('.exe')){'Winquora-Setup.exe'}else{'portable.zip'}
+    $target=if($name.EndsWith('.exe')){'Winluma-Setup.exe'}else{'portable.zip'}
     $output=Join-Path $PSScriptRoot $target
     curl.exe --fail -sSL --retry 2 -o $output "$release/$name"
     if($LASTEXITCODE -or (Get-FileHash $output).Hash -ne $hash){throw "Bad $name"}

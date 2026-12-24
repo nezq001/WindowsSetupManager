@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 Confirm-UpdateEnvironment
 $media=$PSScriptRoot
-$lab='C:\WinquoraUpdateLab'
+$lab='C:\WinlumaUpdateLab'
 $install=Split-Path $app
 $pref='HKCU:\Software\WindowsSetupManager\UI'
 $os=Get-CimInstance Win32_OperatingSystem
@@ -57,17 +57,22 @@ function Confirm-Dialog($process,$title,$pattern,$button) {
 }
 function Finish-Helper($process,$expected) {
     $null=$process.Handle
-    Confirm-Dialog $process Winquora "Winquora $expected" OK
+    Confirm-Dialog $process Winluma "Winluma $expected" OK
     if(!$process.WaitForExit(15000) -or $process.ExitCode -ne 0){throw 'Updater failed'}
     Assert-Version $expected
 }
 New-Item -ItemType Directory $lab | Out-Null
 Add-Type -Path "$media\LabDialog.cs"
-Install-Lab "$media\Winquora-Setup.exe" ''
-if((Get-Item $app).VersionInfo.ProductVersion -ne '1.0.0'){throw 'Published baseline mismatch'}
+Install-Lab "$media\Winluma-Setup.exe" ''
+if((Get-Item $app).VersionInfo.ProductVersion -ne '1.1.0'){throw 'Published baseline mismatch'}
 Test-OfflineLaunch $app
 New-Item -Path $pref -Force | Out-Null
 Set-ItemProperty $pref Language en
+Set-ItemProperty $pref Theme light
+New-ItemProperty $pref -Name CheckDays -PropertyType QWord -Value 0 -Force | Out-Null
+$sentinel=Join-Path $env:LOCALAPPDATA 'WindowsSetupManager\migration-check.txt'
+New-Item -ItemType Directory -Path (Split-Path $sentinel) -Force | Out-Null
+[IO.File]::WriteAllText($sentinel,'keep')
 Write-Lab 'BUILD preparing offline sources'
 if($os.ProductType -eq 1){
     Install-Lab "$media\inno.exe" "/DIR=$lab\Inno /NOICONS"
@@ -79,8 +84,8 @@ Set-Location "$lab\src"
 New-Item -ItemType Directory build | Out-Null
 Copy-Item "$lab\legacy\extractor" build -Recurse
 if($os.ProductType -eq 1){Copy-Item "$media\update-sign.ps1" packaging\authenticode.ps1 -Force}
-$labSigner=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winquora CI Publisher' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
-$cmsCert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winquora CI Manifest' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
+$labSigner=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winluma CI Publisher' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
+$cmsCert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winluma CI Manifest' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
 $tls=New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable
 foreach($cert in @($labSigner,$tls)){
     Export-Certificate -Cert $cert -FilePath "$lab\$($cert.Thumbprint).cer" | Out-Null
@@ -92,10 +97,10 @@ foreach($file in @('core\ReleaseEngine.cs','updater\UpdateHost.cs')) {
     $path=(Resolve-Path $file).Path
     [IO.File]::WriteAllText($path,[IO.File]::ReadAllText($path).Replace('api.github.com','localhost').Replace('github.com','localhost'))
 }
-foreach($v in @('1.1.0','1.1.1')){
+foreach($v in @('1.2.0','1.2.1')){
     foreach($file in @('core\ReleaseEngine.cs','core\AssemblyInfo.cs','packaging\setup.iss')){
         $path=(Resolve-Path $file).Path
-        [IO.File]::WriteAllText($path,[IO.File]::ReadAllText($path).Replace('1.1.0',$v))
+        [IO.File]::WriteAllText($path,[IO.File]::ReadAllText($path).Replace('1.2.0',$v))
     }
     Write-Lab "BUILD signing $v"
     & .\build.ps1 -Package -Sign @pins -TimestampUrl '' 2>&1 | ForEach-Object {
@@ -103,11 +108,20 @@ foreach($v in @('1.1.0','1.1.1')){
     }
     Copy-Item dist "$lab\$v" -Recurse
 }
-Expand-Archive "$lab\1.1.0\WindowsSetupManager-Portable-x64.zip" "$lab\portable"
+Expand-Archive "$lab\1.2.0\Winluma-Portable-x64.zip" "$lab\portable"
 Test-OfflineLaunch "$lab\portable\WindowsSetupManager.exe"
-Install-Lab "$lab\1.1.0\WindowsSetupManager-Setup-x64.exe" ''
+foreach($attempt in 1,2){
+    Install-Lab "$lab\1.2.0\Winluma-Setup-x64.exe" '/TASKS=desktopicon'
+    $menu=[Environment]::GetFolderPath('CommonPrograms')
+    $desktopDir=[Environment]::GetFolderPath('CommonDesktopDirectory')
+    $entries=@(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -match '^Win(quora|luma)')
+    if($entries.Count -ne 1 -or $entries[0].DisplayName -notlike 'Winluma*' -or $entries[0].DisplayVersion -ne '1.2.0'){throw "Invalid migration registration $($entries.DisplayName)"}
+    if((Test-Path "$menu\Windows Setup Manager\Winquora.lnk") -or !(Test-Path "$menu\Winluma\Winluma.lnk") -or !(Test-Path "$desktopDir\Winluma.lnk")){throw 'Migration shortcuts mismatch'}
+    if((Get-Item $app).VersionInfo.ProductName -ne 'Winluma' -or (Get-ItemProperty $pref).Theme -ne 'light' -or (Get-ItemProperty $pref).CheckDays -ne 0 -or [IO.File]::ReadAllText($sentinel) -ne 'keep'){throw 'Migration identity or preference mismatch'}
+    Write-Lab "Migration $attempt verified shortcuts, registration, settings and local file"
+}
 if((Get-FileHash $app).Hash -ne (Get-FileHash "$lab\portable\WindowsSetupManager.exe").Hash){throw 'Portable mismatch'}
-Assert-Version '1.1.0'
+Assert-Version '1.2.0'
 Test-OfflineLaunch $app
 netsh http add sslcert hostnameport=localhost:443 "certhash=$($tls.Thumbprint)" 'appid={672B13A7-8CEB-4DBC-A8E0-24C98436E8B4}' certstorename=MY
 if($LASTEXITCODE){throw 'Loopback TLS binding failed'}
@@ -125,22 +139,22 @@ if((Get-ItemProperty $pref).LastStable){throw 'Failed check suppressed the next 
 if(!$offline.CloseMainWindow() -or !$offline.WaitForExit(30000)){throw 'Failed to close after 403'}
 Write-Lab 'HTTP 403 did not mark a successful check'
 $desktop=Start-Process $app -PassThru
-Send-Response '/repos/nezq001/WindowsSetupManager/releases/latest' ([Text.Encoding]::UTF8.GetBytes('{"draft":false,"prerelease":false,"tag_name":"v1.1.1","body":"Isolated upgrade"}'))
-Confirm-Dialog $desktop 'Winquora updates' '' ''
-Confirm-Dialog $desktop Winquora 'install Winquora 1.1.1' OK
-foreach($v in @('1.1.0','1.1.1')){
-    foreach($asset in @('release-manifest.p7m','WindowsSetupManager-Setup-x64.exe')){
+Send-Response '/repositories/1509151846/releases/latest' ([Text.Encoding]::UTF8.GetBytes('{"draft":false,"prerelease":false,"tag_name":"v1.2.1","body":"Isolated upgrade"}'))
+Confirm-Dialog $desktop 'Winluma updates' '' ''
+Confirm-Dialog $desktop Winluma 'install Winluma 1.2.1' OK
+foreach($v in @('1.2.0','1.2.1')){
+    foreach($asset in @('release-manifest.p7m','Winluma-Setup-x64.exe')){
         Send-Response "/nezq001/WindowsSetupManager/releases/download/v$v/$asset" ([IO.File]::ReadAllBytes("$lab\$v\$asset"))
     }
 }
 $server.Stop()
 if(!$desktop.HasExited -or !(Get-ItemProperty $pref).LastStable){throw 'Desktop did not complete automatic check'}
-$updater=Get-Process -Name 'Wsm.Update-1.1.0'
-Finish-Helper $updater '1.1.1'
+$updater=Get-Process -Name 'Wsm.Update-1.2.0'
+Finish-Helper $updater '1.2.1'
 Test-OfflineLaunch $app
-$recovery=Start-Process "$install\Wsm.Update-1.1.1.exe" -ArgumentList restore -PassThru
-Confirm-Dialog $recovery Winquora 'Restore previous version' Yes
-Finish-Helper $recovery '1.1.0'
+$recovery=Start-Process "$install\Wsm.Update-1.2.1.exe" -ArgumentList restore -PassThru
+Confirm-Dialog $recovery Winluma 'Restore previous version' Yes
+Finish-Helper $recovery '1.2.0'
 if(Test-Path "$install\Updates\transaction.txt"){throw 'Rollback transaction still active'}
 Test-OfflineLaunch $app
-Write-Lab 'WINQUORA-LAB PASS SIGNED-UPDATE-ROLLBACK'
+Write-Lab 'WINLUMA-LAB PASS SIGNED-UPDATE-ROLLBACK'

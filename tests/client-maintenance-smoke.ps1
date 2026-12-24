@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted runner required' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$work = Join-Path $env:RUNNER_TEMP ('winquora-client-maintenance-'+[Guid]::NewGuid().ToString('N'))
+$work = Join-Path $env:RUNNER_TEMP ('winluma-client-maintenance-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $entry = Join-Path $work 'ClientMaintenance.cs'
 @'

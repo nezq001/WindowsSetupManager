@@ -10,7 +10,7 @@ $binary = Join-Path $root 'build\SystemRestoreLab.exe'
 & $compiler /nologo /platform:x64 /langversion:5 /utf8output /codepage:65001 "/r:$app" "/out:$binary" (Join-Path $PSScriptRoot 'SystemRestoreLab.cs')
 if ($LASTEXITCODE -ne 0) { throw 'System Restore lab compilation failed' }
 if ($env:SystemDrive -notmatch '^[A-Z]:$') { throw 'Unexpected disposable system drive' }
-# Enable only on the disposable hosted client. Winquora itself never enables protection.
+# Enable only on the disposable hosted client. Winluma itself never enables protection.
 Enable-ComputerRestore -Drive ($env:SystemDrive + '\')
 # The documented Enable method starts monitoring asynchronously. Allow the
 # disposable client's protection service to initialize before testing creation.
@@ -32,7 +32,7 @@ $lines | Write-Output
 if ($exitCode -ne 0 -or 'PASS hosted restore point: verified public creation finalized' -cnotin $lines) {
     $nativePoints = @(Get-CimInstance -Namespace root/default -ClassName SystemRestore)
     Write-Output ('RESTORE LAB native CIM inventory after unconfirmed request: {0} points.' -f $nativePoints.Count)
-    foreach ($point in @($nativePoints | Where-Object Description -like 'Winquora restore point *')) {
+    foreach ($point in @($nativePoints | Where-Object Description -like 'Winluma restore point *')) {
         Write-Output ('RESTORE LAB native synthetic point: sequence={0}; type={1}; event={2}; time={3}' -f $point.SequenceNumber,$point.RestorePointType,$point.EventType,$point.CreationTime)
     }
     Write-Output ('RESTORE LAB native creation frequency setting: {0}' -f $frequencyBefore)

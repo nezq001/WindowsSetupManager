@@ -204,7 +204,7 @@ internal static class ServiceLab
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            (args.Length!=3&&args.Length!=4) || !args[1].StartsWith("Winquora CI fixture ",StringComparison.Ordinal) || !ServiceManager.Administrator)
+            (args.Length!=3&&args.Length!=4) || !args[1].StartsWith("Winluma CI fixture ",StringComparison.Ordinal) || !ServiceManager.Administrator)
             return 2;
         string name=args[0],marker=args[1],binary="\""+args[2]+"\" "+name;
         if(args.Length==4)return CrossProcessPhase(name,marker,binary,args[3]);
@@ -258,7 +258,7 @@ internal static class ServiceLab
             Check(afterStartUndo.State=="Stopped"&&afterStartUndo.RuntimeBackup==null,"native ControlService STOP rolls back a start");
 
             // Establish a running baseline in disposable SCM independently of
-            // Winquora's journal so the Stop + rollback path can be exercised.
+            // Winluma's journal so the Stop + rollback path can be exercised.
             using(var controller=new ServiceController(name)){
                 if(controller.DisplayName!=marker || controller.Status!=ServiceControllerStatus.Stopped ||
                     controller.DependentServices.Length!=0)

@@ -14,8 +14,8 @@ internal static class ScheduledStartupTaskLab
     {
         if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted"||
-            args.Length!=3||!args[0].StartsWith("\\Winquora CI startup task ",StringComparison.Ordinal)||
-            !args[2].StartsWith("WinquoraFixtureArgument",StringComparison.Ordinal))return 2;
+            args.Length!=3||!args[0].StartsWith("\\Winluma CI startup task ",StringComparison.Ordinal)||
+            !args[2].StartsWith("WinlumaFixtureArgument",StringComparison.Ordinal))return 2;
         var inventory=ScheduledStartupTasks.Read(CancellationToken.None);
         Check(inventory.Status==ScheduledStartupStatus.Complete||inventory.Status==ScheduledStartupStatus.Partial,
             "native read yielded an available inventory");

@@ -55,10 +55,10 @@ internal static class CleanupPublicLab
     {
         string explorer=Path.Combine(local,"Microsoft","Windows","Explorer");
         Directory.CreateDirectory(explorer);
-        string suffix=id.ToString("N"), file=Path.Combine(explorer,"thumbcache_winquora_"+suffix+".db");
-        string other=Path.Combine(explorer,"winquora-not-cache-"+suffix+".db");
-        string nested=Directory.CreateDirectory(Path.Combine(explorer,"winquora-nested-"+suffix)).FullName;
-        string nestedFile=Path.Combine(nested,"thumbcache_winquora.db");
+        string suffix=id.ToString("N"), file=Path.Combine(explorer,"thumbcache_winluma_"+suffix+".db");
+        string other=Path.Combine(explorer,"winluma-not-cache-"+suffix+".db");
+        string nested=Directory.CreateDirectory(Path.Combine(explorer,"winluma-nested-"+suffix)).FullName;
+        string nestedFile=Path.Combine(nested,"thumbcache_winluma.db");
         try{
             foreach(var path in new[]{file,other,nestedFile}){
                 File.WriteAllBytes(path,expected);File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-30));File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-30));
@@ -85,8 +85,8 @@ internal static class CleanupPublicLab
         string root=Path.Combine(local,"CrashDumps"),suffix=id.ToString("N");
         bool createdRoot=!Directory.Exists(root);
         Directory.CreateDirectory(root);
-        string file=Path.Combine(root,"winquora-crash-"+suffix+".dmp"), malformed=Path.Combine(root,"winquora-invalid-"+suffix+".dmp"),
-            sibling=Path.Combine(root,"winquora-sibling-"+suffix+".DMP"),nested=Path.Combine(root,"winquora-nested-"+suffix),nestedFile=Path.Combine(nested,"nested.dmp");
+        string file=Path.Combine(root,"winluma-crash-"+suffix+".dmp"), malformed=Path.Combine(root,"winluma-invalid-"+suffix+".dmp"),
+            sibling=Path.Combine(root,"winluma-sibling-"+suffix+".DMP"),nested=Path.Combine(root,"winluma-nested-"+suffix),nestedFile=Path.Combine(nested,"nested.dmp");
         if(new[]{file,malformed,sibling}.Any(File.Exists)||Directory.Exists(nested))throw new InvalidOperationException("Crash dump fixture name collision.");
         Directory.CreateDirectory(nested);
         // Recognizable synthetic metadata, not a crash or real process-memory dump.
@@ -121,7 +121,7 @@ internal static class CleanupPublicLab
     private static void StartupFixture(Guid id)
     {
         const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
-        string name="Winquora CI fixture "+id.ToString("N");
+        string name="Winluma CI fixture "+id.ToString("N");
         const string value=@"%SystemRoot%\System32\cmd.exe /c exit 0";
         using(var key=Registry.CurrentUser.CreateSubKey(run)){
             if(key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!=null)throw new InvalidOperationException("Unexpected startup fixture collision.");
@@ -148,8 +148,8 @@ internal static class CleanupPublicLab
         string root=Environment.GetFolderPath(Environment.SpecialFolder.Startup,Environment.SpecialFolderOption.Create);
         if(String.IsNullOrEmpty(root)||!Path.GetFullPath(root).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Isolated current-user Startup folder required.");
-        string suffix=id.ToString("N"),name="winquora-startup-"+suffix+".url",source=Path.Combine(root,name),
-            sibling=Path.Combine(root,"winquora-startup-sibling-"+suffix+".lnk"),unsupported=Path.Combine(root,"winquora-startup-unsupported-"+suffix+".txt");
+        string suffix=id.ToString("N"),name="winluma-startup-"+suffix+".url",source=Path.Combine(root,name),
+            sibling=Path.Combine(root,"winluma-startup-sibling-"+suffix+".lnk"),unsupported=Path.Combine(root,"winluma-startup-unsupported-"+suffix+".txt");
         byte[] original=Encoding.UTF8.GetBytes("[InternetShortcut]\r\nURL=about:blank\r\n");
         byte[] other=Encoding.UTF8.GetBytes("inert disposable sibling fixture");
         var created=new DateTime(2025,1,2,3,4,5,DateTimeKind.Utc);var modified=created.AddDays(1);
@@ -243,7 +243,7 @@ internal static class CleanupPublicLab
 
     private static void ExclusionFixture(string local,Guid id,byte[] original)
     {
-        string folder=Path.Combine(local,"Temp","winquora-exclusion-fixture-"+id.ToString("N"));
+        string folder=Path.Combine(local,"Temp","winluma-exclusion-fixture-"+id.ToString("N"));
         Directory.CreateDirectory(folder);
         string protectedPath=Path.Combine(folder,"protected.tmp"), sibling=Path.Combine(folder,"sibling.tmp");
         Action<string,byte[]> writeOld=(path,bytes)=>{
@@ -306,7 +306,7 @@ internal static class CleanupPublicLab
 
     private static void BatchIntegrityFixture(string local,Guid id,byte[] original)
     {
-        string folder=Path.Combine(local,"Temp","winquora-batch-integrity-"+id.ToString("N"));
+        string folder=Path.Combine(local,"Temp","winluma-batch-integrity-"+id.ToString("N"));
         Directory.CreateDirectory(folder);
         string[] paths=Enumerable.Range(0,3).Select(index=>Path.Combine(folder,"archive-"+index+".tmp")).ToArray();
         try{
@@ -383,7 +383,7 @@ internal static class CleanupPublicLab
 
     private static int SeparateVolumeFixture(string local,Guid id,string phase,string expectedRoot)
     {
-        string folder=Path.Combine(local,"Temp","winquora-external-fixture-"+id.ToString("N"));
+        string folder=Path.Combine(local,"Temp","winluma-external-fixture-"+id.ToString("N"));
         string file=Path.Combine(folder,"old-incompressible.tmp");
         string decoyTemplate=Path.Combine(folder,"hosted-decoy-template.gz");
         var expected=new byte[65536];new Random(8675309).NextBytes(expected);
@@ -532,7 +532,7 @@ internal static class CleanupPublicLab
         string labFolder=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         string marker=Path.Combine(labFolder,"hosted-fixture.id");
         using(var identity=WindowsIdentity.GetCurrent()){
-            if(!String.Equals(Path.GetFileName(labFolder),"winquora-cleanup-lab-"+id.ToString("N"),StringComparison.OrdinalIgnoreCase)||
+            if(!String.Equals(Path.GetFileName(labFolder),"winluma-cleanup-lab-"+id.ToString("N"),StringComparison.OrdinalIgnoreCase)||
                 !File.Exists(marker)||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0||new FileInfo(marker).Length>256||
                 !String.Equals(File.ReadAllText(marker),id.ToString("N")+"|"+identity.User.Value,StringComparison.Ordinal))
                 throw new InvalidOperationException("Hosted disposable fixture launcher evidence required.");
@@ -541,7 +541,7 @@ internal static class CleanupPublicLab
         if(startupPhase)return StartupFolderCrossProcessFixture(profile,id,args[2]);
         if(Directory.Exists(StorageCleanup.BackupDirectory))throw new InvalidOperationException("Fresh fixture profile required.");
         Check(true,"normal-token permission gate and isolated profile");
-        string fixture=Path.Combine(local,"Temp","winquora-cleanup-fixture-"+id.ToString("N"));
+        string fixture=Path.Combine(local,"Temp","winluma-cleanup-fixture-"+id.ToString("N"));
         Directory.CreateDirectory(fixture);
         string file=Path.Combine(fixture,"old-example.tmp");
         byte[] expected=Enumerable.Repeat((byte)0x41,65536).ToArray();

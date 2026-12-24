@@ -49,7 +49,8 @@ public static class LabDialog
             var text=new StringBuilder(256);
             GetWindowText(window,text,text.Capacity);
             if (caption!=null ? text.ToString()==caption :
-                (text.ToString()=="Winquora \u2022 Driver Center" ||
+                (text.ToString()=="Winluma \u2022 Driver Center" ||
+                text.ToString()=="Winquora \u2022 Driver Center" ||
                 text.ToString()=="Winquora (Preview) \u2022 Driver Center")) {
                 dialog=window;
                 return false;

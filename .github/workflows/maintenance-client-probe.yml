@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       restore_point:
-        description: Verify Winquora System Restore point creation on this disposable client
+        description: Verify Winluma System Restore point creation on this disposable client
         type: boolean
         default: false
       native_maintenance:
@@ -61,7 +61,7 @@ jobs:
       - name: Compile x64 app for public creation acceptance
         shell: powershell
         run: ./build.ps1
-      - name: Verify Winquora public System Restore creation on disposable client
+      - name: Verify Winluma public System Restore creation on disposable client
         shell: powershell
         run: ./tests/system-restore-lab.ps1
   native-maintenance:

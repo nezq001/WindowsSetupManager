@@ -24,7 +24,7 @@ internal static class ServiceUpgradeLab
 
     public static int Main(string[] args)
     {
-        const string prefix="Winquora CI fixture ";
+        const string prefix="Winluma CI fixture ";
         Guid markerId;
         if(args.Length!=5 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" || !ServiceManager.Administrator ||

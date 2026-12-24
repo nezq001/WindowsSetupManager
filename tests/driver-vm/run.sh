@@ -6,8 +6,8 @@ test "$(uname -m)" = x86_64
 test -c /dev/kvm
 test "$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 40000000
 
-work="$RUNNER_TEMP/winquora-driver-vm"
-out="$RUNNER_TEMP/winquora-driver-vm-evidence"
+work="$RUNNER_TEMP/winluma-driver-vm"
+out="$RUNNER_TEMP/winluma-driver-vm-evidence"
 
 prepare() {
   mkdir -m 700 "$work"
@@ -18,8 +18,8 @@ prepare() {
   local windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
   local virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
-  if [[ "${WINQUORA_UPDATE_VM:-}" == true ]]; then
-    local base='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
+  if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then
+    local base='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
     fetch "$base/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
     fetch "$base/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
     fetch 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' "$work/inno.exe"
@@ -33,9 +33,9 @@ prepare() {
   else
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
-  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
-  if [[ "$WINQUORA_TEST_SOURCE" == true ]]; then
-    cp "$RUNNER_TEMP/candidate"/WindowsSetupManager-{Setup-x64.exe,Portable-x64.zip} "$work/"
+  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
+  if [[ "$WINLUMA_TEST_SOURCE" == true ]]; then
+    cp "$RUNNER_TEMP/candidate"/Winluma-{Setup-x64.exe,Portable-x64.zip} "$work/"
     head -n 3 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
     tr -d '\r' < "$RUNNER_TEMP/candidate/SHA256SUMS.txt" >> "$out/media-sha256.txt"
   else
@@ -47,10 +47,14 @@ prepare() {
   for pid in "$iso_pid" "$old_pid" "$new_pid"; do wait "$pid"; done
   (cd "$work" && sha256sum -c "$out/media-sha256.txt")
   fi
-  mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winquora-Setup.exe"
+  if [[ -f "$work/Winluma-Setup-x64.exe" ]]; then
+    mv "$work/Winluma-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
+    mv "$work/Winluma-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
+  fi
+  mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winluma-Setup.exe"
   mv "$work/WindowsSetupManager-Portable-x64.zip" "$work/media/portable.zip"
   local bundle
-  if [[ "${WINQUORA_UPDATE_VM:-}" != true ]]; then
+  if [[ "${WINLUMA_UPDATE_VM:-}" != true ]]; then
   for bundle in old new; do
     7z e -ssc- -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
     test -s "$work/media/$bundle/netkvm.inf"
@@ -59,8 +63,8 @@ prepare() {
   done
   fi
   cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
-  sed 's/\r\?$/\r/' tests/driver-vm/winquora-lab-bootstrap.cmd >"$work/media/winquora-lab-bootstrap.cmd"
-  genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
+  sed 's/\r\?$/\r/' tests/driver-vm/winluma-lab-bootstrap.cmd >"$work/media/winluma-lab-bootstrap.cmd"
+  genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINLUMA_LAB -o "$work/lab.iso" "$work/media"
 }
 
 fetch() {
@@ -83,7 +87,7 @@ sudo -n qemu-system-x86_64 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd \
   -drive "if=pflash,format=raw,file=$work/vars.fd" \
   -chardev "socket,id=chrtpm,path=$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
-  -smbios 'type=1,manufacturer=Winquora Lab,product=Disposable driver VM' \
+  -smbios 'type=1,manufacturer=Winluma Lab,product=Disposable driver VM' \
   -uuid "$(cat /proc/sys/kernel/random/uuid)" \
   -drive "if=ide,format=qcow2,file=$work/windows.qcow2" \
   -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/windows.iso" \
@@ -173,11 +177,11 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
-if [[ "${WINQUORA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
+if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then
-    grep -a -qF 'WINQUORA-LAB FAIL' "$out/guest.log" && { cat "$out/guest.log"; exit 1; }
-    if grep -a -qF "WINQUORA-LAB PASS $expected" "$out/guest.log"; then
+    grep -a -qF 'WINLUMA-LAB FAIL' "$out/guest.log" && { cat "$out/guest.log"; exit 1; }
+    if grep -a -qF "WINLUMA-LAB PASS $expected" "$out/guest.log"; then
       cat "$out/guest.log"
       exit 0
     fi
@@ -187,7 +191,7 @@ for ((attempt=0; attempt<225; attempt++)); do
     echo "The guest stopped before completing driver acceptance." >&2
     exit 1
   fi
-  if ((attempt == 36)) && [[ "${WINQUORA_EARLY_DIAGNOSTICS:-}" == true ]]; then
+  if ((attempt == 36)) && [[ "${WINLUMA_EARLY_DIAGNOSTICS:-}" == true ]]; then
     if ! grep -aEq 'BOOTSTRAP registered|WINDOWS Windows 11' "$out/guest.log"; then
       echo 'No Windows lab marker after six minutes. Collecting an early startup screen.' >&2
       cat "$out/guest.log" 2>/dev/null || true

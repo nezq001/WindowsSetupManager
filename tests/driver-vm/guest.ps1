@@ -2,8 +2,8 @@
 param([switch]$Bootstrap)
 
 $ErrorActionPreference = 'Stop'
-$root = 'C:\WinquoraDriverLab'
-$taskName = 'Winquora isolated driver acceptance'
+$root = 'C:\WinlumaDriverLab'
+$taskName = 'Winluma isolated driver acceptance'
 $evidence = Join-Path $root 'Evidence'
 $app = Join-Path $env:ProgramFiles 'Windows Setup Manager\WindowsSetupManager.exe'
 $broker = Join-Path $env:ProgramFiles 'Windows Setup Manager\Wsm.DriverHost.exe'
@@ -19,7 +19,7 @@ function Write-Lab([string]$Message) {
 function Confirm-LabGuest {
     $machine = Get-CimInstance Win32_ComputerSystem
     $os = Get-CimInstance Win32_OperatingSystem
-    if ($env:COMPUTERNAME -ine 'WinquoraLab' -or $machine.Manufacturer -cne 'Winquora Lab' -or
+    if ($env:COMPUTERNAME -ine 'WinlumaLab' -or $machine.Manufacturer -cne 'Winluma Lab' -or
         $machine.Model -cne 'Disposable driver VM' -or $os.ProductType -ne 1 -or
         [int]$os.BuildNumber -lt 22000 -or ![Environment]::Is64BitProcess -or
         @(Get-CimInstance Win32_Processor | Where-Object Architecture -NE 9).Count) {
@@ -141,7 +141,7 @@ function Start-NextBoot {
     Restart-Computer -Force
 }
 
-if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
+if ($env:COMPUTERNAME -ine 'WinlumaLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
     if (Test-Path "$PSScriptRoot\update.ps1") {
@@ -155,7 +155,7 @@ try {
             return
         }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
-        foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winquora-Setup.exe','portable.zip','old','new')) {
+        foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winluma-Setup.exe','portable.zip','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
         $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
@@ -175,10 +175,10 @@ try {
     Write-Lab "WINDOWS $($os.Caption) build=$($os.BuildNumber) boot=$($os.LastBootUpTime.ToUniversalTime().ToString('o'))"
     if (Test-Path (Join-Path $evidence 'Restored.json')) { return }
     if (!(Test-Path (Join-Path $evidence 'Baseline.json'))) {
-        $setup = Start-Process -FilePath (Join-Path $root 'Winquora-Setup.exe') -ArgumentList @(
+        $setup = Start-Process -FilePath (Join-Path $root 'Winluma-Setup.exe') -ArgumentList @(
             '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/LANG=english') -Wait -PassThru
         if ($setup.ExitCode -ne 0 -or !(Test-Path -LiteralPath $broker)) {
-            throw "Winquora setup exit=$($setup.ExitCode); expected x64 broker: $broker"
+            throw "Winluma setup exit=$($setup.ExitCode); expected x64 broker: $broker"
         }
         Expand-Archive -LiteralPath "$root\portable.zip" -DestinationPath "$root\portable"
         $portable = "$root\portable\WindowsSetupManager.exe"
@@ -204,7 +204,7 @@ try {
             $entry = @($available | Where-Object { $_.Instance -ieq $id -and $_.CurrentHash -ieq $oldHash -and $_.Hash -ieq $newHash })
             if ($entry.Count -ne 1) {
                 Invoke-Pnp @('/enum-devices','/instanceid',$id,'/drivers')
-                throw "Expected one Winquora candidate with both verified INF hashes for $id."
+                throw "Expected one Winluma candidate with both verified INF hashes for $id."
             }
             Write-Lab "PLAN $id $($entry[0].CurrentInf) $($entry[0].CurrentVersion) -> $($entry[0].Inf) $($entry[0].Version)"
             $entry[0]
@@ -216,7 +216,7 @@ try {
         $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
         if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
             !$rows[0].BackupId -or $rows[0].BackupId -ne $rows[1].BackupId) {
-            throw "Both updates must be accepted by Winquora in the same backup batch. Results: $($rows.Status -join ', ')."
+            throw "Both updates must be accepted by Winluma in the same backup batch. Results: $($rows.Status -join ', ')."
         }
         Start-NextBoot
         return
@@ -235,8 +235,8 @@ try {
     }
     $null = Write-Phase Restored
     Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
-    Write-Lab 'WINQUORA-LAB PASS BATCH-REBOOT-ROLLBACK'
+    Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'
 } catch {
-    Write-Lab ("WINQUORA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
+    Write-Lab ("WINLUMA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
     throw
 }

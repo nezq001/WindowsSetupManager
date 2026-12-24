@@ -19,7 +19,7 @@ internal static class SystemRestoreLab
         Require(baseline.ClientWindows && baseline.Administrator && baseline.Status == RestorePointInventoryStatus.Complete && baseline.CanPrepare,
             "complete client-only elevated inventory");
         var plan = SystemRestorePoints.Prepare(baseline);
-        Require(plan.Description.StartsWith("Winquora restore point ", StringComparison.Ordinal) &&
+        Require(plan.Description.StartsWith("Winluma restore point ", StringComparison.Ordinal) &&
             !baseline.Points.Any(point => point.Description == plan.Description), "fresh unique approved fixture description");
         // The hosted script enabled protection on the disposable image. This
         // is the same approved creation entry point used by the desktop UI.

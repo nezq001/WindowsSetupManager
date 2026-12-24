@@ -14,21 +14,26 @@ $install = Join-Path $env:ProgramFiles 'Windows Setup Manager'
 $packageDirectory = Join-Path $root 'dist'
 $expectedDirectory = Join-Path $root 'build'
 $published = ![string]::IsNullOrEmpty($PublishedTag)
-$signedRelease = $PublishedTag -ceq 'v1.1.0'
+$signedRelease = $PublishedTag -ceq 'v1.2.0'
+$current = !$published -or $signedRelease
+if($PublishedTag -ceq 'v1.1.0' -and ($SetupSha256 -ne 'c0b8c9e4e4b7bf31e4858e2d8aaac3fdcfafc464ab1e1ab951c6b4b4183e538d' -or $PortableSha256 -ne '9448d1545d476b0e188394037f3f29daae7fecbf4cad19b90bc8001909f40003')){throw 'Pinned 1.1.0 packages required'}
 $upgrade = ![string]::IsNullOrEmpty($UpgradeFromTag)
 $setupName = 'WindowsSetupManager-Setup-x64.exe'
 $portableName = 'WindowsSetupManager-Portable-x64.zip'
-$validSource = if ($signedRelease) { $UpgradeFromTag -ceq 'v1.0.0' -and
+if($current){$setupName='Winluma-Setup-x64.exe';$portableName='Winluma-Portable-x64.zip'}
+$previousName='WindowsSetupManager-Setup-x64.exe'
+$validSource = if ($signedRelease) { $UpgradeFromTag -ceq 'v1.1.0' -and $PreviousSetupSha256 -eq 'c0b8c9e4e4b7bf31e4858e2d8aaac3fdcfafc464ab1e1ab951c6b4b4183e538d'
+} elseif ($PublishedTag -eq 'v1.1.0') { $UpgradeFromTag -ceq 'v1.0.0' -and
     $PreviousSetupSha256 -ceq '389fe014957d5908b458704dea38c7e0d32fb1bd8317677854378226c9b4fe4f'
 } else { $UpgradeFromTag -cmatch '^v(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+$' }
 if ($upgrade -and (!$published -or $PortableOnly -or !$validSource -or
     $PreviousSetupSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'A verified earlier release installer is required for upgrade acceptance' }
 if ($published) {
-    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0|1\.1\.0)$' -or
+    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0|1\.1\.0|1\.2\.0)$' -or
         $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw 'Exact published source and both verified package checksums are required'
     }
-    if ($upgrade -and !$signedRelease -and $PublishedTag -ne 'v1.0.0') {
+    if ($upgrade -and !$signedRelease -and $PublishedTag -notin @('v1.0.0','v1.1.0')) {
         $sameChannel = $PublishedTag.Split('-')[0] -eq $UpgradeFromTag.Split('-')[0]
         if ((!$sameChannel -and $UpgradeFromTag.Contains('-rc.')) -or
             ($sameChannel -and [int]($UpgradeFromTag.Split('.')[-1]) -ge [int]($PublishedTag.Split('.')[-1]))) {
@@ -42,15 +47,15 @@ if ($published) {
     $release = $metadata | ConvertFrom-Json
     if ($release.tagName -cne $PublishedTag -or $release.isDraft -or
         ($PublishedTag.Contains('-') -ne $release.isPrerelease)) { throw 'Unexpected published release metadata' }
-    $packageDirectory = Join-Path $env:RUNNER_TEMP ('winquora-published-' + [Guid]::NewGuid().ToString('N'))
+    $packageDirectory = Join-Path $env:RUNNER_TEMP ('winluma-published-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $packageDirectory | Out-Null
     gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern $setupName --pattern $portableName --pattern SHA256SUMS.txt
     if ($LASTEXITCODE -ne 0) { throw 'Published release assets could not be downloaded' }
     if ($signedRelease) {
-        $publisher=$env:WINQUORA_PUBLISHER_SHA256
-        $signer=$env:WINQUORA_MANIFEST_SHA256
+        $publisher=$env:WINLUMA_PUBLISHER_SHA256
+        $signer=$env:WINLUMA_MANIFEST_SHA256
         if($publisher -notmatch '^[a-f0-9]{64}$' -or $signer -notmatch '^[a-f0-9]{64}$' -or $signer -eq $publisher) {
-            throw 'Configure independent certificate pins in repository variables before testing v1.1.0.'
+            throw 'Configure independent certificate pins in repository variables before testing v1.2.0.'
         }
         gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern release-manifest.p7m
         if($LASTEXITCODE){throw 'Missing signed release manifest.'}
@@ -70,11 +75,11 @@ if ($published) {
     }
     if ($upgrade) {
         $previousDirectory = New-Item -ItemType Directory -Path (Join-Path $packageDirectory 'previous')
-        gh release download $UpgradeFromTag --repo $env:GITHUB_REPOSITORY --dir $previousDirectory.FullName --pattern $setupName --pattern SHA256SUMS.txt
+        gh release download $UpgradeFromTag --repo $env:GITHUB_REPOSITORY --dir $previousDirectory.FullName --pattern $previousName --pattern SHA256SUMS.txt
         if ($LASTEXITCODE -ne 0) { throw 'Previous published installer could not be downloaded' }
-        $previousSetup = Join-Path $previousDirectory.FullName $setupName
+        $previousSetup = Join-Path $previousDirectory.FullName $previousName
         $previousManifest = @(Get-Content -LiteralPath (Join-Path $previousDirectory.FullName 'SHA256SUMS.txt'))
-        if ($previousManifest -cnotcontains "$PreviousSetupSha256  $setupName" -or
+        if ($previousManifest -cnotcontains "$PreviousSetupSha256  $previousName" -or
             (Get-FileHash -Algorithm SHA256 -LiteralPath $previousSetup).Hash.ToLowerInvariant() -cne $PreviousSetupSha256 -or
             (Get-Item -LiteralPath $previousSetup).VersionInfo.ProductVersion.Trim() -cne $UpgradeFromTag.Substring(1)) {
             throw 'Previous installer checksum or version mismatch'
@@ -83,7 +88,7 @@ if ($published) {
     Write-Output ('Published package checksums verified on Windows 11 build {0}, {1}.' -f $os.BuildNumber,[Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
 }
 $setup = Join-Path $packageDirectory $setupName
-$portable = Join-Path $env:RUNNER_TEMP ('winquora-portable-' + [Guid]::NewGuid().ToString('N'))
+$portable = Join-Path $env:RUNNER_TEMP ('winluma-portable-' + [Guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath (Join-Path $packageDirectory $portableName) -DestinationPath $portable
 $portableExe = Join-Path $portable 'WindowsSetupManager.exe'
 if (Test-Path (Join-Path $portable 'Wsm.DriverHost.exe')) { throw 'Portable unexpectedly contains privileged broker' }
