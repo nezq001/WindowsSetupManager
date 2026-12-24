@@ -109,8 +109,16 @@ function Get-LabActiveDriver([string]$Instance) {
         $properties[$property.KeyName] = $property.Data
     }
     $inf = $properties.DEVPKEY_Device_DriverInfPath
-    if ($inf -notmatch 'A[0-9a-z_.-]+.infz' -or $null -eq $properties.DEVPKEY_Device_ProblemCode) {
-        throw "Windows did not supply the active INF or problem code for $Instance."
+    if ($inf -notmatch '\A[0-9a-z_.-]+\.inf\z') { throw "PnP did not supply the active INF for $Instance." }
+    $problem = $properties.DEVPKEY_Device_ProblemCode
+    if ($null -eq $problem) {
+        $literalInstance = $Instance.Replace('\','\\').Replace("'","\'")
+        $detected = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID='$literalInstance'" |
+            Where-Object { $_.DeviceID -ieq $Instance -and $_.Present -eq $true })
+        if ($detected.Count -ne 1 -or $null -eq $detected[0].ConfigManagerErrorCode) {
+            throw "Windows did not supply a problem code for $Instance."
+        }
+        $problem = $detected[0].ConfigManagerErrorCode
     }
     [pscustomobject]@{
         Inf=$inf
@@ -119,7 +127,7 @@ function Get-LabActiveDriver([string]$Instance) {
         Version=$properties.DEVPKEY_Device_DriverVersion
         Provider=$properties.DEVPKEY_Device_DriverProvider
         ClassGuid=([guid]$properties.DEVPKEY_Device_ClassGuid).ToString('D')
-        ProblemCode=$properties.DEVPKEY_Device_ProblemCode
+        ProblemCode=$problem
     }
 }
 

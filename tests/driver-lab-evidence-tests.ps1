@@ -88,6 +88,39 @@ $rows[1].Id = [guid]::NewGuid()
 Require-Rejection { Assert-LabTransition $baseline $installed $restored $rows $true } 'verified batch'
 Write-Output 'PASS synthetic driver-lab evidence: two boots, batch identity, exact INF identity and rollback aliases.'
 
+& {
+    $fixtureInstance = 'ROOT\WINQUORA_FIXTURE\1'
+    $fixtureInf = 'OEM42.inf'
+    function Get-PnpDevice {
+        param([switch]$PresentOnly,[string]$InstanceId)
+        [pscustomobject]@{InstanceId=$InstanceId}
+    }
+    function Get-PnpDeviceProperty {
+        [pscustomobject]@{KeyName='DEVPKEY_Device_DriverInfPath'; Data=$fixtureInf}
+        [pscustomobject]@{KeyName='DEVPKEY_Device_ClassGuid'; Data='4d36e96e-e325-11ce-bfc1-08002be10318'}
+        [pscustomobject]@{KeyName='DEVPKEY_Device_DriverInfSection'; Data='FixtureSection'}
+        [pscustomobject]@{KeyName='DEVPKEY_Device_DriverVersion'; Data='1.0'}
+        [pscustomobject]@{KeyName='DEVPKEY_Device_DriverProvider'; Data='Fixture'}
+    }
+    function Get-CimInstance {
+        param([string]$ClassName,[string]$Filter)
+        if ($Filter -cne "DeviceID='ROOT\\WINQUORA_FIXTURE\\1'") { throw 'Incorrect WQL literal.' }
+        [pscustomobject]@{DeviceID=$fixtureInstance; Present=$true; ConfigManagerErrorCode=0}
+    }
+    function Get-FileHash {
+        param([string]$LiteralPath,[string]$Algorithm)
+        if ($LiteralPath -ine (Join-Path (Join-Path $env:windir 'INF') $fixtureInf)) { throw 'Incorrect INF location.' }
+        [pscustomobject]@{Hash='a'*64}
+    }
+    $readback = Get-LabActiveDriver $fixtureInstance
+    if ($readback.Inf -cne 'OEM42.inf' -or $readback.ProblemCode -ne 0 -or $readback.Hash -ne ('a'*64)) {
+        throw 'Synthetic PnP evidence did not match the expected fixture.'
+    }
+    $fixtureInf = '..\OEM42.inf'
+    Require-Rejection { Get-LabActiveDriver $fixtureInstance } 'PnP did not supply the active INF'
+}
+Write-Output 'PASS synthetic PnP provider: exact INF syntax, local path and Config Manager health fallback.'
+
 if ($HostedObservation) {
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
         throw 'Disposable hosted runner required.'
