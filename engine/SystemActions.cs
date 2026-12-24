@@ -44,8 +44,8 @@ namespace Wsm
                         "Windows Update will search for applicable drivers. This may take several minutes. Supported offers can be staged in the Driver Store."),false));
             if(section=="drivers")
                 actions.Add(new SystemAction("backup-drivers",T(en,"Сохранить OEM-драйверы","Back up OEM drivers"),
-                    T(en,"Скопировать доступные пакеты OEM из Driver Store в новую папку WindowsSetupManager в локальных данных пользователя. Потребуется место на диске.",
-                        "Copy readable OEM packages from Driver Store into a new WindowsSetupManager folder under local app data. This uses disk space."),false));
+                    T(en,"Скопировать доступные пакеты OEM из Driver Store в новую папку резервных копий в локальных данных пользователя. Потребуется место на диске.",
+                        "Copy readable OEM packages from Driver Store into a new backup folder under local app data. This uses disk space."),false));
             if(section=="home" || section=="repair")
                 actions.Add(new SystemAction("scan-updates",T(en,"Проверить Windows Update","Check Windows Update"),
                     T(en,"Запросить применимые обновления у службы обновлений Windows. Установка выполняется отдельно.",
@@ -127,7 +127,7 @@ namespace Wsm
             try
             {
                 session=Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session",true));
-                session.ClientApplicationID="Windows Setup Manager";
+                session.ClientApplicationID="Winluma";
                 search=session.CreateUpdateSearcher();
                 search.Online=online;
                 result=search.Search(drivers ? "IsInstalled=0 and IsHidden=0 and Type='Driver'" : "IsInstalled=0 and IsHidden=0");
@@ -157,7 +157,7 @@ namespace Wsm
                                 if(new[]{"Net","SCSIAdapter","HDC","Storage","StorageVolume"}.Contains(deviceClass,StringComparer.OrdinalIgnoreCase))
                                     s+="\n   "+T(en,"Внимание: изменение может прервать подключение или загрузку Windows.","Caution: changing this driver may interrupt connectivity or Windows startup.");
                                 if(deviceClass.Equals("Firmware",StringComparison.OrdinalIgnoreCase))
-                                    s+="\n   "+T(en,"Установка прошивок через WSM недоступна.","Firmware installation through WSM is unavailable.");
+                                    s+="\n   "+T(en,"Установка прошивок через Winluma недоступна.","Firmware installation through Winluma is unavailable.");
                                 dynamic identity=null;
                                 try {
                                     identity=u.Identity;

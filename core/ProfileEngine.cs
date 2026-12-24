@@ -318,7 +318,7 @@ namespace Wsm
                     if(selected.Length==0) throw new InvalidOperationException(en?"Refresh the recovery list.":"Обновите список изменений.");
                     foreach(var e in selected) {
                         var s=Get(e.Id);var v=Read(s,false);
-                        if(!Same(v,e)&&!Same(v,Goal(s)))throw new IOException(Label(e.Id,en)+(en?" changed outside WSM. Undo stopped.":" изменено вне WSM. Откат остановлен."));
+                        if(!Same(v,e)&&!Same(v,Goal(s)))throw new IOException(Label(e.Id,en)+(en?" changed outside Winluma. Undo stopped.":" изменено вне Winluma. Откат остановлен."));
                         if(!Same(v,e))RequireWritable(s,e);
                     }
                     bool interrupted=b.State!="applied";

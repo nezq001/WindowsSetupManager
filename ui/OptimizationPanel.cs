@@ -136,8 +136,8 @@ namespace Wsm
             bool privacy=page=="privacy",showPresets=page=="optimization"||page=="profiles";
             var selected=privacy?privacyChosen:chosen;
             string[] keys=privacy?ProfileEngine.Keys.Where(k=>ProfileEngine.Category(k,true)=="Privacy").ToArray():ProfileEngine.Keys;
-            Heading(Label(pages.First(p=>p.Id==page)),T("Настройте только выбранные параметры. Перед применением Winquora покажет исходное состояние и запишет его для отката.",
-                "Choose the settings to change. Review the original state before Winquora applies and records it for rollback."));
+            Heading(Label(pages.First(p=>p.Id==page)),T("Настройте только выбранные параметры. Перед применением Winluma покажет исходное состояние и запишет его для отката.",
+                "Choose the settings to change. Review the original state before Winluma applies and records it for rollback."));
             var presetButtons=new Dictionary<string,Button>();
             TextBlock presetInfo=null;
             if(showPresets){

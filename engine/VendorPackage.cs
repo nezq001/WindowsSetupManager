@@ -76,7 +76,7 @@ namespace Wsm
                 throw new InvalidDataException("ZIP, CAB or EXE required.");
             using(var identity=WindowsIdentity.GetCurrent())
                 if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                    throw new InvalidOperationException(en?"Open WSM without administrator rights to extract driver archives.":"Для извлечения архива откройте WSM без прав администратора.");
+                    throw new InvalidOperationException(en?"Open Winluma without administrator rights to extract driver archives.":"Для извлечения архива откройте Winluma без прав администратора.");
             var device=Current(selection);
             string root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-vendor-"+Guid.NewGuid().ToString("N"))).FullName;
             string archive=makeSnapshot?Path.Combine(root,"package"+extension.ToLowerInvariant()):path;
@@ -112,7 +112,7 @@ namespace Wsm
             if(!SupportsExtraction(selection))throw new InvalidOperationException("Vendor folder inspection is unavailable for this device.");
             using(var identity=WindowsIdentity.GetCurrent())
                 if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                    throw new InvalidOperationException(en?"Open WSM without administrator rights to inspect driver packages.":"Для проверки пакетов откройте WSM без прав администратора.");
+                    throw new InvalidOperationException(en?"Open Winluma without administrator rights to inspect driver packages.":"Для проверки пакетов откройте Winluma без прав администратора.");
             var device=Current(selection);
             // The selected folder belongs to the user. Keep a separately owned
             // immutable snapshot and only clean that snapshot when preview ends.
@@ -338,7 +338,7 @@ namespace Wsm
         {
             if(!Directory.Exists(root))return;
             EnsureOrdinary(root);
-            // Workspaces are created by WSM. Do not recursively clean a tree
+            // Workspaces are created by Winluma. Do not recursively clean a tree
             // which was replaced with reparse points.
             foreach(string ignored in Files(root,false)){}
             Directory.Delete(root,true);

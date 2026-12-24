@@ -96,10 +96,10 @@ namespace Wsm
             },false));
             bool elevated=ServiceManager.Administrator;
             body.Children.Add(Surface(Txt(
-                elevated?T("Доступ администратора. Winquora сохраняет исходный тип запуска или состояние перед изменением. Запуск и остановка доступны, когда проверены зависимости и возможность восстановления.",
-                           "Administrator access. Winquora saves the original startup mode or runtime state before changing it. Start and stop are available when dependencies and recovery conditions have been checked."):
-                         T("Доступ только для чтения. Для изменений запустите установленную копию Winquora от имени администратора.",
-                           "Read-only access. To make changes, launch the installed Winquora as administrator."),
+                elevated?T("Доступ администратора. Winluma сохраняет исходный тип запуска или состояние перед изменением. Запуск и остановка доступны, когда проверены зависимости и возможность восстановления.",
+                           "Administrator access. Winluma saves the original startup mode or runtime state before changing it. Start and stop are available when dependencies and recovery conditions have been checked."):
+                         T("Доступ только для чтения. Для изменений запустите установленную копию Winluma от имени администратора.",
+                           "Read-only access. To make changes, launch the installed Winluma as administrator."),
                 13,Muted,false)));
             var loading=Txt(T("Чтение служб Windows…","Reading Windows services…"),14,Muted,false);
             body.Children.Add(loading);
@@ -241,9 +241,9 @@ namespace Wsm
                         string title=T("Восстановить тип запуска?","Restore startup mode?");
                         var intent=state=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
                         string summary=state=="Original"?entry.Name+"\n"+ServiceMode(backup.Original)+"\n\n"+
-                            T("Winquora проверит исходную конфигурацию и завершит восстановление.","Winquora will verify the original configuration and finalize recovery."):
+                            T("Winluma проверит исходную конфигурацию и завершит восстановление.","Winluma will verify the original configuration and finalize recovery."):
                             entry.Name+"\n"+ServiceMode(config)+" → "+ServiceMode(backup.Original)+"\n\n"+
-                            T("Winquora проверит конфигурацию службы и резервную копию. Если служба изменилась, откат будет остановлен.","Winquora verifies the service configuration and backup. A conflicting change stops recovery.");
+                            T("Winluma проверит конфигурацию службы и резервную копию. Если служба изменилась, откат будет остановлен.","Winluma verifies the service configuration and backup. A conflicting change stops recovery.");
                         if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;RunAction(title,()=>ServiceManager.Restore(backup,config,intent,english));}
                     },true);rollback.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(rollback);
                 }
@@ -269,7 +269,7 @@ namespace Wsm
                 panel.Children.Add(actions);
                 if(entry.Dependents!=null&&(entry.Dependents.Length!=0||!String.IsNullOrEmpty(config.LoadGroup)))
                     panel.Children.Add(Txt(T("Обратимое отключение заблокировано из-за зависимых служб или участия в группе загрузки.","Reversible disabling is blocked by dependent services or load-order group membership."),13,Muted,false));
-            }else if(!entry.Supported)panel.Children.Add(Txt(T("Инвентаризация: изменение этой службы в Winquora недоступно.","Inventory only. Changes to this service are unavailable in Winquora."),13,Muted,false));
+            }else if(!entry.Supported)panel.Children.Add(Txt(T("Инвентаризация: изменение этой службы в Winluma недоступно.","Inventory only. Changes to this service are unavailable in Winluma."),13,Muted,false));
             if(entry.RuntimeBackup!=null)panel.Children.Add(Txt(T("Изменение типа запуска недоступно, пока не завершено восстановление состояния службы.","Startup-mode changes are blocked until runtime recovery is finalized."),13,Muted,false));
             ShowServiceRuntimeControls(panel,entry,elevated,impact);
             detail.Children.Add(Surface(panel));
@@ -294,8 +294,8 @@ namespace Wsm
                 T("Зависимости: ","Dependencies: ")+ServiceListText(entry.Configuration.Dependencies)+"\n"+
                 T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents)+"\n\n"+
                 (target==ServiceRuntimeState.Stopped&&impact!=null?impact+"\n\n":"")+
-                T("Winquora проверит конфигурацию и состояние службы. Для запуска и остановки требуются уже работающие зависимости и отсутствие зависимых служб. Службы могут самостоятельно изменить состояние, а приложения — потерять незавершённые операции. Восстановление возвращает состояние запуска службы, но не её прежний процесс или данные приложения.",
-                  "Winquora checks the service configuration and state. Start and stop require dependencies to be already running and no dependent services. Services may change state on their own, and apps may lose unfinished operations. Recovery restores the running or stopped state, not the former process or application data.");
+                T("Winluma проверит конфигурацию и состояние службы. Для запуска и остановки требуются уже работающие зависимости и отсутствие зависимых служб. Службы могут самостоятельно изменить состояние, а приложения — потерять незавершённые операции. Восстановление возвращает состояние запуска службы, но не её прежний процесс или данные приложения.",
+                  "Winluma checks the service configuration and state. Start and stop require dependencies to be already running and no dependent services. Services may change state on their own, and apps may lose unfinished operations. Recovery restores the running or stopped state, not the former process or application data.");
         }
 
         private void ShowServiceRuntimeControls(StackPanel panel,ServiceEntry entry,bool elevated,string impact)
@@ -327,7 +327,7 @@ namespace Wsm
                         string title=T("Восстановить состояние службы?","Restore runtime state?");
                         string summary=state=="Original"?entry.DisplayName+"  ("+entry.Name+")\n"+
                             ServiceState(backup.Original.State.ToString())+"\n\n"+
-                            T("Winquora проверит исходную конфигурацию и состояние, затем завершит восстановление.","Winquora will verify the original configuration and state, then finalize recovery."):
+                            T("Winluma проверит исходную конфигурацию и состояние, затем завершит восстановление.","Winluma will verify the original configuration and state, then finalize recovery."):
                             ServiceRuntimePreview(entry,backup.Original.State,impact);
                         var intent=state=="Original"?ServiceRestoreIntent.FinalizeOriginal:ServiceRestoreIntent.ReverseVerifiedTarget;
                         if(PreviewConfirm(title,summary,T("Восстановить","Restore"))){bool english=en;
@@ -368,10 +368,10 @@ namespace Wsm
             panel.Children.Add(Txt(mayControl?T("Проверка запроса управления службой","Verifying service control request"):
                 T("Проверка исходного состояния и журнала","Checking original state and recovery journal"),17,Fg,true));
             var status=Txt(mayControl?
-                T("Winquora проверяет службу и журнал. Windows может продолжать уже отправленный запрос, если прекратить ожидание.",
-                  "Winquora is checking the service and journal. Windows may continue a submitted request if you stop waiting."):
-                T("Winquora проверяет исходное состояние перед завершением восстановления.",
-                  "Winquora is verifying the original state before finalizing recovery."),14,Muted,false);
+                T("Winluma проверяет службу и журнал. Windows может продолжать уже отправленный запрос, если прекратить ожидание.",
+                  "Winluma is checking the service and journal. Windows may continue a submitted request if you stop waiting."):
+                T("Winluma проверяет исходное состояние перед завершением восстановления.",
+                  "Winluma is verifying the original state before finalizing recovery."),14,Muted,false);
             status.Margin=new Thickness(0,8,0,10);panel.Children.Add(status);
             if(BrandDesign.Motion)panel.Children.Add(new ProgressBar{Height=5,IsIndeterminate=true,Foreground=Accent});
             Button cancel=null;

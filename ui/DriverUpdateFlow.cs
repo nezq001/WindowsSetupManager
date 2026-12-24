@@ -17,8 +17,8 @@ namespace Wsm
             var remoteRows=external.Select(o=>o.Device+" • "+o.Source+"\n"+o.Instance+"\n"+o.CurrentInf+" ("+o.CurrentVersion+")\n"+
                 o.Title+"\n"+T("Будет загружен и проверен конкретный INF.","The exact INF will be downloaded and verified.")+"\n"+
                 (o.Vendor==null?"":o.Vendor.Page+"\n"+o.Vendor.Download+"\n")+DriverTicket.Risk(o.ClassGuid,en));
-            string summary=T("Winquora проверит все выбранные исходные драйверы, загрузит внешние пакеты и проверит совместимость, подпись и ранг. После уточнения INF будет показан план установки. Все исходные пакеты сохраняются до первого обновления; сбой или перезагрузка остановят очередь.",
-                "Winquora will check all selected original drivers, download external packages and verify compatibility, signature and rank. After resolving the exact INFs, the installation plan will be shown. All original packages are backed up before the first update; a failure or restart stops the queue.")+"\n\n"+
+            string summary=T("Winluma проверит все выбранные исходные драйверы, загрузит внешние пакеты и проверит совместимость, подпись и ранг. После уточнения INF будет показан план установки. Все исходные пакеты сохраняются до первого обновления; сбой или перезагрузка остановят очередь.",
+                "Winluma will check all selected original drivers, download external packages and verify compatibility, signature and rank. After resolving the exact INFs, the installation plan will be shown. All original packages are backed up before the first update; a failure or restart stops the queue.")+"\n\n"+
                 T("Резервные копии","Driver backups")+"\n"+DriverCenter.BackupRoot+"\n\n"+
                 T("Выбрано устройств ","Devices selected ")+(local.Length+external.Length)+"\n\n"+String.Join("\n\n",localRows.Concat(remoteRows));
             if(acceptingVendor)summary+="\n\n"+T("Откройте перечисленные официальные сайты и прочитайте условия лицензий. Подтверждение означает согласие на загрузку всех выбранных пакетов производителей. Условия Windows Update будут показаны при необходимости.",

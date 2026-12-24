@@ -105,8 +105,8 @@ namespace Wsm
                     "Open Windows System Protection. For a protected drive, select Create and enter a description."), false));
             if (section == "services")
                 list.Add(new SystemAction("maint.services", T(en,"Открыть управление службами","Open Services console"),
-                    T(en,"Системная консоль показывает зависимости и доступные для вашей учётной записи действия. Изменения вступают в силу через Windows и не сохраняются в журнале отката WSM.",
-                    "The system console shows dependencies and actions available to your account. Changes made there are outside WSM undo history."), false));
+                    T(en,"Системная консоль показывает зависимости и доступные для вашей учётной записи действия. Изменения вступают в силу через Windows и не сохраняются в журнале отката Winluma.",
+                    "The system console shows dependencies and actions available to your account. Changes made there are outside Winluma undo history."), false));
             return list.ToArray();
         }
 

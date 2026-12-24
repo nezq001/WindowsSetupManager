@@ -9,7 +9,7 @@ namespace Wsm
 {
     public static class ReleaseEngine
     {
-        public const string Version="1.1.0";
+        public const string Version="1.2.0";
         internal static void RequireVersion(string version)
         {
             if(version==null || version.Length>64 || !Regex.IsMatch(version,@"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?\z"))
@@ -69,8 +69,8 @@ namespace Wsm
         internal static string Check(bool en,bool beta,out string version)
         {
             version=null;
-            var q=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/nezq001/WindowsSetupManager/releases"+(beta?"?per_page=20":"/latest"));
-            q.UserAgent="Winquora/"+Version;
+            var q=(HttpWebRequest)WebRequest.Create("https://api.github.com/repositories/1509151846/releases"+(beta?"?per_page=20":"/latest"));
+            q.UserAgent="Winluma/"+Version;
             q.AllowAutoRedirect=false; q.Timeout=15000; q.ReadWriteTimeout=15000;
             try {
                 using(var response=(HttpWebResponse)q.GetResponse()){
@@ -101,7 +101,7 @@ namespace Wsm
                             notes=body as string??"";
                         }
                         return version==null?(en?"No newer release found.":"Новых версий не найдено."):
-                            "Winquora "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
+                            "Winluma "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
                     }
                 }
             } catch(WebException e){

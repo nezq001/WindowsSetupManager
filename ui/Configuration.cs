@@ -50,7 +50,7 @@ public partial class Shell {
         return dialog.ShowDialog()==true;
     }
     private void Recovery(){
-        Heading(T("Восстановление","Recovery"),T("Откат изменений, сохранённых в журналах Winquora.","Restore changes recorded in Winquora's journals."));
+        Heading(T("Восстановление","Recovery"),T("Откат изменений, сохранённых в журналах Winluma.","Restore changes recorded in Winluma's journals."));
         RenderRecoveryOverview();
         RenderSystemRestorePointPanel();
         var row=new WrapPanel();body.Children.Add(row);bool english=en;

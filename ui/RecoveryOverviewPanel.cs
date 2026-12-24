@@ -146,7 +146,7 @@ namespace Wsm
         private void SaveRecoveryOverviewReport(RecoveryOverviewSnapshot snapshot,bool includePaths)
         {
             var dialog=new SaveFileDialog{
-                FileName="winquora-recovery-status-"+DateTime.Now.ToString("yyyyMMdd")+".txt",
+                FileName="winluma-recovery-status-"+DateTime.Now.ToString("yyyyMMdd")+".txt",
                 Filter=T("Текстовый отчёт (*.txt)|*.txt","Text report (*.txt)|*.txt"),
                 DefaultExt=".txt",AddExtension=true,OverwritePrompt=true
             };
