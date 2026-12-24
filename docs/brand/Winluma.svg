@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="Winluma">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.85" y2="1">
+      <stop stop-color="#263777"/><stop offset=".64" stop-color="#17234d"/><stop offset="1" stop-color="#101930"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="12" y1="39" x2="54" y2="18">
+      <stop stop-color="#b2a0ff"/><stop offset=".46" stop-color="#8cadff"/><stop offset="1" stop-color="#46f4df"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="url(#tile)" stroke="#6479bd" stroke-width=".8"/>
+  <path d="M11 22 20 45 Q22 50 24.5 45 L32 29 39.5 45 Q42 50 44 45 L53 16" fill="none" stroke="url(#ribbon)" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+  <path d="M32 6 Q33 14 41 15 Q33 16 32 24 Q31 16 23 15 Q31 14 32 6Z" fill="#ebffff"/>
+</svg>
