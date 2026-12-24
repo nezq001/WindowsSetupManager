@@ -12,7 +12,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Wsm
 {
-    public enum StartupFolderState { Registered, Unsupported, Prepared, Disabled, RestorePending, Restored, Conflict, Unavailable }
+    public enum StartupFolderState { Registered, Unsupported, Prepared, Disabled, RestorePending, Restored, Conflict, Unavailable, StagedRecord }
 
     public sealed class StartupFolderEntry
     {
@@ -244,10 +244,10 @@ namespace Wsm
         private static extern int NtSetInformationFile(SafeFileHandle file, out StartupIoStatusBlock ioStatus, IntPtr information, uint length, int informationClass);
         [DllImport("ntdll.dll", ExactSpelling = true)]
         private static extern uint RtlNtStatusToDosError(int status);
-        private static void RenameStartupRelative(SafeFileHandle source, SafeFileHandle targetDirectory, string name)
+        private static void RenameRelativeNoReplace(SafeFileHandle source, SafeFileHandle targetDirectory, string name)
         {
             if (String.IsNullOrEmpty(name) || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                name == "." || name == "..") throw new IOException("Startup rename target is not a direct filename.");
+                name == "." || name == "..") throw new IOException("Rename target is not a direct filename.");
             byte[] bytes = Encoding.Unicode.GetBytes(name);
             int rootOffset = IntPtr.Size == 8 ? 8 : 4;
             int sizeOffset = rootOffset + IntPtr.Size, nameOffset = sizeOffset + sizeof(uint), size = nameOffset + bytes.Length + sizeof(char);
@@ -405,9 +405,45 @@ namespace Wsm
             using (var handle = OpenOrdinary(path, Read, ShareRead))
             using (var stream = new FileStream(handle, FileAccess.Read))
             {
+                if (Inspect(handle, path).Size == 0) { ExplicitPrivateFileSecurity(stream); return false; }
                 ValidateStartupIntent(stream, path, record, journalHash, kind, cancel);
                 return true;
             }
+        }
+
+        private static bool EmptyStartupMarker(string path)
+        {
+            if (!PathPresent(path)) return false;
+            using (var handle = OpenOrdinary(path, Read, ShareRead))
+            using (var file = new FileStream(handle, FileAccess.Read))
+            {
+                long size = Inspect(handle, path).Size;
+                ExplicitPrivateFileSecurity(file);
+                return size == 0;
+            }
+        }
+
+        private static FileStream OpenOrPublishStartupMarker(string path, object record)
+        {
+            if (!PathPresent(path)) return WritePrivateRecord(path, record, true);
+            var observed = new FileStream(OpenOrdinary(path, Read, ShareRead), FileAccess.Read);
+            try
+            {
+                if (Inspect(observed.SafeFileHandle, path).Size != 0) return observed;
+                ExplicitPrivateFileSecurity(observed);
+            }
+            catch { observed.Dispose(); throw; }
+            observed.Dispose();
+            // Empty private markers from older versions carry no bytes of intent.
+            // Explicit recovery has already revalidated the journal and exact shortcut.
+            using (var handle = OpenOrdinary(path, Read | Delete, 0))
+            using (var empty = new FileStream(handle, FileAccess.Read))
+            {
+                if (Inspect(handle, path).Size != 0) throw new IOException("The incomplete Startup marker changed during review.");
+                ExplicitPrivateFileSecurity(empty);
+                MarkDelete(handle);
+            }
+            return WritePrivateRecord(path, record, true);
         }
         private static void ValidateStartupIntent(FileStream stream, string path, StartupRecord record, string journalHash, string kind, CancellationToken cancel)
         {
@@ -418,8 +454,7 @@ namespace Wsm
         }
         private static FileStream OpenStartupIntent(string path, StartupRecord record, string journalHash, CancellationToken cancel)
         {
-            var stream = PathPresent(path) ? new FileStream(OpenOrdinary(path, Read, ShareRead), FileAccess.Read) :
-                WritePrivateRecord(path, new StartupIntent { Version = 2, Id = record.Id, JournalHash = journalHash, Kind = "Restore" }, true);
+            var stream = OpenOrPublishStartupMarker(path, new StartupIntent { Version = 2, Id = record.Id, JournalHash = journalHash, Kind = "Restore" });
             try { ValidateStartupIntent(stream, path, record, journalHash, "Restore", cancel); return stream; }
             catch { stream.Dispose(); throw; }
         }
@@ -436,12 +471,15 @@ namespace Wsm
         {
             if (!PathPresent(path)) return null;
             using (var handle = OpenOrdinary(path, Read, ShareRead))
-            using (var stream = new FileStream(handle, FileAccess.Read)) return ReadQuarantineEvidence(stream, path, record, journalHash, cancel);
+            using (var stream = new FileStream(handle, FileAccess.Read))
+            {
+                if (Inspect(handle, path).Size == 0) { ExplicitPrivateFileSecurity(stream); return null; }
+                return ReadQuarantineEvidence(stream, path, record, journalHash, cancel);
+            }
         }
         private static FileStream OpenQuarantineEvidence(string path, StartupRecord record, string journalHash, string observed, CancellationToken cancel)
         {
-            var stream = PathPresent(path) ? new FileStream(OpenOrdinary(path, Read, ShareRead), FileAccess.Read) :
-                WritePrivateRecord(path, new StartupQuarantineEvidence { Version = 2, Id = record.Id, JournalHash = journalHash, SecurityDescriptor = observed }, true);
+            var stream = OpenOrPublishStartupMarker(path, new StartupQuarantineEvidence { Version = 2, Id = record.Id, JournalHash = journalHash, SecurityDescriptor = observed });
             try
             {
                 if (ReadQuarantineEvidence(stream, path, record, journalHash, cancel) != observed)
@@ -490,6 +528,8 @@ namespace Wsm
                 string intent = Path.Combine(scope.Backup, record.Id + ".intent"), restored = Path.Combine(scope.Backup, record.Id + ".restored");
                 bool hasIntent = StartupIntentExists(intent, record, journalHash, "Restore", cancel);
                 bool hasRestored = StartupIntentExists(restored, record, journalHash, "Restored", cancel);
+                bool emptyIntent = !hasIntent && EmptyStartupMarker(intent);
+                bool emptyRestored = !hasRestored && EmptyStartupMarker(restored);
                 bool held = PathPresent(item.BackupPath), source = PathPresent(item.Path);
                 if (hasRestored)
                 {
@@ -499,19 +539,22 @@ namespace Wsm
                 if (record.RootSecurity != scope.RootSecurity)
                 { item.State = StartupFolderState.Conflict; item.Message = "Startup folder permissions changed after the shortcut was reviewed."; return item; }
                 if (held == source) { item.State = StartupFolderState.Conflict; item.Message = "Both paths exist or neither path is available."; return item; }
+                if (emptyRestored && (held || (!hasIntent && !emptyIntent)))
+                { item.State = StartupFolderState.Conflict; item.Message = "An incomplete restoration marker conflicts with the current shortcut or intent."; return item; }
                 string actualHash;
-                bool moved = held || hasIntent;
+                bool moved = held || hasIntent || emptyIntent;
                 var actual = ReadStartupFile(held ? item.BackupPath : item.Path, cancel, out actualHash, moved ? record.Identity.SecurityDescriptor : null);
                 if (!StartupPayloadMatches(record.Identity, record.Hash, actual, actualHash) || (!moved && actual.SecurityDescriptor != record.Identity.SecurityDescriptor))
                 { item.State = StartupFolderState.Conflict; item.Message = "The saved shortcut identity or content changed."; return item; }
-                string evidence = QuarantineEvidence(Path.Combine(scope.Backup, record.Id + ".quarantine"), record, journalHash, cancel);
-                if ((held && evidence != null && evidence != actual.SecurityDescriptor) || (!moved && evidence != null))
+                string quarantine = Path.Combine(scope.Backup, record.Id + ".quarantine");
+                string evidence = QuarantineEvidence(quarantine, record, journalHash, cancel);
+                if ((held && evidence != null && evidence != actual.SecurityDescriptor) || (!moved && (evidence != null || EmptyStartupMarker(quarantine))))
                 { item.State = StartupFolderState.Conflict; item.Message = "The quarantined shortcut permissions changed after verification."; return item; }
                 item.ObservedAcl = actual.SecurityDescriptor;
-                item.State = held ? (hasIntent ? StartupFolderState.RestorePending : StartupFolderState.Disabled) :
-                    (hasIntent ? StartupFolderState.RestorePending : StartupFolderState.Prepared);
+                item.State = held ? (hasIntent || emptyIntent ? StartupFolderState.RestorePending : StartupFolderState.Disabled) :
+                    (hasIntent || emptyIntent ? StartupFolderState.RestorePending : StartupFolderState.Prepared);
                 item.CanDisable = item.State == StartupFolderState.Prepared;
-                item.CanRestore = held || hasIntent;
+                item.CanRestore = held || hasIntent || emptyIntent;
             }
             catch (Exception error)
             {
@@ -571,6 +614,15 @@ namespace Wsm
                 foreach (string path in paths.Where(p => !p.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
                 {
                     cancel.ThrowIfCancellationRequested();
+                    CleanupFileIdentity staged;
+                    if (TryPrivateStagedRecord(path, true, out staged))
+                    {
+                        rows.Add(new StartupFolderEntry { State = StartupFolderState.StagedRecord, Name = Path.GetFileName(path), Path = path,
+                            BackupPath = path, SizeBytes = staged.Size, RecordedUtc = DateTime.FromFileTimeUtc(staged.Created),
+                            LastWriteUtc = DateTime.FromFileTimeUtc(staged.Modified),
+                            Message = "Unpublished private record retained for review." });
+                        continue;
+                    }
                     string extension = Path.GetExtension(path);
                     if ((extension != ".held" && extension != ".intent" && extension != ".restored" && extension != ".quarantine") || !journals.Contains(Path.GetFileNameWithoutExtension(path)))
                         rows.Add(UnavailableStartup(path));
@@ -727,7 +779,7 @@ namespace Wsm
                                     if (intentFile != null) ExplicitPrivateFileSecurity(intentFile);
                                     if (quarantineFile != null) ExplicitPrivateFileSecurity(quarantineFile);
                                     cancel.ThrowIfCancellationRequested();
-                                    if (!finalize) RenameStartupRelative(handle, targetDirectory, Path.GetFileName(to));
+                                    if (!finalize) RenameRelativeNoReplace(handle, targetDirectory, Path.GetFileName(to));
                                 }
                                 file.Flush(true);
                                 var moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash, "Shortcut review after native move", originalSecurity);
@@ -743,7 +795,9 @@ namespace Wsm
                                     }
                                     if (!StartupMatches(record.Identity, record.Hash, moved, hash)) throw new IOException("Original shortcut permissions require recovery review.");
                                     scope.Verify();
-                                    using (var marker = WritePrivateRecord(Path.Combine(scope.Backup, id + ".restored"), new StartupIntent { Version = 2, Id = id, JournalHash = journalHash, Kind = "Restored" }, true)) { }
+                                    string completedPath = Path.Combine(scope.Backup, id + ".restored");
+                                    using (var marker = OpenOrPublishStartupMarker(completedPath, new StartupIntent { Version = 2, Id = id, JournalHash = journalHash, Kind = "Restored" }))
+                                        ValidateStartupIntent(marker, completedPath, record, journalHash, "Restored", CancellationToken.None);
                                 }
                                 else using (var evidence = OpenQuarantineEvidence(quarantine, record, journalHash, moved.SecurityDescriptor, CancellationToken.None)) { }
                                 var result = StartupRow(scope, record, journalHash);

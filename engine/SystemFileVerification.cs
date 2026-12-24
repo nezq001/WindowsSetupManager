@@ -11,6 +11,8 @@ namespace Wsm
     {
         internal static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
         private static int active;
+        private static int exitUnconfirmed;
+        public static bool CanStart { get { return Thread.VolatileRead(ref exitUnconfirmed) == 0 && Thread.VolatileRead(ref active) == 0; } }
 
         public static FileSystemCheckResult Run(CancellationToken cancellation)
         {
@@ -30,10 +32,13 @@ namespace Wsm
                 throw new InvalidOperationException("A system file verification is already in progress.");
             try
             {
+                if (Thread.VolatileRead(ref exitUnconfirmed) != 0)
+                    throw new InvalidOperationException("A previous System File Checker process did not confirm exit. Verify its state before restarting Winquora.");
                 var start = StartInfo(executable());
                 if (cancellation.IsCancellationRequested) return FileSystemCheck.CancelledBeforeStart();
                 var result = capture(start, cancellation, timeout);
                 if (result == null) throw new IOException("System file verification returned no process result.");
+                if (result.ProcessStarted && !result.ProcessExited) Interlocked.Exchange(ref exitUnconfirmed, 1);
                 return result;
             }
             finally { Interlocked.Exchange(ref active, 0); }

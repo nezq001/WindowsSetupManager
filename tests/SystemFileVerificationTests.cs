@@ -69,5 +69,10 @@ internal static class SystemFileVerificationTests
             "cancelled incomplete observation explicitly reports uncertainty");
         result = SystemFileVerification.RunCore(() => true, () => Exe, capture, CancellationToken.None, SystemFileVerification.Timeout);
         Check(launches == 2 && result.ProcessExited, "verification interlock released after completion");
+        SystemFileVerification.RunCore(() => true, () => Exe, (specification,token,timeout) => partial, CancellationToken.None, SystemFileVerification.Timeout);
+        refused=false;
+        try { SystemFileVerification.RunCore(() => true, () => Exe, capture, CancellationToken.None, SystemFileVerification.Timeout); }
+        catch(InvalidOperationException){refused=true;}
+        Check(refused&&!SystemFileVerification.CanStart&&launches==2,"unconfirmed owned process exit blocks repeated verification for this application session");
     }
 }

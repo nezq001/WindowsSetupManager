@@ -53,6 +53,49 @@ internal static class StorageCleanupTests
         File.SetCreationTimeUtc(path, now.AddDays(-createdDays));
         File.SetLastWriteTimeUtc(path, now.AddDays(-modifiedDays));
     }
+    private static void TestRecordPublicationAndMissingParent(string scope, string backup)
+    {
+        string collision = Path.Combine(backup, "record-collision-" + Guid.NewGuid().ToString("N") + ".fixture");
+        byte[] sentinel = Encoding.UTF8.GetBytes("synthetic existing record");
+        byte[] replacement = Encoding.UTF8.GetBytes("synthetic new private record");
+        File.WriteAllBytes(collision, sentinel);
+        bool refused = false;
+        try { using (var record = StorageCleanup.PublishPrivateBytes(collision, replacement, true)) { } }
+        catch (IOException) { refused = true; }
+        catch (Win32Exception) { refused = true; }
+        Check(refused && File.ReadAllBytes(collision).SequenceEqual(sentinel) && !Directory.EnumerateFiles(backup, ".wsm-record-*").Any(),
+            "atomic record publication collision preserves existing target and discards only owned staging file");
+        File.Delete(collision);
+        using (var record = StorageCleanup.PublishPrivateBytes(collision, replacement, true)) { }
+        Check(File.ReadAllBytes(collision).SequenceEqual(replacement) && !Directory.EnumerateFiles(backup, ".wsm-record-*").Any(),
+            "durable staged bytes publish to final direct path without residual staging entries");
+        File.Delete(collision);
+        string staged = Path.Combine(backup, ".wsm-record-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllBytes(staged, replacement);
+        var orphan = StorageCleanup.History(scope).Single(i => i.Path == staged);
+        Check(orphan.State == "StagedRecord" && orphan.SessionId == null && NoRecoveryActions(orphan) && File.ReadAllBytes(staged).SequenceEqual(replacement),
+            "interrupted unpublished record is retained without granting recovery actions");
+        File.Delete(staged);
+        string directory = Directory.CreateDirectory(Path.Combine(scope, "Temp", "missing-parent-" + Guid.NewGuid().ToString("N"))).FullName;
+        string source = Path.Combine(directory, "fixture.tmp");
+        File.WriteAllBytes(source, Enumerable.Repeat((byte)0x73, 16384).ToArray());
+        Age(source);
+        var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
+        var removed = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(i => i.Path == source), CancellationToken.None).Items.Single();
+        Check(removed.State == "Removed", "missing-parent fixture backed up before deletion");
+        Directory.Delete(directory);
+        var missing = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(missing.State == "ParentUnavailable" && !missing.CanRestore && missing.CanVerifyBackup &&
+            StorageCleanup.VerifyBackup(scope, missing, CancellationToken.None).ArchiveVerified &&
+            StorageCleanup.Restore(scope, missing).State == "ParentUnavailable" && !Directory.Exists(directory),
+            "missing original parent distinctly reported, archive verified and parent not silently recreated");
+        Directory.CreateDirectory(directory);
+        var fresh = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(fresh.CanRestore && StorageCleanup.Restore(scope, fresh).State == "Restored" && File.ReadAllBytes(source).All(value => value == 0x73),
+            "explicit restore works after ordinary original parent is recreated");
+        File.Delete(source);
+        Directory.Delete(directory);
+    }
     private static void RejectRelease(Action action, string label)
     {
         try { action(); }
@@ -1663,13 +1706,28 @@ internal static class StorageCleanupTests
             Check(StorageCleanup.Restore(scope, pending).State == "Conflict" && !File.Exists(restoredMarker) && File.Exists(sibling),
                 "finalization rejects same-length archive tamper and keeps original unchanged");
             File.WriteAllBytes(secondRestored.BackupPath, secondBytes);
+            File.WriteAllBytes(restoredMarker, new byte[] { 2 });
+            var invalidMarker = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(invalidMarker.State == "MarkerUnavailable" && invalidMarker.CanVerifyBackup && !invalidMarker.CanRestore && !invalidMarker.CanReviewRelease &&
+                StorageCleanup.Restore(scope, pending).State == "MarkerUnavailable" && File.ReadAllBytes(restoredMarker).SequenceEqual(new byte[] { 2 }),
+                "wrong-byte restore marker is preserved and blocks finalization");
+            File.WriteAllBytes(restoredMarker, new byte[0]);
+            File.Move(sibling, withheldOriginal);
+            var tornWithoutOriginal = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(tornWithoutOriginal.State == "MarkerUnavailable" && !tornWithoutOriginal.CanRestore &&
+                StorageCleanup.Restore(scope, pending).State == "MarkerUnavailable" && !File.Exists(sibling),
+                "empty legacy restore marker and missing original cannot authorize recreation");
+            File.Move(withheldOriginal, sibling);
+            pending = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(pending.State == "RestorePending" && pending.CanRestore && new FileInfo(restoredMarker).Length == 0,
+                "empty ordinary private restore marker offers exact-original finalization");
             byte[] sourceBytes = File.ReadAllBytes(sibling);
             var sourceCreation = File.GetCreationTimeUtc(sibling);
             var sourceModified = File.GetLastWriteTimeUtc(sibling);
             using (var heldOriginal = new FileStream(sibling, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 var finalized = StorageCleanup.Restore(scope, pending);
-                Check(finalized.State == "Restored" && finalized.CanReviewRelease && File.Exists(restoredMarker) &&
+                Check(finalized.State == "Restored" && finalized.CanReviewRelease && File.ReadAllBytes(restoredMarker).SequenceEqual(new byte[] { 1 }) &&
                     heldOriginal.Length == sourceBytes.Length && File.ReadAllBytes(sibling).SequenceEqual(sourceBytes) &&
                     File.GetCreationTimeUtc(sibling) == sourceCreation && File.GetLastWriteTimeUtc(sibling) == sourceModified,
                     "explicit finalization writes only marker while original is held against replacement or writes");
@@ -1677,6 +1735,12 @@ internal static class StorageCleanupTests
             secondReview = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single(i => i.Path == sibling));
             string intent = Path.ChangeExtension(secondReview.BackupPath, ".release-intent");
             File.WriteAllText(intent, new JavaScriptSerializer().Serialize(secondReview.Review));
+            string releaseMarker = Path.ChangeExtension(secondReview.BackupPath, ".released");
+            File.WriteAllBytes(releaseMarker, new byte[] { 2 });
+            var blockedRelease = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(blockedRelease.State == "MarkerUnavailable" && !blockedRelease.CanReviewRelease && File.Exists(secondReview.BackupPath) &&
+                File.ReadAllBytes(releaseMarker).SequenceEqual(new byte[] { 2 }), "wrong-byte release marker preserves the retained backup");
+            File.WriteAllBytes(releaseMarker, new byte[0]);
             secondReview = StorageCleanup.History(scope).Single(i => i.Path == sibling);
             Check(secondReview.State == "ReleasePending" && secondReview.CanReviewRelease && !secondReview.CanReleaseBackup && File.Exists(secondReview.BackupPath),
                 "interrupted intent retains archive and requires review");
@@ -1684,7 +1748,7 @@ internal static class StorageCleanupTests
             var released = StorageCleanup.ReleaseRestoredBackup(scope, secondReview);
             Check(released.State == "Released" && released.ArchiveReleasedBytes == secondReview.BackupBytes &&
                 !released.ArchivePresent && !released.CanRestore && !released.CanReleaseBackup &&
-                !File.Exists(secondReview.BackupPath) && File.ReadAllText(sibling) == new string('x', 16384),
+                !File.Exists(secondReview.BackupPath) && File.ReadAllText(sibling) == new string('x', 16384) && File.ReadAllBytes(releaseMarker).SequenceEqual(new byte[] { 1 }),
                 "explicit release removes only the verified redundant archive: " + released.Message);
             Check(File.Exists(Path.ChangeExtension(secondReview.BackupPath, ".json")) &&
                 File.Exists(Path.ChangeExtension(secondReview.BackupPath, ".restored")) &&
@@ -1707,11 +1771,17 @@ internal static class StorageCleanupTests
             var thirdRestored = StorageCleanup.Restore(scope, thirdHistory);
             Check(thirdRestored.State == "Restored", "independent release fixture restored: " + thirdRestored.Message);
             thirdHistory = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single(i => i.Path == third));
+            string tornIntent = Path.ChangeExtension(thirdHistory.BackupPath, ".release-intent");
+            File.WriteAllBytes(tornIntent, new byte[0]);
+            thirdHistory = StorageCleanup.History(scope).Single(i => i.Path == third);
+            Check(thirdHistory.State == "ReleasePending" && thirdHistory.CanReviewRelease && new FileInfo(tornIntent).Length == 0,
+                "empty ordinary private release intent permits a new explicit archive and original review");
+            thirdHistory = StorageCleanup.ReviewRestoredBackup(scope, thirdHistory);
             var thirdReleased = StorageCleanup.ReleaseRestoredBackup(scope, thirdHistory);
             Check(thirdReleased.State == "Released" && thirdReleased.ArchiveReleasedBytes == thirdHistory.BackupBytes &&
                 thirdReleased.FreeBytesBefore >= 0 && thirdReleased.FreeBytesAfter >= 0 &&
-                File.Exists(Path.ChangeExtension(thirdHistory.BackupPath, ".release-intent")) &&
-                File.Exists(Path.ChangeExtension(thirdHistory.BackupPath, ".released")), "uninterrupted release records intent and measured free bytes");
+                new FileInfo(tornIntent).Length > 0 &&
+                File.Exists(Path.ChangeExtension(thirdHistory.BackupPath, ".released")), "torn private release intent safely republished with measured release bytes");
             File.WriteAllText(thirdHistory.BackupPath, "unexpected external replacement");
             Check(StorageCleanup.History(scope).Single(i => i.Path == third).State == "BackupUnavailable" &&
                 File.Exists(thirdHistory.BackupPath), "new archive at a released path is not released");
@@ -1820,6 +1890,7 @@ internal static class StorageCleanupTests
             TestCrashDumps(scope);
             TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);
+            TestRecordPublicationAndMissingParent(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

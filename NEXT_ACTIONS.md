@@ -1,5 +1,5 @@
 # Next actions
 
-1. Verify alpha.25 final local package and validate native guarded DISM flags/full scan, SFC verifyonly output, optional minidump backup/restore and mandatory Windows 11 restore-point gate. Publish only after success and independently verify downloaded artifacts.
-2. Run Windows 11 ARM64 client repair/maintenance compatibility separately and verify actual results. Retain explicit failure/unavailable evidence for any native architecture difference.
-3. Continue original maintenance diagnostics and safety audit until 07:00 MSK. Keep signing and Windows 11 x64 physical hardware driver/reboot acceptance outstanding until appropriate isolated resources exist.
+1. Verify the versioned alpha.26 candidate package plus UI and read-only diagnostics. Run actual hosted native standard-user record staging, torn markers, large-file metadata and old published alpha.23/24 upgrade acceptance. Release only after complete primary, client restore and repair gates; verify downloaded hashes.
+2. Record alpha.25 stress and Server compatibility evidence. Run the expanded Windows 11 client compatibility and release-pinned stress for alpha.26.
+3. Continue maintenance safety and verification until 07:00 MSK. Publisher signing and Windows 11 x64 physical driver binding/reboot acceptance remain pending suitable isolated resources.

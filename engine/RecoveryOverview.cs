@@ -566,6 +566,16 @@ namespace Wsm
                     state=RecoveryStatus.Unavailable;
                     observation=T("Архив недоступен","Archive unavailable");
                     detail=T("Проверьте состояние резервной копии в журнале очистки.","Review the backup in cleanup history.");
+                }else if(entry.State=="MarkerUnavailable"||entry.State=="ParentUnavailable"){
+                    state=RecoveryStatus.Unavailable;
+                    observation=entry.State=="MarkerUnavailable"?T("Маркер операции недоступен","Operation marker unavailable"):
+                        T("Исходная папка отсутствует","Original folder missing");
+                    detail=T("Резервная копия сохранена для проверки. Откройте журнал очистки для просмотра состояния.",
+                        "Retained recovery evidence is available for review. Inspect the cleanup history.");
+                }else if(entry.State=="StagedRecord"){
+                    state=RecoveryStatus.Unresolved;
+                    observation=T("Незавершённая запись журнала","Unpublished staging record");
+                    detail=T("Запись сохранена для ручной проверки. Завершённая операция не подтверждена.","The staging record is retained for manual review. A completed operation is unconfirmed.");
                 }else if(entry.CanReviewRelease&&entry.ArchivePresent&&(entry.State=="Restored"||entry.State=="ReleasePending")){
                     state=RecoveryStatus.ArchiveReview;
                     observation=entry.State=="ReleasePending"?T("Восстановлен; есть незавершённое удаление архива","Restored; archive release pending"):

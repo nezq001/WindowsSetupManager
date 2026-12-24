@@ -185,6 +185,13 @@ internal static class StartupFolderTests
             var history = list().Entries.Single(i => i.BackupId == disabled.BackupId);
             Check(history.State == StartupFolderState.Disabled && history.CanRestore && history.Identity.SecurityDescriptor == reviewed.Identity.SecurityDescriptor,
                 "disabled shortcut and original permissions reconcile after restart");
+            string stagedRecord = Path.Combine(backup, ".wsm-record-" + Guid.NewGuid().ToString("N"));
+            using (var stage = StorageCleanup.PublishPrivateBytes(stagedRecord, new byte[] { 1, 2, 3 }, true)) { }
+            var stagedInventory = list();
+            Check(stagedInventory.Entries.Any(i => i.Path == stagedRecord && i.State == StartupFolderState.StagedRecord && !i.JournalVerified) &&
+                stagedInventory.Entries.Any(i => i.BackupId == disabled.BackupId && i.CanRestore),
+                "unpublished private staging record is visible without blocking independent verified shortcut recovery");
+            File.Delete(stagedRecord);
             string quarantineMarker = Path.Combine(backup, disabled.BackupId + ".quarantine");
             string beforeTransform = CurrentAcl(disabled.BackupPath);
             SimulateReinheritedAcl(disabled.BackupPath);
@@ -192,7 +199,7 @@ internal static class StartupFolderTests
             {
                 Check(list().Entries.Any(i => i.BackupId == disabled.BackupId && i.State == StartupFolderState.Conflict && !i.CanRestore),
                     "previously verified held ACL change rejects stale recovery evidence");
-                File.Delete(quarantineMarker); // simulate interruption after native rename but before held-ACL evidence marker
+                File.WriteAllBytes(quarantineMarker, new byte[0]); // simulate torn legacy held-ACL evidence after native rename
             }
             var transformed = list().Entries.Single(i => i.BackupId == disabled.BackupId);
             Check(transformed.State == StartupFolderState.Disabled && transformed.CanRestore && transformed.ObservedAcl != reviewed.Identity.SecurityDescriptor,
@@ -252,14 +259,23 @@ internal static class StartupFolderTests
             catch (IOException error) { Check(error.Message.Contains("Startup folder changed") && File.Exists(resumed.BackupPath) && !File.Exists(link), "interrupted restore retains exact quarantined file"); }
             var pending = list().Entries.Single(i => i.BackupId == resumed.BackupId);
             Check(pending.State == StartupFolderState.RestorePending && pending.CanRestore, "durable restore intent enables explicit retry");
+            string intentPath = Path.Combine(backup, resumed.BackupId + ".intent");
+            File.WriteAllBytes(intentPath, new byte[0]);
+            pending = list().Entries.Single(i => i.BackupId == resumed.BackupId);
+            Check(pending.State == StartupFolderState.RestorePending && pending.CanRestore && new FileInfo(intentPath).Length == 0,
+                "exact held shortcut and empty private legacy intent permit explicit recovery");
             Check(change(pending, true).State == StartupFolderState.Restored, "interrupted restore replays native rename safely");
-            File.Delete(Path.Combine(backup, resumed.BackupId + ".restored")); // simulate interrupted completion marker in the isolated fixture
+            string completionPath = Path.Combine(backup, resumed.BackupId + ".restored");
+            File.WriteAllText(completionPath, "malformed synthetic completion marker");
+            Check(list().Entries.Any(i => i.BackupId == resumed.BackupId && i.State == StartupFolderState.Unavailable && !i.CanRestore) &&
+                File.Exists(link), "malformed nonempty completion marker preserves source and refuses action");
+            File.WriteAllBytes(completionPath, new byte[0]); // simulate torn legacy completion marker in the isolated fixture
             SimulateReinheritedAcl(link);
             var finalize = list().Entries.Single(i => i.BackupId == resumed.BackupId);
             Check(finalize.State == StartupFolderState.RestorePending && finalize.CanRestore && File.Exists(link) && !File.Exists(resumed.BackupPath) &&
                 finalize.ObservedAcl != resumed.Identity.SecurityDescriptor,
                 "source restored before completion marker can be explicitly finalized");
-            Check(change(finalize, true).State == StartupFolderState.Restored && File.Exists(link) && File.Exists(Path.Combine(backup, resumed.BackupId + ".restored")) &&
+            Check(change(finalize, true).State == StartupFolderState.Restored && File.Exists(link) && new FileInfo(completionPath).Length > 0 &&
                 CurrentAcl(link) == resumed.Identity.SecurityDescriptor,
                 "finalization retains already restored inode and restores exact inherited ACL");
 

@@ -244,7 +244,7 @@ public partial class Shell : Window {
         ReportCards(report);
     }
     private void ConfirmAction(SystemAction action){
-        if(maintenanceVerificationCancellation!=null&&MaintenanceVerificationAction(action.Id))return;
+        if((maintenanceVerificationCancellation!=null||!SystemFileVerification.CanStart)&&MaintenanceVerificationAction(action.Id))return;
         string detail=action.Detail+(action.Elevated?Environment.NewLine+T("Windows запросит права администратора.","Windows will request administrator approval."):"");
         if(!Confirm(action.Title,detail))return;if(action.Id.StartsWith("stage.",StringComparison.Ordinal))ResetDriverPanel();bool english=en;if(action.Id=="scan-drivers" || action.Id=="scan-updates" || action.Id=="trim-status"){RunRead(action.Id,action.Title,()=>SystemEngine.Run(action.Id,english));return;}RunAction(action.Title,()=>SystemEngine.Run(action.Id,english));
     }

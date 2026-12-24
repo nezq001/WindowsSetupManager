@@ -15,6 +15,8 @@ The engine loads the exact System32 DISM library using restricted DLL search fla
 
 Detailed DISM and SFC operations share an in-app running state. The panel disables concurrent repair commands and preserves the last completed report when switching pages. Application close requests cancellation and waits for native cleanup. Normal-user sessions retain the existing explicit elevated Windows command actions.
 
+If termination of the owned SFC process cannot be confirmed, subsequent integrity and repair commands are blocked for that Winquora session. Review the remaining process in Windows and restart Winquora after it finishes.
+
 The isolated tests inject diagnostic API and process results. Native DISM and SFC checks are executed only in guarded disposable hosted Windows during development. Both are required for release publication in addition to the existing x64 native cleanup, service and Windows 11 System Restore gates.
 
 Microsoft documentation

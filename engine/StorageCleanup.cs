@@ -1045,6 +1045,17 @@ namespace Wsm
                                 !ValidId(id) || !known.Add(id)) continue;
                             items.Add(UnavailableHistoryItem(scope, id, null));
                         }
+                        foreach (string staging in Directory.EnumerateFileSystemEntries(root, ".wsm-record-*"))
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            string name = Path.GetFileName(staging);
+                            if (!name.StartsWith(".wsm-record-", StringComparison.Ordinal) || !ValidId(name.Substring(".wsm-record-".Length))) continue;
+                            CleanupFileIdentity identity;
+                            bool verified = TryPrivateStagedRecord(staging, false, out identity);
+                            items.Add(new StorageCleanupHistoryItem { Path = staging, Category = "Unknown", State = verified ? "StagedRecord" : "MarkerUnavailable",
+                                CreatedUtc = verified ? DateTime.FromFileTimeUtc(identity.Created) : DateTime.MinValue,
+                                Message = verified ? "Unpublished private record retained for review." : "Unpublished record could not be verified." });
+                        }
                         cancel.ThrowIfCancellationRequested();
                         var ordered = items.OrderByDescending(i => i.CreatedUtc).ToArray();
                         cancel.ThrowIfCancellationRequested();
@@ -1286,7 +1297,22 @@ namespace Wsm
             try
             {
                 item.ArchivePresent = ArchivePathPresent(item);
-                if (MarkerExists(scope, item, "restored"))
+                var restoredMarker = ObserveMarker(scope, item, "restored");
+                var removedMarker = ObserveMarker(scope, item, "removed");
+                var releasedMarker = ObserveMarker(scope, item, "released");
+                if (restoredMarker == MarkerObservation.Invalid || removedMarker == MarkerObservation.Invalid || releasedMarker == MarkerObservation.Invalid ||
+                    (restoredMarker != MarkerObservation.Valid && releasedMarker != MarkerObservation.Absent))
+                {
+                    item.State = "MarkerUnavailable";
+                    item.Message = "A completion marker is unreadable, malformed or inconsistent. Original and backup are retained for manual review.";
+                    if (item.ArchivePresent)
+                    {
+                        using (var archive = OpenArchive(item)) item.CanVerifyBackup = archive.Length == item.BackupBytes;
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    return;
+                }
+                if (restoredMarker == MarkerObservation.Valid)
                 {
                     ReconcileRestored(scope, item);
                     if (!ArchiveVolumeCurrent(item)) ExternalUnavailable(scope, item);
@@ -1295,24 +1321,45 @@ namespace Wsm
                 }
                 using (var archive = OpenArchive(item))
                     if (archive.Length != item.BackupBytes) throw new IOException("Backup size changed.");
-                item.CanVerifyBackup = !MarkerExists(scope, item, "released");
-                using (var guard = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
+                item.CanVerifyBackup = true;
+                string parent = Path.GetDirectoryName(item.Path);
+                try { File.GetAttributes(parent); }
+                catch (FileNotFoundException)
+                {
+                    item.State = "ParentUnavailable";
+                    item.Message = "The original parent directory is absent. Recreate the original ordinary directory with its original inherited permissions, then refresh review.";
+                    return;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    item.State = "ParentUnavailable";
+                    item.Message = "The original parent directory is absent. Recreate the original ordinary directory with its original inherited permissions, then refresh review.";
+                    return;
+                }
+                using (var guard = new DirectoryGuard(parent))
                 {
                     if (PathPresent(item.Path))
                     {
                         if (OriginalMatches(item, cancel))
                         {
-                            item.State = MarkerExists(scope, item, "removed") ? "RestorePending" : "BackupReady";
+                            item.State = restoredMarker == MarkerObservation.EmptyPrivate || removedMarker == MarkerObservation.Valid ? "RestorePending" : "BackupReady";
                             item.CanRestore = true;
                             if (item.State == "RestorePending")
                                 item.Message = "The original matches the recorded backup. Explicitly verify both files to finalize restoration.";
                         }
-                        else { item.State = "Conflict"; item.CanRestore = true; }
+                        else
+                        {
+                            item.State = restoredMarker == MarkerObservation.EmptyPrivate ? "MarkerUnavailable" : "Conflict";
+                            item.CanRestore = restoredMarker != MarkerObservation.EmptyPrivate;
+                            if (!item.CanRestore) item.Message = "A previous restore marker is incomplete and the original has changed. Retain the archive for review.";
+                        }
                     }
                     else
                     {
-                        item.State = MarkerExists(scope, item, "removed") ? "Removed" : "Uncertain";
-                        item.CanRestore = true;
+                        item.State = restoredMarker == MarkerObservation.EmptyPrivate ? "MarkerUnavailable" :
+                            removedMarker == MarkerObservation.Valid ? "Removed" : "Uncertain";
+                        item.CanRestore = restoredMarker != MarkerObservation.EmptyPrivate;
+                        if (!item.CanRestore) item.Message = "A previous restore marker is incomplete and the original is now absent. Retain the archive for review.";
                     }
                 }
             }
@@ -1432,9 +1479,20 @@ namespace Wsm
             ReleaseEvidence intent = null;
             try
             {
-                if (PathPresent(ReleaseIntentPath(scope, item))) item.State = "ReleasePending";
+                bool intentPathPresent = PathPresent(ReleaseIntentPath(scope, item));
+                if (intentPathPresent) item.State = "ReleasePending";
                 intent = ReadReleaseIntent(scope, item);
                 bool releasedMarker = MarkerExists(scope, item, "released");
+                if (ObserveMarker(scope, item, "released") == MarkerObservation.EmptyPrivate && intent == null)
+                {
+                    item.State = "MarkerUnavailable";
+                    item.Message = "The release marker is incomplete and its verified intent is absent.";
+                    if (item.ArchivePresent)
+                    {
+                        using (var archive = OpenArchive(item)) item.CanVerifyBackup = archive.Length == item.BackupBytes;
+                    }
+                    return;
+                }
                 if (!item.ArchivePresent)
                 {
                     item.State = intent != null ? "Released" : "BackupUnavailable";
@@ -1453,7 +1511,7 @@ namespace Wsm
                 {
                     var archiveIdentity = ArchiveIdentity(item, archiveHandle, archive);
                     item.CanVerifyBackup = true;
-                    item.State = intent != null ? "ReleasePending" : "Restored";
+                    item.State = intentPathPresent ? "ReleasePending" : "Restored";
                     bool originalPresent;
                     try { originalPresent = PathPresent(item.Path); }
                     catch (DirectoryNotFoundException) { originalPresent = false; }
@@ -1602,11 +1660,12 @@ namespace Wsm
                             intentStarted = true;
                             original.Position = 0;
                             var finalOriginal = VerifyRestoredOriginal(item, originalHandle, original);
+                            var finalReleaseMarker = ObserveMarker(scope, item, "released");
                             if (!evidence.Original.Matches(finalOriginal) ||
                                 finalOriginal.SecurityDescriptor != evidence.Original.SecurityDescriptor ||
                                 !evidence.Archive.Matches(InspectArchive(item, archiveHandle)) ||
                                 PrivateFileSecurity(archive) != evidence.Archive.SecurityDescriptor ||
-                                !MarkerExists(scope, item, "restored"))
+                                !MarkerExists(scope, item, "restored") || finalReleaseMarker == MarkerObservation.Invalid || finalReleaseMarker == MarkerObservation.Valid)
                                 throw new IOException("The restored file or backup changed during release.");
                             MarkDelete(archiveHandle);
                             archive.Dispose();
@@ -1687,7 +1746,10 @@ namespace Wsm
             if (!PathPresent(path)) return null;
             using (var handle = OpenOrdinary(path, Read, ShareRead))
             using (var stream = new FileStream(handle, FileAccess.Read))
+            {
+                if (Inspect(handle, path).Size == 0) { PrivateFileSecurity(stream); return null; }
                 return ReadReleaseIntent(item, path, handle, stream);
+            }
         }
         private static ReleaseEvidence ReadReleaseIntent(StorageCleanupHistoryItem item, string path, SafeFileHandle handle, FileStream stream)
         {
@@ -1713,29 +1775,36 @@ namespace Wsm
             string path = ReleaseIntentPath(scope, item);
             if (PathPresent(path))
             {
-                var existingHandle = OpenOrdinary(path, Read, 0);
+                var existingHandle = OpenOrdinary(path, Read | Delete, 0);
                 var existing = new FileStream(existingHandle, FileAccess.Read);
                 try
                 {
-                    if (!evidence.Matches(ReadReleaseIntent(item, path, existingHandle, existing)))
-                        throw new IOException("Files differ from the interrupted release intent.");
-                    return existing;
+                    if (Inspect(existingHandle, path).Size == 0)
+                    {
+                        // The explicit release review has just reverified both files.
+                        // Replace only the exact empty private legacy intent, using atomic publication.
+                        PrivateFileSecurity(existing);
+                        MarkDelete(existingHandle);
+                        existing.Dispose();
+                    }
+                    else
+                    {
+                        if (!evidence.Matches(ReadReleaseIntent(item, path, existingHandle, existing)))
+                            throw new IOException("Files differ from the interrupted release intent.");
+                        return existing;
+                    }
                 }
                 catch { existing.Dispose(); throw; }
             }
-            var bytes = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(evidence));
-            var handle = OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
-            var stream = new FileStream(handle, FileAccess.ReadWrite);
+            var stream = WritePrivateRecord(path, evidence);
             try
             {
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(true);
                 stream.Position = 0;
-                if (!evidence.Matches(ReadReleaseIntent(item, path, handle, stream)))
+                if (!evidence.Matches(ReadReleaseIntent(item, path, stream.SafeFileHandle, stream)))
                     throw new IOException("Backup release intent verification failed.");
                 return stream;
             }
-            catch { try { MarkDelete(handle); } finally { stream.Dispose(); } throw; }
+            catch { try { MarkDelete(stream.SafeFileHandle); } finally { stream.Dispose(); } throw; }
         }
         private static bool ValidHash(string hash)
         { return hash != null && hash.Length == 64 && hash.All(c => c >= '0' && c <= '9' || c >= 'A' && c <= 'F'); }
@@ -1920,16 +1989,7 @@ namespace Wsm
         }
         private static SafeFileHandle CreateExplicitPrivateFile(string nativePath)
         {
-            // Specify the file ACL explicitly rather than depending on a
-            // destination volume's directory inheritance behavior.
-            var security = new FileSecurity();
-            security.SetAccessRuleProtection(true, false);
-            using (var identity = WindowsIdentity.GetCurrent())
-            {
-                security.SetOwner(identity.User);
-                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
-            }
-            byte[] descriptor = security.GetSecurityDescriptorBinaryForm();
+            byte[] descriptor = ExplicitPrivateFileDescriptor();
             GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
             try
             {
@@ -1945,6 +2005,17 @@ namespace Wsm
                 return handle;
             }
             finally { pinned.Free(); }
+        }
+        private static byte[] ExplicitPrivateFileDescriptor()
+        {
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(true, false);
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                security.SetOwner(identity.User);
+                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
+            }
+            return security.GetSecurityDescriptorBinaryForm();
         }
         private static string ExplicitPrivateFileSecurity(FileStream stream)
         {
@@ -2104,44 +2175,148 @@ namespace Wsm
         {
             byte[] json = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record));
             if (json.Length == 0 || json.Length > 32768) throw new IOException("Invalid cleanup journal size.");
-            var handle = explicitPermissions ? CreateExplicitPrivateFile(path) : OpenNative(path, Read | Write | Delete, 0, CreateNew, OpenReparse);
-            FileStream file = null;
-            try
+            return PublishPrivateBytes(path, json, explicitPermissions);
+        }
+
+        internal static FileStream PublishPrivateBytes(string path, byte[] bytes, bool explicitPermissions)
+        {
+            if (bytes == null || bytes.Length == 0 || bytes.Length > 32768) throw new IOException("Invalid private record size.");
+            string directory = Path.GetDirectoryName(path);
+            string temporary = Path.Combine(directory, ".wsm-record-" + Guid.NewGuid().ToString("N"));
+            using (var guard = new DirectoryGuard(directory))
+            using (var destination = OpenNative(directory, Attributes | 0x20 | 0x20000, ShareRead | ShareWrite, OpenExisting, OpenReparse | BackupSemantics))
             {
-                file = new FileStream(handle, FileAccess.ReadWrite);
-                file.Write(json, 0, json.Length);
-                file.Flush(true);
-                if (Inspect(handle, path).Size != json.Length) throw new IOException("Cleanup journal size changed.");
-                if (explicitPermissions) ExplicitPrivateFileSecurity(file);
-                else PrivateFileSecurity(file);
-                file.Position = 0;
-                byte[] readback = new byte[json.Length];
-                int offset = 0;
-                while (offset < readback.Length)
-                {
-                    int count = file.Read(readback, offset, readback.Length - offset);
-                    if (count == 0) throw new IOException("Cleanup journal readback ended early.");
-                    offset += count;
-                }
-                if (!json.SequenceEqual(readback)) throw new IOException("Cleanup journal readback differs from the written record.");
-                return file;
-            }
-            catch (Exception primary)
-            {
-                string cleanup = TryDiscardOwnedHandle(handle);
+                var targetIdentity = Info(destination);
+                VerifyRecordDirectory(destination, directory, targetIdentity);
+                // A durable staging entry in the same verified private directory
+                // is promoted without replacing an existing final journal.
+                var handle = CreateRelativePrivateFile(destination, Path.GetFileName(temporary), explicitPermissions);
+                FileStream file = null;
                 try
                 {
-                    if (file != null) file.Dispose();
-                    else handle.Dispose();
+                    file = new FileStream(handle, FileAccess.ReadWrite);
+                    var staged = Inspect(handle, temporary);
+                    if (staged.Volume != targetIdentity.Volume || staged.Size != 0) throw new IOException("Staged record identity could not be verified.");
+                    if (explicitPermissions) ExplicitPrivateFileSecurity(file); else PrivateFileSecurity(file);
+                    file.Write(bytes, 0, bytes.Length);
+                    file.Flush(true);
+                    var verified = VerifyPrivateBytes(handle, file, temporary, bytes, explicitPermissions);
+                    VerifyRecordDirectory(destination, directory, targetIdentity);
+                    RenameRelativeNoReplace(handle, destination, Path.GetFileName(path));
+                    file.Flush(true);
+                    var published = VerifyPrivateBytes(handle, file, path, bytes, explicitPermissions);
+                    // NTFS filename tunneling may preserve a prior creation time at the new name.
+                    // The record is bound by the held file ID, exact bytes, attributes and ACL.
+                    if (verified.Volume != published.Volume || verified.Index != published.Index || verified.Size != published.Size ||
+                        verified.Attributes != published.Attributes || verified.SecurityDescriptor != published.SecurityDescriptor)
+                        throw new IOException("Published cleanup record identity changed.");
+                    return file;
                 }
-                catch (Exception closeError)
+                catch (Exception primary)
                 {
-                    cleanup = (cleanup == null ? "" : cleanup + " ") + "Record close failed: " + OperationError(closeError);
+                    string cleanup = TryDiscardOwnedHandle(handle);
+                    try { if (file != null) file.Dispose(); else handle.Dispose(); }
+                    catch (Exception closeError)
+                    {
+                        cleanup = (cleanup == null ? "" : cleanup + " ") + "Record close failed: " + OperationError(closeError);
+                    }
+                    if (cleanup != null)
+                        throw new IOException("Primary record error: " + OperationError(primary) + ". Incomplete record cleanup: " + cleanup, primary);
+                    throw;
                 }
-                if (cleanup != null)
-                    throw new IOException("Primary record error: " + OperationError(primary) + ". Incomplete record cleanup: " + cleanup, primary);
-                throw;
             }
+        }
+
+        private static void VerifyRecordDirectory(SafeFileHandle handle, string path, NativeInfo original)
+        {
+            var current = Info(handle);
+            if ((current.Attributes & (DirectoryAttribute | ReparseAttribute)) != DirectoryAttribute || current.Volume != original.Volume ||
+                current.IndexHigh != original.IndexHigh || current.IndexLow != original.IndexLow)
+                throw new IOException("Private record directory identity changed.");
+            VerifyPath(handle, path);
+            VerifyPrivateDirectory(ReadDirectorySecurity(handle));
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RecordUnicodeString { internal ushort Length, MaximumLength; internal IntPtr Buffer; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RecordObjectAttributes
+        { internal int Length; internal IntPtr Root, Name; internal uint Flags; internal IntPtr SecurityDescriptor, SecurityQuality; }
+        [DllImport("ntdll.dll", ExactSpelling = true)]
+        private static extern int NtCreateFile(out IntPtr handle, uint access, ref RecordObjectAttributes attributes,
+            out StartupIoStatusBlock status, IntPtr allocationSize, uint fileAttributes, uint shareAccess, uint disposition,
+            uint options, IntPtr eaBuffer, uint eaLength);
+
+        private static SafeFileHandle CreateRelativePrivateFile(SafeFileHandle directory, string name, bool explicitPermissions)
+        {
+            if (String.IsNullOrEmpty(name) || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name == "." || name == "..")
+                throw new IOException("Invalid direct record staging name.");
+            int bytes = Encoding.Unicode.GetByteCount(name);
+            if (bytes > UInt16.MaxValue - 2) throw new IOException("Record staging name is too long.");
+            IntPtr characters = Marshal.StringToHGlobalUni(name);
+            IntPtr unicode = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(RecordUnicodeString)));
+            GCHandle pinned = default(GCHandle);
+            bool referenced = false;
+            try
+            {
+                if (explicitPermissions) pinned = GCHandle.Alloc(ExplicitPrivateFileDescriptor(), GCHandleType.Pinned);
+                directory.DangerousAddRef(ref referenced);
+                Marshal.StructureToPtr(new RecordUnicodeString { Length = (ushort)bytes, MaximumLength = (ushort)(bytes + 2), Buffer = characters }, unicode, false);
+                var attributes = new RecordObjectAttributes { Length = Marshal.SizeOf(typeof(RecordObjectAttributes)), Root = directory.DangerousGetHandle(),
+                    Name = unicode, Flags = 0x40, SecurityDescriptor = pinned.IsAllocated ? pinned.AddrOfPinnedObject() : IntPtr.Zero };
+                IntPtr raw;
+                StartupIoStatusBlock status;
+                // FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_SYNCHRONOUS_IO_NONALERT, FILE_OPEN_REPARSE_POINT.
+                int result = NtCreateFile(out raw, Read | Write | Delete | 0x100000, ref attributes, out status, IntPtr.Zero, 0x80, 0, 2,
+                    OpenReparse | 0x40 | 0x20, IntPtr.Zero, 0);
+                if (result != 0) throw new Win32Exception(unchecked((int)RtlNtStatusToDosError(result)));
+                return new SafeFileHandle(raw, true);
+            }
+            finally
+            {
+                if (pinned.IsAllocated) pinned.Free();
+                if (referenced) directory.DangerousRelease();
+                Marshal.FreeHGlobal(unicode);
+                Marshal.FreeHGlobal(characters);
+            }
+        }
+
+        private static CleanupFileIdentity VerifyPrivateBytes(SafeFileHandle handle, FileStream file, string path, byte[] bytes, bool explicitPermissions)
+        {
+            var identity = Inspect(handle, path);
+            if (identity.Size != bytes.Length) throw new IOException("Cleanup record size changed.");
+            identity.SecurityDescriptor = explicitPermissions ? ExplicitPrivateFileSecurity(file) : PrivateFileSecurity(file);
+            file.Position = 0;
+            byte[] readback = new byte[bytes.Length];
+            int offset = 0;
+            while (offset < readback.Length)
+            {
+                int count = file.Read(readback, offset, readback.Length - offset);
+                if (count == 0) throw new IOException("Cleanup record readback ended early.");
+                offset += count;
+            }
+            if (!bytes.SequenceEqual(readback)) throw new IOException("Cleanup record readback differs from the written record.");
+            return identity;
+        }
+
+        private static bool TryPrivateStagedRecord(string path, bool explicitPermissions, out CleanupFileIdentity identity)
+        {
+            identity = null;
+            string name = Path.GetFileName(path);
+            if (!name.StartsWith(".wsm-record-", StringComparison.Ordinal) || !ValidId(name.Substring(".wsm-record-".Length))) return false;
+            try
+            {
+                using (var handle = OpenOrdinary(path, Read, ShareRead))
+                using (var file = new FileStream(handle, FileAccess.Read))
+                {
+                    var observed = Inspect(handle, path);
+                    if (observed.Size < 0 || observed.Size > 32768) return false;
+                    observed.SecurityDescriptor = explicitPermissions ? ExplicitPrivateFileSecurity(file) : PrivateFileSecurity(file);
+                    identity = observed;
+                    return true;
+                }
+            }
+            catch (Exception error) { if (!Expected(error)) throw; return false; }
         }
         private static string ReadPrivateRecord(string path)
         {
@@ -2224,29 +2399,52 @@ namespace Wsm
             item.VerifiedUtc = null;
             return item;
         }
+        private enum MarkerObservation { Absent, Valid, EmptyPrivate, Invalid }
+
         private static void WriteMarker(string scope, StorageCleanupHistoryItem item, string state)
         {
             string path = MarkerPath(scope, item, state);
-            if (MarkerExists(scope, item, state)) return;
-            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            { stream.WriteByte(1); stream.Flush(true); }
+            var observation = ObserveMarker(scope, item, state);
+            if (observation == MarkerObservation.Valid) return;
+            if (observation == MarkerObservation.Invalid) throw new IOException("An invalid completion marker already exists. It will be retained for review.");
+            if (observation == MarkerObservation.EmptyPrivate)
+            {
+                // A legacy torn marker is completed only on the exact ordinary private
+                // empty file, while the approved operation's evidence is still held.
+                using (var handle = OpenOrdinary(path, Read | Write, 0))
+                using (var file = new FileStream(handle, FileAccess.ReadWrite))
+                {
+                    if (Inspect(handle, path).Size != 0) throw new IOException("The incomplete marker changed before finalization.");
+                    PrivateFileSecurity(file);
+                    file.WriteByte(1);
+                    file.Flush(true);
+                    VerifyPrivateBytes(handle, file, path, new byte[] { 1 }, false);
+                }
+                return;
+            }
+            using (var stream = PublishPrivateBytes(path, new byte[] { 1 }, false)) { }
         }
         private static bool MarkerExists(string scope, StorageCleanupHistoryItem item, string state)
+        { return ObserveMarker(scope, item, state) == MarkerObservation.Valid; }
+
+        private static MarkerObservation ObserveMarker(string scope, StorageCleanupHistoryItem item, string state)
         {
             string path = MarkerPath(scope, item, state);
             try
             {
+                if (!PathPresent(path)) return MarkerObservation.Absent;
                 using (var h = OpenOrdinary(path, Read, ShareRead))
                 {
-                    if (Inspect(h, path).Size != 1) return false;
+                    long size = Inspect(h, path).Size;
                     using (var stream = new FileStream(h, FileAccess.Read))
                     {
                         PrivateFileSecurity(stream);
-                        return stream.ReadByte() == 1;
+                        if (size == 0) return MarkerObservation.EmptyPrivate;
+                        return size == 1 && stream.ReadByte() == 1 ? MarkerObservation.Valid : MarkerObservation.Invalid;
                     }
                 }
             }
-            catch (Exception e) { if (!Expected(e)) throw; return false; }
+            catch (Exception e) { if (!Expected(e)) throw; return MarkerObservation.Invalid; }
         }
         private static bool PathPresent(string path)
         {

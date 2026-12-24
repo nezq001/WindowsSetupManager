@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Security.Principal;
+using System.Security.AccessControl;
+using System.Text;
 using Microsoft.Win32;
 using Wsm;
 
@@ -16,10 +18,52 @@ internal static class CleanupUpgradeLab
     private const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunCommand=@"%SystemRoot%\System32\cmd.exe /c exit 0";
 
+#if LEGACY_STARTUP_FOLDER || !LEGACY
+    private static void StartupFolderUpgrade(string profile,string suffix,string release)
+    {
+        string root=Environment.GetFolderPath(Environment.SpecialFolder.Startup,Environment.SpecialFolderOption.Create);
+        Require(!String.IsNullOrEmpty(root)&&Path.GetFullPath(root).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase),
+            "Isolated Startup folder required.");
+        string first=Path.Combine(root,"winquora-upgrade-first-"+suffix+".url"),
+            second=Path.Combine(root,"winquora-upgrade-second-"+suffix+".url"),
+            sibling=Path.Combine(root,"winquora-upgrade-sibling-"+suffix+".lnk");
+        byte[] bytes=Encoding.UTF8.GetBytes("[InternetShortcut]\r\nURL=about:blank\r\n");
+        var created=new DateTime(2021,1,2,3,4,5,DateTimeKind.Utc);var modified=created.AddDays(1);
+        Func<string,string> acl=path=>File.GetAccessControl(path,AccessControlSections.Access|AccessControlSections.Owner).GetSecurityDescriptorSddlForm(AccessControlSections.Access|AccessControlSections.Owner);
+#if LEGACY
+        Require(!new[]{first,second,sibling}.Any(File.Exists)&&!Directory.Exists(StartupFolderManager.List().BackupDirectory),"Fresh Startup folder fixture required.");
+        foreach(string path in new[]{first,second,sibling}){
+            File.WriteAllBytes(path,bytes);File.SetCreationTimeUtc(path,created);File.SetLastWriteTimeUtc(path,modified);
+        }
+        Require(acl(first)==acl(sibling)&&acl(second)==acl(sibling),"Fixture original ACL mismatch.");
+        var one=StartupFolderManager.Disable(StartupFolderManager.List().Entries.Single(e=>e.Path==first));
+        Require(one.State==StartupFolderState.Disabled&&File.Exists(one.BackupPath)&&!File.Exists(first),"Legacy Startup folder disable failed.");
+        File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(one.BackupPath),one.BackupId+".quarantine"),new byte[0]);
+        var two=StartupFolderManager.Disable(StartupFolderManager.List().Entries.Single(e=>e.Path==second));
+        Require(StartupFolderManager.Restore(StartupFolderManager.List().Entries.Single(e=>e.BackupId==two.BackupId)).State==StartupFolderState.Restored,
+            "Legacy Startup folder restoration failed.");
+        File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(two.BackupPath),two.BackupId+".restored"),new byte[0]);
+        Require(File.Exists(second)&&!File.Exists(two.BackupPath)&&File.Exists(sibling),"Legacy torn Startup marker fixture failed.");
+        Console.WriteLine("PASS alpha."+release+" created native Startup folder backups with legacy empty markers.");
+#else
+        var one=StartupFolderManager.List().Entries.Single(e=>e.Path==first&&e.BackupId!=null);
+        Require(one.State==StartupFolderState.Disabled&&one.CanRestore&&File.Exists(one.BackupPath)&&!File.Exists(first),"Legacy quarantine could not be reviewed.");
+        Require(StartupFolderManager.Restore(one).State==StartupFolderState.Restored&&File.Exists(first)&&!File.Exists(one.BackupPath),"Legacy quarantine restoration failed.");
+        var two=StartupFolderManager.List().Entries.Single(e=>e.Path==second&&e.BackupId!=null);
+        Require(two.State==StartupFolderState.RestorePending&&two.CanRestore&&File.Exists(second)&&!File.Exists(two.BackupPath),"Legacy completion marker could not be reviewed.");
+        Require(StartupFolderManager.Restore(two).State==StartupFolderState.Restored,"Legacy completion finalization failed.");
+        foreach(string path in new[]{first,second})Require(File.ReadAllBytes(path).SequenceEqual(bytes)&&File.GetCreationTimeUtc(path)==created&&
+            File.GetLastWriteTimeUtc(path)==modified&&acl(path)==acl(sibling),"Legacy restored file evidence mismatch.");
+        foreach(string path in new[]{first,second,sibling})File.Delete(path);
+        Console.WriteLine("PASS alpha."+release+" published Startup Folder records recovered with exact bytes, times and ACL.");
+#endif
+    }
+#endif
+
     public static int Main(string[] args)
     {
         Guid id;
-        if(args.Length!=3 || (args[2]!="11" && args[2]!="15" && args[2]!="20") || !Guid.TryParseExact(args[1],"N",out id) || id==Guid.Empty ||
+        if(args.Length!=3 || !new[]{"11","15","20","23","24"}.Contains(args[2]) || !Guid.TryParseExact(args[1],"N",out id) || id==Guid.Empty ||
             args[0]!="wsmci"+args[1].Substring(0,12) ||
             !String.Equals(Environment.UserName,args[0],StringComparison.OrdinalIgnoreCase))return 2;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -29,10 +73,16 @@ internal static class CleanupUpgradeLab
                 String.Equals(Path.GetFileName(profile),args[0],StringComparison.OrdinalIgnoreCase) &&
                 String.Equals(local,Path.Combine(profile,"AppData","Local"),StringComparison.OrdinalIgnoreCase),
                 "Isolated local standard user required.");
+            string lab=Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'));
+            string marker=Path.Combine(lab,"hosted-fixture.id");
+            Require(String.Equals(Path.GetFileName(lab),"cleanup-upgrade-"+args[1],StringComparison.OrdinalIgnoreCase)&&
+                File.Exists(marker)&&(File.GetAttributes(marker)&FileAttributes.ReparsePoint)==0&&new FileInfo(marker).Length<=256&&
+                File.ReadAllText(marker)==args[1]+"|"+identity.User.Value,"Hosted upgrade launcher evidence required.");
         }
         string folder=Path.Combine(local,"Temp","winquora-upgrade-"+args[1]);
         string file=Path.Combine(folder,"legacy.tmp");
         string excludedFile=Path.Combine(folder,"excluded.tmp");
+        string tornFile=Path.Combine(folder,"legacy-restored.tmp");
         var bytes=Enumerable.Range(0,65536).Select(i=>(byte)(id.ToByteArray()[i%16]^(i%251))).ToArray();
         var created=new DateTime(2020,1,1,12,34,56,DateTimeKind.Utc);
         var modified=created.AddDays(2);
@@ -63,6 +113,15 @@ internal static class CleanupUpgradeLab
         Require(excluded.Path==excludedFile&&StorageCleanup.Exclusions().IsAvailable&&
             !StorageCleanup.Preview(CancellationToken.None).Candidates.Any(c=>c.Path==excludedFile),"Published alpha.20 exclusion fixture failed.");
 #endif
+#if LEGACY_STARTUP_FOLDER
+        File.WriteAllBytes(tornFile,bytes);File.SetCreationTimeUtc(tornFile,created);File.SetLastWriteTimeUtc(tornFile,modified);
+        var tornPreview=StorageCleanup.Preview(CancellationToken.None);
+        var torn=StorageCleanup.Apply(tornPreview,new[]{tornPreview.Candidates.Single(c=>c.Path==tornFile)},CancellationToken.None).Items.Single();
+        Require(torn.State=="Removed"&&StorageCleanup.Restore(StorageCleanup.History().Single(i=>i.ItemId==torn.ItemId)).State=="Restored",
+            "Published restored-marker fixture creation failed.");
+        File.WriteAllBytes(Path.ChangeExtension(torn.BackupPath,".restored"),new byte[0]);
+        StartupFolderUpgrade(profile,args[1],args[2]);
+#endif
         Console.WriteLine("PASS alpha."+args[2]+" created its own cleanup journal and archive.");
 #else
         var item=StorageCleanup.History().Single(c=>String.Equals(c.Path,file,StringComparison.OrdinalIgnoreCase));
@@ -74,6 +133,15 @@ internal static class CleanupUpgradeLab
         Require(StorageCleanup.Restore(item).State=="Restored" && File.ReadAllBytes(file).SequenceEqual(bytes) &&
             File.GetCreationTimeUtc(file)==created && File.GetLastWriteTimeUtc(file)==modified &&
             StorageCleanup.History().Single(c=>c.ItemId==item.ItemId).State=="Restored","Legacy restoration mismatch.");
+        if(args[2]=="23"||args[2]=="24"){
+            var torn=StorageCleanup.History().Single(i=>i.Path==tornFile);
+            Require(torn.State=="RestorePending"&&torn.CanRestore&&File.Exists(tornFile),"Published torn cleanup marker could not be reviewed.");
+            Require(StorageCleanup.Restore(torn).State=="Restored"&&File.ReadAllBytes(tornFile).SequenceEqual(bytes)&&
+                File.GetCreationTimeUtc(tornFile)==created&&File.GetLastWriteTimeUtc(tornFile)==modified&&
+                File.ReadAllBytes(Path.ChangeExtension(torn.BackupPath,".restored")).SequenceEqual(new byte[]{1}),
+                "Published torn cleanup marker finalization failed.");
+            Console.WriteLine("PASS alpha."+args[2]+" published torn cleanup marker finalized without replacing original.");
+        }
         var exclusions=StorageCleanup.Exclusions();
         if(args[2]=="20"){
             Require(exclusions.IsAvailable&&exclusions.Records.Length==1&&exclusions.Records[0].Path==excludedFile&&
@@ -106,6 +174,7 @@ internal static class CleanupUpgradeLab
             key.DeleteValue(registryName,true);
         }
         Console.WriteLine("PASS alpha."+args[2]+" legacy Run registry journal restored exact unexpanded value and type.");
+        if(args[2]=="23"||args[2]=="24")StartupFolderUpgrade(profile,args[1],args[2]);
         Console.WriteLine("PASS alpha."+args[2]+" backup restored with exact bytes and timestamps. Raw archive hash "+
             (expectRawHash?"verified.":"unavailable in legacy journal."));
 #endif

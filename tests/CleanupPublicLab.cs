@@ -170,6 +170,11 @@ internal static class CleanupPublicLab
             Check(disabled.State==StartupFolderState.Disabled&&disabled.JournalVerified&&!File.Exists(source)&&File.Exists(disabled.BackupPath)&&
                 File.ReadAllBytes(disabled.BackupPath).SequenceEqual(original)&&File.ReadAllBytes(sibling).SequenceEqual(other)&&File.Exists(unsupported),
                 "exact selected shortcut moved to inert protected journal backup while sibling remains present");
+            string quarantine=Path.Combine(Path.GetDirectoryName(disabled.BackupPath),disabled.BackupId+".quarantine");
+            File.WriteAllBytes(quarantine,new byte[0]);
+            var pending=StartupFolderManager.List().Entries.Single(row=>row.BackupId==disabled.BackupId);
+            Check(pending.State==StartupFolderState.Disabled&&pending.CanRestore&&new FileInfo(quarantine).Length==0,
+                "empty private legacy quarantine evidence retains exact held shortcut recovery for the next process");
             Console.WriteLine("PASS hosted standard-user cleanup: Startup folder durable backup prepared for next process");
             return 0;
         }
@@ -193,6 +198,12 @@ internal static class CleanupPublicLab
             Check(restored.State==StartupFolderState.Restored&&restored.JournalVerified&&File.ReadAllBytes(source).SequenceEqual(original)&&!File.Exists(held)&&
                 File.GetCreationTimeUtc(source)==created&&File.GetLastWriteTimeUtc(source)==modified&&acl(source)==acl(sibling),
                 "fresh process restored original shortcut bytes, timestamps and security exactly without overwrite");
+            string completion=Path.Combine(Path.GetDirectoryName(held),disabled.BackupId+".restored");
+            File.WriteAllBytes(completion,new byte[0]);
+            var pending=StartupFolderManager.List().Entries.Single(row=>row.BackupId==disabled.BackupId);
+            Check(pending.State==StartupFolderState.RestorePending&&pending.CanRestore&&!File.Exists(held),"empty private Startup completion marker exposes explicit finalization");
+            Check(StartupFolderManager.Restore(pending).State==StartupFolderState.Restored&&new FileInfo(completion).Length>0&&
+                File.ReadAllBytes(source).SequenceEqual(original)&&acl(source)==acl(sibling),"actual Startup marker finalization preserves original bytes and inherited ACL");
             var final=StartupFolderManager.List();
             Check(final.Entries.Any(row=>row.BackupId==disabled.BackupId&&row.State==StartupFolderState.Restored)&&
                 final.Entries.Any(row=>row.Path==source&&row.State==StartupFolderState.Registered&&row.CanDisable)&&File.ReadAllBytes(sibling).SequenceEqual(other),
@@ -533,8 +544,28 @@ internal static class CleanupPublicLab
             VerifyRetainedFixture(history,file);
             RawHashFixture(history,file,expected);
             VerifyRetainedFixture(StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId),file);
+            Directory.Delete(fixture);
+            var missingParent=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
+            Check(missingParent.State=="ParentUnavailable"&&!missingParent.CanRestore&&StorageCleanup.VerifyBackup(missingParent).ArchiveVerified&&
+                StorageCleanup.Restore(missingParent).State=="ParentUnavailable"&&!Directory.Exists(fixture),
+                "disposable absent original parent preserves verified backup and is not automatically recreated");
+            Directory.CreateDirectory(fixture);
+            history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
             var restored=StorageCleanup.Restore(history);
             Check(restored.State=="Restored"&&File.ReadAllBytes(file).SequenceEqual(expected),"public restoration returned original file content");
+            string restoredMarker=Path.ChangeExtension(restored.BackupPath,".restored");
+            File.WriteAllBytes(restoredMarker,new byte[0]);
+            var pending=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
+            Check(pending.State=="RestorePending"&&pending.CanRestore&&!pending.CanReviewRelease,"legacy empty private marker exposes explicit completion review");
+            using(var observedOriginal=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                Check(StorageCleanup.Restore(pending).State=="Restored"&&File.ReadAllBytes(restoredMarker).SequenceEqual(new byte[]{1})&&
+                    observedOriginal.Length==expected.Length&&File.ReadAllBytes(file).SequenceEqual(expected),
+                    "legacy empty restore marker completes under actual standard token while original is held against replacement");
+            }
+            var large=LargeFileAnalyzer.Analyze(fixture,1,CancellationToken.None);
+            Check(large.ExaminedFiles==1&&large.ExaminedBytes==expected.Length&&large.AllocationObservedFiles==1&&
+                large.LargestFiles.Single().AllocationBytes.HasValue&&!large.IsPartial,
+                "native standard-user allocation scan observes synthetic original without reading contents");
             var candidate=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
             Check(candidate.CanReviewRelease&&!candidate.CanReleaseBackup,"history offers review without assuming archive verification");
             var review=StorageCleanup.ReviewRestoredBackup(candidate);

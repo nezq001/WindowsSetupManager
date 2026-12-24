@@ -790,8 +790,9 @@ namespace Wsm.Tests
             var query=Descendants<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Search file name or path":"Поиск по имени или пути"));
             var sort=Descendants<ComboBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Sort files":"Сортировка файлов"));
             var only=Descendants<CheckBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Selected files only":"Только выбранные файлы"));
+            var export=Descendants<Button>(panel).Single(x=>Equals(x.Content,english?"Save selected plan…":"Сохранить выбранный план…"));
             Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{c.Path,b.Path,a.Path})&&
-                files().All(x=>x.IsChecked==false),"Default largest-first sort or empty selection is incorrect.");
+                files().All(x=>x.IsChecked==false)&&!export.IsEnabled,"Default largest-first sort or empty selection gate is incorrect.");
             file(a.Path).IsChecked=true;
             query.Text="beta";Pump();
             Assert(Object.ReferenceEquals(query,Descendants<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Search file name or path":"Поиск по имени или пути")))&&
@@ -802,6 +803,9 @@ namespace Wsm.Tests
                 "Filtered bulk selection did not preserve hidden files or selected an unfiltered row.");
             var confirmed=(StorageCleanupCandidate[])typeof(Shell).GetMethod("CleanupReviewSelection",Private).Invoke(window,new object[]{preview});
             Assert(new HashSet<StorageCleanupCandidate>(confirmed).SetEquals(new[]{a,b}),"Final reviewed selection omitted hidden approved paths.");
+            string plan=(string)typeof(Shell).GetMethod("CleanupReviewDetail",Private).Invoke(window,new object[]{preview,confirmed});
+            Assert(plan.Contains(a.Path)&&plan.Contains(b.Path)&&!plan.Contains(c.Path)&&plan.Contains(preview.BackupDirectory)&&
+                plan.Contains(english?"14 days":"14 дней")&&export.IsEnabled,"Cleanup plan report omitted a hidden selected path or bound age/backup location, or included an unchecked path.");
             only.IsChecked=true;Pump();
             Descendants<Button>(panel).Single(x=>Equals(x.Content,english?"Clear matching files":"Снять выбор по фильтру")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(selected.SetEquals(new[]{a})&&files().Length==0,"Clear matching files removed hidden selection.");
@@ -1156,6 +1160,34 @@ namespace Wsm.Tests
             var value=new T();
             foreach(var field in fields)typeof(T).GetProperty(field.Key).SetValue(value,field.Value,null);
             return value;
+        }
+
+        private static void LargeFileAllocationSelection(bool english)
+        {
+            var observed=HealthFixture<LargeFileGroup>(new Dictionary<string,object>{
+                {"Path",@"T:\fixture\Observed"},{"SizeBytes",8192L},{"FileCount",3},{"AllocationBytes",4096L},
+                {"AllocationObservedFiles",2},{"MultiLinkedFiles",1}});
+            var unknown=HealthFixture<LargeFileGroup>(new Dictionary<string,object>{
+                {"Path",@"T:\fixture\Unknown"},{"SizeBytes",4096L},{"FileCount",1},{"AllocationBytes",0L},
+                {"AllocationObservedFiles",0},{"MultiLinkedFiles",0}});
+            var snapshot=HealthFixture<LargeFileAssessment>(new Dictionary<string,object>{
+                {"ExaminedBytes",12288L},{"ExaminedFiles",4},{"ExaminedAllocationBytes",4096L},{"AllocationObservedFiles",2},
+                {"MultiLinkedFiles",1},{"LargestGroups",new[]{observed,unknown}},{"LimitReached",true}});
+            var panel=new StackPanel();Call("RenderLargeFileUsage",panel,snapshot);
+            Func<string,bool> text=value=>Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(value));
+            string allocated=(string)typeof(Shell).GetMethod("CleanupSize",Private).Invoke(window,new object[]{4096L});
+            string logical=(string)typeof(Shell).GetMethod("CleanupSize",Private).Invoke(window,new object[]{8192L});
+            Assert(text(english?"Observed for 2 of 4 paths · Observed multi-linked paths: 1":"Данные по 2 из 4 путей · Обнаружено путей с несколькими ссылками: 1")&&
+                text(english?"Observed for 2 of 3 paths · Observed multi-linked paths: 1":"Данные по 2 из 3 путей · Обнаружено путей с несколькими ссылками: 1")&&
+                text((english?"Observed allocation: ":"Наблюдаемый выделенный объём: ")+allocated)&&
+                text(english?"Allocation unavailable · Observed for 0 of 1 paths":"Выделенный объём недоступен · Данные по 0 из 1 путей"),
+                "Large-file allocation coverage is missing or unknown allocation is shown as a measured zero.");
+            Assert(text((english?"Logical size: ":"Логический размер: ")+logical)&&
+                text(english?"Allocation is summed by observed path":"Выделенный объём суммируется по наблюдаемым путям")&&
+                Descendants<ProgressBar>(panel).Any(p=>System.Windows.Automation.AutomationProperties.GetName(p).Contains(observed.Path)),
+                "Large-file group display lacks logical-path semantics or accessible logical-size bar.");
+            string status=(string)typeof(Shell).GetMethod("LargeFileScanStatus",Private).Invoke(window,new object[]{snapshot});
+            Assert(status==(english?"Scan results are partial":"Анализ завершён частично"),"Limited large-file scan is presented as complete.");
         }
 
         private static void MaintenanceVerificationSelection(bool english)
@@ -1513,6 +1545,7 @@ namespace Wsm.Tests
                     CleanupBatchVerification(english);
                     CleanupBackupVerification(english);
                     StorageHealthSelection(english);
+                    LargeFileAllocationSelection(english);
                     MaintenanceVerificationSelection(english);
                     ServiceInventory(english);
                     RuntimeServiceSelection(english);

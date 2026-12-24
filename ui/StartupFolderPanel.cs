@@ -80,6 +80,7 @@ namespace Wsm
                 case StartupFolderState.Disabled: return T("Отключён", "Disabled");
                 case StartupFolderState.RestorePending: return T("Восстановление ожидает проверки", "Restore pending");
                 case StartupFolderState.Restored: return T("Восстановлен", "Restored");
+                case StartupFolderState.StagedRecord: return T("Незавершённая запись журнала", "Unpublished staging record");
                 case StartupFolderState.Conflict: return T("Конфликт", "Conflict");
                 default: return T("Недоступен", "Unavailable");
             }

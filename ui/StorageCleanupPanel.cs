@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -206,6 +207,9 @@ namespace Wsm
                 case "Removed": return T("Удалён, сохранена копия", "Removed, backup retained");
                 case "BackupReady": return T("Резервная копия готова", "Backup ready");
                 case "RestorePending": return T("Восстановление требует завершения", "Restore completion pending");
+                case "MarkerUnavailable": return T("Маркер операции недоступен", "Operation marker unavailable");
+                case "ParentUnavailable": return T("Исходная папка отсутствует", "Original folder missing");
+                case "StagedRecord": return T("Незавершённая запись журнала", "Unpublished staging record");
                 case "Restored": return T("Восстановлен", "Restored");
                 case "RestoredOriginalMissing": return T("Восстановление записано, файл отсутствует", "Restore recorded, original missing");
                 case "Released": return T("Восстановлен, архив удалён", "Restored, archive released");
@@ -215,6 +219,23 @@ namespace Wsm
                 case "Uncertain": return T("Требуется проверка", "Needs review");
                 case "Skipped": return T("Пропущен", "Skipped");
                 default: return state;
+            }
+        }
+
+        private string CleanupHistoryMessage(StorageCleanupHistoryItem item)
+        {
+            switch (item.State)
+            {
+                case "RestorePending": return T("Исходный файл уже совпадает с записью копии. Проверьте оба файла и явно завершите восстановление.",
+                    "The original matches the recorded backup. Verify both files and explicitly finalize restoration.");
+                case "ParentUnavailable": return T("Исходная папка отсутствует. Резервную копию можно проверить. Воссоздайте исходную обычную папку с прежними наследуемыми разрешениями и обновите журнал.",
+                    "The original parent directory is absent. Verify the retained backup. Recreate the original ordinary directory with its inherited permissions and refresh the history.");
+                case "MarkerUnavailable": return T("Маркер операции недоступен или противоречит текущему состоянию. Сохраните исходный файл и архив для проверки.",
+                    "The operation marker is unavailable or inconsistent with the current state. Retain the source and archive for review.");
+                case "StagedRecord": return T("Незавершённая защищённая запись сохранена для ручной проверки.", "Unpublished private record retained for review.");
+                case "RestoredOriginalMissing": return T("Восстановление записано, но файл сейчас отсутствует. Архив сохранён для проверки.",
+                    "Restoration was recorded, but the original is now absent. The archive is retained for review.");
+                default: return item.Message;
             }
         }
 
@@ -916,6 +937,9 @@ namespace Wsm
             var review = Btn(T("Просмотр и очистка…", "Review and clean…"), ConfirmCleanup, true);
             review.HorizontalAlignment = HorizontalAlignment.Left;
             summary.Children.Add(review);
+            var save = Btn(T("Сохранить выбранный план…", "Save selected plan…"), SaveCleanupPlan, false);
+            save.HorizontalAlignment = HorizontalAlignment.Left;
+            summary.Children.Add(save);
             var exclude = Btn(T("Исключить выбранный путь…", "Exclude selected path…"), ConfirmExcludeCleanupPath, false);
             exclude.HorizontalAlignment = HorizontalAlignment.Left;
             summary.Children.Add(exclude);
@@ -941,6 +965,7 @@ namespace Wsm
                 spaceWarning.Text = warning;
                 spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 review.IsEnabled = cleanupSelected.Count > 0 && CleanupPreviewSelectionAllowed(preview) && StorageCleanup.CanMutate;
+                save.IsEnabled = cleanupSelected.Count > 0 && CleanupPreviewSelectionAllowed(preview);
                 exclude.IsEnabled = cleanupSelected.Count == 1 && CleanupPreviewSelectionAllowed(preview) && StorageCleanup.CanMutate;
             };
             var redrawCategories = new System.Collections.Generic.List<Action>();
@@ -1167,9 +1192,24 @@ namespace Wsm
             var preview = cleanupPreview;
             if (preview == null || !CleanupPreviewSelectionAllowed(preview) || cleanupSelected.Count == 0 || !StorageCleanup.CanMutate) return;
             var selected = CleanupReviewSelection(preview);
+            string title = T("Подтвердить очистку файлов", "Confirm file cleanup");
+            if (!PreviewConfirm(title, CleanupReviewDetail(preview, selected), T("Сохранить копии и очистить", "Back up and clean"))) return;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Выполните новое сканирование для следующей очистки.", "Scan again for another cleanup.");
+            cleanupExclusions = null;
+            cleanupExclusionsNote = null;
+            RunCleanupJob(title, token => FormatCleanupResult(StorageCleanup.Apply(preview, selected, token)));
+        }
+
+        private string CleanupReviewDetail(StorageCleanupPreview preview, StorageCleanupCandidate[] selected)
+        {
             var detail = new StringBuilder();
             detail.AppendLine(String.Format(T("Файлов: {0} · Объём: {1}", "Files: {0} · Size: {1}"), selected.Length,
                 CleanupSize(selected.Sum(item => item.SizeBytes))));
+            if (cleanupScannedAt != DateTime.MinValue)
+                detail.AppendLine(T("Время предпросмотра (UTC) ", "Preview observed (UTC) ") + cleanupScannedAt.ToUniversalTime().ToString("u"));
+            if (preview.IsLimited) detail.AppendLine(T("Список кандидатов неполный: достигнут предел проверки.", "Candidate coverage is partial: the scan reached its limit."));
             detail.AppendLine(T("Минимальный возраст в этом сканировании: ", "Minimum age in this scan: ") + CleanupAgeLabel(preview.MinimumAgeDays));
             detail.AppendLine(T("Возраст по дате создания и последнего изменения будет проверен повторно.",
                 "The creation and last-modification age will be checked again."));
@@ -1203,15 +1243,41 @@ namespace Wsm
             string warning = CleanupWorkspaceWarning(backupFree, required);
             if (!String.IsNullOrEmpty(warning)) detail.AppendLine(warning);
             detail.AppendLine();
-            foreach (var item in selected) detail.AppendLine(CleanupSize(item.SizeBytes) + "  ·  " + item.Path);
-            string title = T("Подтвердить очистку файлов", "Confirm file cleanup");
-            if (!PreviewConfirm(title, detail.ToString(), T("Сохранить копии и очистить", "Back up and clean"))) return;
-            cleanupPreview = null;
-            cleanupSelected.Clear();
-            cleanupScanNote = T("Выполните новое сканирование для следующей очистки.", "Scan again for another cleanup.");
-            cleanupExclusions = null;
-            cleanupExclusionsNote = null;
-            RunCleanupJob(title, token => FormatCleanupResult(StorageCleanup.Apply(preview, selected, token)));
+            foreach (var item in selected) detail.AppendLine(CleanupSize(item.SizeBytes) + " (" + item.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                " " + T("байт", "bytes") + ")  ·  " + CleanupCategory(item.Category) + "  ·  " + item.Path);
+            return detail.ToString();
+        }
+
+        private void SaveCleanupPlan()
+        {
+            var preview = cleanupPreview;
+            if (preview == null || !CleanupPreviewSelectionAllowed(preview)) return;
+            var selected = CleanupReviewSelection(preview);
+            if (selected.Length == 0) return;
+            string report = T("План очистки Winquora — выбранные локальные пути", "Winquora cleanup plan — selected local paths") + Environment.NewLine +
+                Environment.NewLine + CleanupReviewDetail(preview, selected);
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                FileName = "winquora-cleanup-plan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt",
+                Filter = T("Текстовый отчёт (*.txt)|*.txt", "Text report (*.txt)|*.txt"), DefaultExt = ".txt", AddExtension = true,
+                OverwritePrompt = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                using (var file = new FileStream(dialog.FileName, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(report);
+                    file.Write(bytes, 0, bytes.Length);
+                    file.Flush(true);
+                }
+                MessageBox.Show(this, T("План сохранён.", "Plan saved."), Title);
+            }
+            catch (Exception)
+            {
+                MessageBox.Show(this, T("Не удалось полностью сохранить план. Выберите новое имя файла и проверьте доступность места.",
+                    "Could not save the complete plan. Choose a new filename and check available space."), Title);
+            }
         }
 
         private StorageCleanupCandidate[] CleanupReviewSelection(StorageCleanupPreview preview)
@@ -1476,7 +1542,8 @@ namespace Wsm
                             T("Размер архива по журналу: ", "Recorded archive size: ")
                             + CleanupSize(item.BackupBytes), 12, Muted, false));
                     }
-                    if (!String.IsNullOrEmpty(item.Message)) row.Children.Add(Txt(item.Message, 12, Muted, false));
+                    string historyMessage = CleanupHistoryMessage(item);
+                    if (!String.IsNullOrEmpty(historyMessage)) row.Children.Add(Txt(historyMessage, 12, Muted, false));
                     if (CanVerifyCleanupBackup(item))
                     {
                         var verify = Btn(T("Проверить копию…", "Verify backup…"), () => VerifyCleanupBackup(item), false);

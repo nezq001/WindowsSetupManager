@@ -36,12 +36,15 @@ namespace Wsm
             var flags = Btn(T("Проверить флаги DISM", "Check DISM flags"), () => StartMaintenanceVerification(ComponentHealthMode.FlagsOnly), false);
             var scan = Btn(T("Полная диагностика DISM", "Full DISM scan"), () => StartMaintenanceVerification(ComponentHealthMode.FullScan), false);
             var sfc = Btn("SFC /verifyonly", () => StartMaintenanceVerification(null), false);
-            flags.IsEnabled = scan.IsEnabled = sfc.IsEnabled = administrator && idle;
+            flags.IsEnabled = scan.IsEnabled = sfc.IsEnabled = administrator && idle && SystemFileVerification.CanStart;
             buttons.Children.Add(flags); buttons.Children.Add(scan); buttons.Children.Add(sfc);
             card.Children.Add(buttons);
             if (!administrator)
                 card.Children.Add(Txt(T("Для подробной диагностики запустите Winquora с правами администратора. Команды Windows выше доступны с отдельным запросом UAC.",
                     "Run Winquora as administrator for detailed diagnostics. The Windows commands above remain available through their own UAC prompt."), 13, Accent, true));
+            if (idle && !SystemFileVerification.CanStart)
+                card.Children.Add(Txt(T("Завершение предыдущего процесса SFC не подтверждено. Проверьте его состояние в Windows и перезапустите Winquora после завершения.",
+                    "The previous SFC process did not confirm exit. Review its state in Windows and restart Winquora after it finishes."), 13, Accent, true));
             if (!idle)
             {
                 maintenanceVerificationStatus = Txt("", 13, Accent, true);
@@ -74,7 +77,9 @@ namespace Wsm
                 string title = result.Mode == ComponentHealthMode.FlagsOnly ? T("Флаги DISM", "DISM flags") : T("Полная диагностика DISM", "Full DISM scan");
                 string observed = ComponentHealthObservation(result);
                 card.Children.Add(Txt(title + " · " + result.ObservedUtc.ToLocalTime().ToString("g") + " · " + observed, 13, Fg, true));
-                card.Children.Add(Btn(T("Показать отчёт DISM", "View DISM report"), () => ReportDialog(title, ComponentHealthDiagnostics.Report(result, en)), false));
+                var report = Btn(T("Показать отчёт DISM", "View DISM report"), () => ReportDialog(title, ComponentHealthDiagnostics.Report(result, en)), false);
+                report.HorizontalAlignment = HorizontalAlignment.Left;
+                card.Children.Add(report);
             }
             if (systemFileVerificationResult != null)
             {
@@ -82,7 +87,9 @@ namespace Wsm
                 string observed = result.Outcome == FileSystemCheckOutcome.Completed ? T("Процесс завершён", "Process completed") :
                     result.Outcome == FileSystemCheckOutcome.Cancelled ? T("Ожидание отменено", "Wait cancelled") : T("Результат требует проверки", "Review the result");
                 card.Children.Add(Txt("SFC /verifyonly · " + observed, 13, Fg, true));
-                card.Children.Add(Btn(T("Показать отчёт SFC", "View SFC report"), () => ReportDialog("SFC /verifyonly", SystemFileVerification.Report(result, en)), false));
+                var report = Btn(T("Показать отчёт SFC", "View SFC report"), () => ReportDialog("SFC /verifyonly", SystemFileVerification.Report(result, en)), false);
+                report.HorizontalAlignment = HorizontalAlignment.Left;
+                card.Children.Add(report);
             }
             body.Children.Add(Surface(card));
         }
@@ -116,7 +123,7 @@ namespace Wsm
 
         private async void StartMaintenanceVerification(ComponentHealthMode? mode)
         {
-            if (maintenanceVerificationCancellation != null || busy || !FileSystemCheck.Administrator) return;
+            if (maintenanceVerificationCancellation != null || busy || !FileSystemCheck.Administrator || !SystemFileVerification.CanStart) return;
             string title = !mode.HasValue ? "SFC /verifyonly" : mode.Value == ComponentHealthMode.FlagsOnly ?
                 T("Проверить флаги DISM", "Check DISM flags") : T("Полная диагностика DISM", "Full DISM scan");
             string explanation = !mode.HasValue ? T("Запустить штатную команду SFC /verifyonly для проверки защищённых файлов. Windows может сохранить записи проверки в системный журнал.",

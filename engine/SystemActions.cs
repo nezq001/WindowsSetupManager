@@ -85,6 +85,8 @@ namespace Wsm
 
         public static string Run(string id,bool en)
         {
+            if((id=="scan-health"||id=="restore-health"||id=="verify-files"||id=="repair-files")&&!SystemFileVerification.CanStart)
+                throw new InvalidOperationException(T(en,"Дождитесь подтверждения завершения предыдущей проверки Windows.","Wait for confirmed completion of the previous Windows verification."));
             if(id!=null && id.StartsWith("maint.",StringComparison.Ordinal)) return Maintain(id,en);
             if(id!=null && id.StartsWith("stage.",StringComparison.Ordinal)) return StageOffer(id.Substring(6),en);
             switch(id)

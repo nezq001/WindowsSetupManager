@@ -21,7 +21,7 @@ public partial class Shell {
                 if((a.Id=="scan-health"||a.Id=="verify-files")&&FileSystemCheck.Administrator)continue;
                 SystemAction action=a;var button=Btn(a.Title,()=>ConfirmAction(action),false);
                 button.IsEnabled=(!reads.ContainsKey(a.Id)||reads[a.Id].Done)&&
-                    (maintenanceVerificationCancellation==null||!MaintenanceVerificationAction(a.Id));
+                    ((maintenanceVerificationCancellation==null&&SystemFileVerification.CanStart)||!MaintenanceVerificationAction(a.Id));
                 bar.Children.Add(button);
             }
         } catch(Exception e){if(token==revision&&!closed)bar.Children.Add(Txt(e.GetBaseException().Message,13,Muted,false));}
