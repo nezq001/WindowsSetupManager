@@ -164,7 +164,7 @@ Confirm-Dialog $desktop 'Winluma updates' '' ''
 Confirm-Dialog $desktop Winluma 'install Winluma 1.2.1' OK
 foreach($v in @('1.2.0','1.2.1')){
     foreach($asset in @('release-manifest.p7m','Winluma-Setup-x64.exe')){
-        Send-Response "/nezq001/WindowsSetupManager/releases/download/v$v/$asset" ([IO.File]::ReadAllBytes("$lab\$v\$asset"))
+        Send-Response "/nezq001/Winluma/releases/download/v$v/$asset" ([IO.File]::ReadAllBytes("$lab\$v\$asset"))
     }
 }
 $server.Stop()

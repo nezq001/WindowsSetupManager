@@ -17,7 +17,7 @@ $folder = Join-Path $env:RUNNER_TEMP "cleanup-upgrade-$id"
 $old = New-Item -ItemType Directory -Path (Join-Path $folder 'legacy') -Force
 $new = New-Item -ItemType Directory -Path (Join-Path $folder 'candidate')
 $archive = Join-Path $folder 'portable.zip'
-Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/nezq001/WindowsSetupManager/releases/download/v0.1.0-alpha.$Release/WindowsSetupManager-Portable-x64.zip" -OutFile $archive
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/nezq001/Winluma/releases/download/v0.1.0-alpha.$Release/WindowsSetupManager-Portable-x64.zip" -OutFile $archive
 if ((Get-FileHash -LiteralPath $archive).Hash -ine $hash[$Release]) { throw 'Published ZIP hash mismatch' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)

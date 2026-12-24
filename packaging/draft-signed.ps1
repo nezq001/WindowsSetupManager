@@ -22,7 +22,7 @@ if($LASTEXITCODE -or $changes){throw 'Clean checkout required.'}
 $head=git rev-parse HEAD
 if($LASTEXITCODE){throw 'Cannot determine source commit.'}
 $tag="v$version"
-$repo='nezq001/WindowsSetupManager'
+$repo='nezq001/Winluma'
 $remote=gh api "repos/$repo/commits/$tag" --jq .sha
 if($LASTEXITCODE -or $remote -cne $head){throw 'Push the reviewed tag at HEAD first.'}
 $channel=@()

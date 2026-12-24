@@ -21,7 +21,7 @@ jobs:
           WINLUMA_TEST_SOURCE: 'true'
         run: |
           set -euo pipefail
-          release=https://github.com/nezq001/WindowsSetupManager/releases/download
+          release=https://github.com/nezq001/Winluma/releases/download
           mkdir -p "$RUNNER_TEMP/candidate"
           cd "$RUNNER_TEMP/candidate"
           for asset in WindowsSetupManager-Setup-x64.exe WindowsSetupManager-Portable-x64.zip SHA256SUMS.txt; do

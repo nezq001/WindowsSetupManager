@@ -26,7 +26,7 @@ prepare() {
     wait "$iso_pid"
     (cd "$work" && sha256sum -c "$out/media-sha256.txt")
   elif [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then
-    local base='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
+    local base='https://github.com/nezq001/Winluma/releases/download/v1.1.0'
     fetch "$base/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
     fetch "$base/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
     fetch 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' "$work/inno.exe"
@@ -40,7 +40,7 @@ prepare() {
   else
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
-  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
+  local release='https://github.com/nezq001/Winluma/releases/download/v1.1.0'
   if [[ "$WINLUMA_TEST_SOURCE" == true ]]; then
     cp "$RUNNER_TEMP/candidate"/Winluma-{Setup-x64.exe,Portable-x64.zip} "$work/"
     head -n 3 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"

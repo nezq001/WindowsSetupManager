@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 function Confirm-UpdateEnvironment {
     if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-        $env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or
+        $env:GITHUB_REPOSITORY -cne 'nezq001/Winluma' -or
         (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3){throw 'Disposable GitHub-hosted Windows Server required.'}
 }
 Confirm-UpdateEnvironment
@@ -18,7 +18,7 @@ function Test-OfflineLaunch($file){
     Write-Lab "Responsive $file"
 }
 $app=Join-Path $env:ProgramFiles 'Windows Setup Manager\WindowsSetupManager.exe'
-$release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
+$release='https://github.com/nezq001/Winluma/releases/download/v1.1.0'
 foreach($line in (Get-Content "$PSScriptRoot\media-sha256.txt" -Tail 2)){
     $hash,$name=$line -split '  '
     $target=if($name.EndsWith('.exe')){'Winluma-Setup.exe'}else{'portable.zip'}

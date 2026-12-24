@@ -5,18 +5,18 @@
 <p align="center"><strong>Make Windows yours.</strong><br>
 Настраивайте Windows 11, находите совместимые драйверы и отменяйте поддерживаемые изменения.</p>
 <p align="center">
-  <a href="https://github.com/nezq001/WindowsSetupManager/releases/latest"><strong>Скачать стабильную версию</strong></a> ·
+  <a href="https://github.com/nezq001/Winluma/releases/latest"><strong>Скачать стабильную версию</strong></a> ·
   <a href="#features">Возможности</a> ·
   <a href="#docs">Документация</a> ·
   <a href="README.en.md">English</a>
 </p>
 <p align="center">
-  <a href="https://github.com/nezq001/WindowsSetupManager/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/nezq001/WindowsSetupManager?color=207c69"></a>
+  <a href="https://github.com/nezq001/Winluma/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/nezq001/Winluma?color=207c69"></a>
   <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows_11-x64-4057bd">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-586170"></a>
 </p>
 
-**Winluma 1.2.0 в разработке.** [Стабильная версия 1.1.0](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0) выпущена под прежним именем **Winquora**. Установщик и приложение не подписаны. Ниже показана разрабатываемая версия.
+**[Winluma 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0) — стабильная версия.** Установщик и Portable не подписаны. Если вы используете Winquora 1.1.0, скачайте Setup вручную. Старая версия не следует перенаправлению GitHub.
 
 ![Обзор системы в разрабатываемой версии Winluma](docs/screenshots/dashboard.png)
 
@@ -40,14 +40,14 @@
 
 ## Загрузка и установка
 
-Потребуются **Windows 11 x64** и .NET Framework 4.8 или новее. Выберите файл из [выпуска 1.1.0](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0).
+Потребуются **Windows 11 x64** и .NET Framework 4.8 или новее. Выберите файл из [выпуска 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0).
 
 | Пакет | Когда выбрать |
 |---|---|
-| [Setup x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Setup-x64.exe) | Для установки всем пользователям или обновления поверх 1.0.0. Включает административный компонент для работы с драйверами. |
-| [Portable x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Portable-x64.zip) | Распакуйте в отдельную папку и запустите WindowsSetupManager.exe. Для установки и отката драйверов нужен Setup. |
+| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Setup-x64.exe) | Для установки всем пользователям или обновления поверх 1.1.0. Включает административный компонент для работы с драйверами. |
+| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Portable-x64.zip) | Распакуйте в отдельную папку и запустите WindowsSetupManager.exe. Для установки и отката драйверов нужен Setup. |
 
-**Перед запуском 1.1.0** сверьте SHA-256 со [списком контрольных сумм](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/SHA256SUMS.txt). Сумма позволяет проверить содержимое файла, но не подтверждает личность издателя. Windows может показать предупреждение SmartScreen. Версия 1.1.0 умеет искать выпуски. Обновлять приложение нужно вручную, встроенного отката приложения нет.
+**Перед запуском 1.2.0** сверьте SHA-256 со [списком контрольных сумм](https://github.com/nezq001/Winluma/releases/download/v1.2.0/SHA256SUMS.txt). Сумма позволяет проверить содержимое файла, но не подтверждает личность издателя. Windows может показать предупреждение SmartScreen. Версия 1.2.0 умеет искать выпуски. Обновлять приложение нужно вручную, встроенного отката приложения нет.
 
 ## Безопасность и данные
 
@@ -61,6 +61,6 @@
 
 - [Быстрый старт, частые вопросы и решение проблем](docs/user/README.md) · [Ограничения](docs/user/KNOWN_ISSUES.md)
 - [Испытания](docs/testing/TEST_RESULTS.md) · [Изменения](CHANGELOG.md) · [Сборка и участие](CONTRIBUTING.md)
-- [Сообщите об ошибке](https://github.com/nezq001/WindowsSetupManager/issues) без личных данных. Для уязвимостей используйте [закрытый канал](SECURITY.md).
+- [Сообщите об ошибке](https://github.com/nezq001/Winluma/issues) без личных данных. Для уязвимостей используйте [закрытый канал](SECURITY.md).
 
 Код проекта распространяется по [лицензии MIT](LICENSE). Для сторонних инструментов действуют их собственные лицензии.

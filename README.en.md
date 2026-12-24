@@ -5,18 +5,18 @@
 <p align="center"><strong>Make Windows yours.</strong><br>
 Review Windows 11 settings, find compatible drivers and undo supported changes.</p>
 <p align="center">
-  <a href="https://github.com/nezq001/WindowsSetupManager/releases/latest"><strong>Download latest release</strong></a> ·
+  <a href="https://github.com/nezq001/Winluma/releases/latest"><strong>Download latest release</strong></a> ·
   <a href="#features">Features</a> ·
   <a href="#docs">Documentation</a> ·
   <a href="README.md">Русский</a>
 </p>
 <p align="center">
-  <a href="https://github.com/nezq001/WindowsSetupManager/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/nezq001/WindowsSetupManager?color=207c69"></a>
+  <a href="https://github.com/nezq001/Winluma/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/nezq001/Winluma?color=207c69"></a>
   <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows_11-x64-4057bd">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-586170"></a>
 </p>
 
-**Winluma 1.2.0 is in development.** The current [stable release, 1.1.0](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0) still uses the name **Winquora**. Its installer and app are unsigned. The preview below shows the development build.
+**[Winluma 1.2.0](https://github.com/nezq001/Winluma/releases/tag/v1.2.0) is the stable release.** Setup and Portable are unsigned. Winquora 1.1.0 cannot follow the GitHub redirect. Download Setup manually to upgrade.
 
 ![System overview in the Winluma development build](docs/screenshots/dashboard.png)
 
@@ -40,14 +40,14 @@ Review Windows 11 settings, find compatible drivers and undo supported changes.<
 
 ## Download and install
 
-Requires **Windows 11 x64** and .NET Framework 4.8 or later. Choose a file from the [1.1.0 release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v1.1.0).
+Requires **Windows 11 x64** and .NET Framework 4.8 or later. Choose a file from the [1.2.0 release](https://github.com/nezq001/Winluma/releases/tag/v1.2.0).
 
 | Package | When to use it |
 |---|---|
-| [Setup x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Setup-x64.exe) | Install for all users or upgrade 1.0.0 in place. Includes the administrator component for driver changes. |
-| [Portable x64](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/WindowsSetupManager-Portable-x64.zip) | Extract into a separate folder and run WindowsSetupManager.exe. Driver installation and rollback require Setup. |
+| [Setup x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Setup-x64.exe) | Install for all users or upgrade 1.1.0 in place. Includes the administrator component for driver changes. |
+| [Portable x64](https://github.com/nezq001/Winluma/releases/download/v1.2.0/Winluma-Portable-x64.zip) | Extract into a separate folder and run WindowsSetupManager.exe. Driver installation and rollback require Setup. |
 
-**Before running 1.1.0**, compare the file's SHA-256 with [SHA256SUMS.txt](https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0/SHA256SUMS.txt). A checksum checks file contents but cannot identify the publisher. Windows may display a SmartScreen warning. This release can find new versions. Install updates manually. App rollback is unavailable in 1.1.0.
+**Before running 1.2.0**, compare the file's SHA-256 with [SHA256SUMS.txt](https://github.com/nezq001/Winluma/releases/download/v1.2.0/SHA256SUMS.txt). A checksum checks file contents but cannot identify the publisher. Windows may display a SmartScreen warning. This release can find new versions. Install updates manually. App rollback is unavailable in 1.2.0.
 
 ## Safety and privacy
 
@@ -61,6 +61,6 @@ Update checks, driver searches and package downloads contact external services. 
 
 - [Getting started, FAQ and troubleshooting](docs/user/README.md#english) · [Known limits](docs/user/KNOWN_ISSUES.md)
 - [Test results](docs/testing/TEST_RESULTS.md) · [Changes](CHANGELOG.md) · [Build and contribution guide](CONTRIBUTING.md)
-- [Report a problem](https://github.com/nezq001/WindowsSetupManager/issues) without sharing personal data. Report security issues [privately](SECURITY.md).
+- [Report a problem](https://github.com/nezq001/Winluma/issues) without sharing personal data. Report security issues [privately](SECURITY.md).
 
 The project uses the [MIT license](LICENSE). Bundled third-party tools retain their own licenses.

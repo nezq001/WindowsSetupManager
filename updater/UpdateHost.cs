@@ -66,12 +66,12 @@ namespace Wsm
 
         private static byte[] Download(string version,string name,long limit)
         {
-            var uri=new Uri("https://github.com/nezq001/WindowsSetupManager/releases/download/v"+version+"/"+name);
+            var uri=new Uri("https://github.com/nezq001/Winluma/releases/download/v"+version+"/"+name);
             string suffix="/releases/download/v"+version+"/"+name;
             for(int hop=0;hop<4;hop++) {
                 // A renamed repository may redirect once before the asset CDN.
                 if(uri.Host=="github.com" &&
-                    uri.AbsolutePath!="/nezq001/WindowsSetupManager"+suffix &&
+                    uri.AbsolutePath!="/nezq001/Winluma"+suffix &&
                     uri.AbsolutePath!="/nezq001/Winluma"+suffix)
                     throw new InvalidDataException("Unexpected release repository.");
                 if(uri.Scheme!="https" || !uri.IsDefaultPort || uri.UserInfo!="" ||

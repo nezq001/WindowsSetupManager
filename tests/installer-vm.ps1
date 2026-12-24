@@ -29,7 +29,7 @@ $validSource = if ($signedRelease) { $UpgradeFromTag -ceq 'v1.1.0' -and $Previou
 if ($upgrade -and (!$published -or $PortableOnly -or !$validSource -or
     $PreviousSetupSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'A verified earlier release installer is required for upgrade acceptance' }
 if ($published) {
-    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0|1\.1\.0|1\.2\.0)$' -or
+    if ($env:GITHUB_REPOSITORY -cne 'nezq001/Winluma' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0|1\.1\.0|1\.2\.0)$' -or
         $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw 'Exact published source and both verified package checksums are required'
     }

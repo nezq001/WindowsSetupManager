@@ -4,7 +4,7 @@
 
 По умолчанию проверяются опубликованные файлы 1.0.0. Параметр `test_source=true` собирает установщик и Portable из выбранной ревизии и передаёт их в гостевую ОС после проверки SHA-256. Для испытания из исходников включите оба параметра `run_acceptance` и `test_source`.
 
-Откройте [Isolated driver VM host](https://github.com/nezq001/WindowsSetupManager/actions/workflows/driver-vm-host.yml) и запустите workflow с `run_acceptance=true`. Раннер загружает официальный оценочный образ Windows 11 Enterprise LTSC x64 и создаёт VM с UEFI Secure Boot, TPM 2.0 и двумя адаптерами VirtIO Net. Внешняя сеть для гостевой ОС отключена. На диске раннера остаются только файлы одной сессии, а в артефакт GitHub попадает протокол проверки.
+Откройте [Isolated driver VM host](https://github.com/nezq001/Winluma/actions/workflows/driver-vm-host.yml) и запустите workflow с `run_acceptance=true`. Раннер загружает официальный оценочный образ Windows 11 Enterprise LTSC x64 и создаёт VM с UEFI Secure Boot, TPM 2.0 и двумя адаптерами VirtIO Net. Внешняя сеть для гостевой ОС отключена. На диске раннера остаются только файлы одной сессии, а в артефакт GitHub попадает протокол проверки.
 
 Лаборатория устанавливает закреплённую версию Winluma. Windows проверяет подписи двух каталогов NetKVM. Скрипт связывает исходный драйвер с обоими устройствами, добавляет целевой пакет в Driver Store и передаёт один план установки штатному брокеру Winluma. После каждой из двух перезагрузок скрипт сверяет активные INF обоих устройств с журналом и защищённой резервной копией. В артефакте `windows11-driver-vm-evidence` строка `WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK` подтверждает полный цикл.
 

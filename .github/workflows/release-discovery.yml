@@ -1,0 +1,64 @@
+name: Published Winluma update discovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Check the original 1.2.0 packages against live GitHub Releases
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Disposable GitHub runner required'}
+          Set-Location $env:RUNNER_TEMP
+          [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+          $repo='nezq001/Winluma'
+          $base="https://github.com/$repo/releases/download/v1.2.0"
+          $hashes=@{
+              'Winluma-Portable-x64.zip'='71508339d756804a086c6880eacf53e5523bc37e2f2de91acbf5328c4470a208'
+              'Winluma-Setup-x64.exe'='b44645c81fdd4ba8ea34a1cb3aad6c70583a25e7f5b9b7b9d615910b9a59f01c'
+          }
+          foreach($file in $hashes.Keys){
+              curl.exe -fsSL --proto '=https' --retry 3 -o $file "$base/$file"
+              if($LASTEXITCODE -or (Get-FileHash $file).Hash -ne $hashes[$file]){throw "Bad package $file"}
+          }
+          $api='https://api.github.com/repositories/1509151846'
+          $latest=Invoke-RestMethod "$api/releases/latest" -MaximumRedirection 0
+          if($latest.draft -or $latest.prerelease -or $latest.html_url -cne "https://github.com/$repo/releases/tag/$($latest.tag_name)"){throw 'Unexpected API target'}
+          Write-Host "Direct numeric API $($latest.html_url)"
+          Expand-Archive Winluma-Portable-x64.zip portable
+          $setup=Start-Process .\Winluma-Setup-x64.exe -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /SP-' -Wait -PassThru
+          if($setup.ExitCode){throw 'Setup failed'}
+          $app=Join-Path $env:ProgramFiles 'Windows Setup Manager\WindowsSetupManager.exe'
+          $portable=(Resolve-Path portable\WindowsSetupManager.exe).Path
+          if((Get-FileHash $app).Hash -ne (Get-FileHash $portable).Hash -or (Get-Item $app).VersionInfo.ProductVersion -ne '1.2.0'){throw 'Published app mismatch'}
+          $engine=[Reflection.Assembly]::LoadFrom($portable).GetType('Wsm.ReleaseEngine',$true)
+          $check=$engine.GetMethod('Check',[Reflection.BindingFlags]'NonPublic,Static')
+          foreach($beta in @($false,$true)){
+              $params=[object[]]@($true,$beta,$null)
+              $answer=$check.Invoke($null,$params)
+              if(!$beta -and $latest.tag_name -eq 'v1.2.0' -and ($params[2] -or $answer -ne 'You have the latest version.')){throw 'Incorrect stable response'}
+              if(!$beta -and $latest.tag_name -ne 'v1.2.0' -and $params[2] -ne $latest.tag_name.Substring(1)){throw 'Wrong stable update'}
+              if($beta -and !$params[2] -and $answer -ne 'No newer release found.'){throw 'Incorrect preview response'}
+              Write-Host "PASS published engine beta=$beta target=$($params[2]) message=$($answer.Split([char]10)[0])"
+          }
+          if($latest.tag_name -ne 'v1.2.0'){return}
+          $key='HKCU:\Software\WindowsSetupManager\UI'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name CheckDays -PropertyType QWord -Value 1 -Force | Out-Null
+          foreach($exe in @($app,$portable)){
+              New-ItemProperty $key -Name LastStable -PropertyType QWord -Value 0 -Force | Out-Null
+              $start=[datetime]::UtcNow.Ticks
+              $p=Start-Process $exe -PassThru
+              for($i=0;$i -lt 60;$i++){
+                  Start-Sleep -Seconds 1
+                  $p.Refresh()
+                  if($p.HasExited){throw 'Application exited'}
+                  if((Get-ItemProperty $key).LastStable -ge $start -and $p.MainWindowHandle -ne [IntPtr]::Zero -and $p.Responding){break}
+              }
+              if($i -ge 60 -or !$p.CloseMainWindow() -or !$p.WaitForExit(20000)){throw 'Startup release check did not finish'}
+              Write-Host "PASS automatic startup check $exe"
+          }
