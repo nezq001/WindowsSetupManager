@@ -45,13 +45,18 @@ namespace Wsm
         }
         internal static string DescribeRelease(string json,bool en)
         {
+            string tag;
+            return DescribeStable(json,en,out tag);
+        }
+        private static string DescribeStable(string json,bool en,out string tag)
+        {
             var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
             object draft,preview,tagValue,body;
             if(data==null || !data.TryGetValue("draft",out draft) || !Object.Equals(draft,false) ||
                 !data.TryGetValue("prerelease",out preview) || !Object.Equals(preview,false) ||
                 !data.TryGetValue("tag_name",out tagValue) || !(tagValue is string))
                 throw new InvalidDataException(en?"Invalid stable release metadata.":"Некорректные данные стабильного выпуска.");
-            string tag=(string)tagValue;
+            tag=(string)tagValue;
             int order=CompareStable(tag,Version.Split('-')[0]);
             if(order<0 || (order==0 && !Version.Contains("-")))
                 return en?"You have the latest version.":"Установлена актуальная версия.";
@@ -59,6 +64,42 @@ namespace Wsm
             string notes=body as string ?? "";
             return (en?"Available stable release: ":"Доступен стабильный выпуск: ")+tag+Environment.NewLine+
                 notes.Substring(0,Math.Min(notes.Length,8000));
+        }
+        internal static string SelectRelease(string json,bool en,bool beta,out string version)
+        {
+            version=null;
+            if(!beta) {
+                string tag;
+                string text=DescribeStable(json,en,out tag);
+                if(tag.StartsWith("v",StringComparison.Ordinal) && Stable.IsMatch(tag) && !tag.Contains("+") &&
+                    CompareVersions(tag.Substring(1),Version)>0) version=tag.Substring(1);
+                return text;
+            }
+            string notes="";
+            var releases=new JavaScriptSerializer().Deserialize<Dictionary<string,object>[]>(json);
+            string error=en?"Invalid release list from GitHub.":"Некорректный список выпусков GitHub.";
+            if(releases==null || releases.Length==0) throw new InvalidDataException(error);
+            foreach(var item in releases) {
+                object draft,preview,tagValue;
+                if(item==null || !item.TryGetValue("draft",out draft) || !(draft is bool))
+                    throw new InvalidDataException(error);
+                if((bool)draft) continue;
+                if(!item.TryGetValue("prerelease",out preview) || !(preview is bool) ||
+                   !item.TryGetValue("tag_name",out tagValue) || !(tagValue is string))
+                    throw new InvalidDataException(error);
+                string tag=(string)tagValue;
+                if(String.IsNullOrEmpty(tag) || tag[0]!='v') continue;
+                string candidate=tag.Substring(1);
+                try { RequireVersion(candidate); } catch(InvalidDataException) { continue; }
+                if(!Object.Equals(preview,candidate.Contains("-")) ||
+                    CompareVersions(candidate,version??Version)<=0) continue;
+                version=candidate;
+                object body;
+                item.TryGetValue("body",out body);
+                notes=body as string??"";
+            }
+            return version==null?(en?"No newer release found.":"Новых версий не найдено."):
+                "Winluma "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
         }
         public static string Check(bool en)
         {
@@ -79,29 +120,7 @@ namespace Wsm
                         char[] buf=new char[beta?2097152:262145]; int length=r.ReadBlock(buf,0,buf.Length);
                         if(length==buf.Length) throw new InvalidDataException("Release response too large.");
                         string json=new string(buf,0,length);
-                        if(!beta) {
-                            string text=DescribeRelease(json,en);
-                            string tag=(string)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json)["tag_name"];
-                            if(tag.StartsWith("v",StringComparison.Ordinal) && Stable.IsMatch(tag) && !tag.Contains("+") &&
-                                CompareVersions(tag.Substring(1),Version)>0) version=tag.Substring(1);
-                            return text;
-                        }
-                        string notes="";
-                        foreach(var item in new JavaScriptSerializer().Deserialize<Dictionary<string,object>[]>(json)) {
-                            if(!Object.Equals(item["draft"],false)) continue;
-                            string tag=item["tag_name"] as string;
-                            if(String.IsNullOrEmpty(tag) || tag[0]!='v') continue;
-                            string candidate=tag.Substring(1);
-                            try { RequireVersion(candidate); } catch(InvalidDataException) { continue; }
-                            if(!Object.Equals(item["prerelease"],candidate.Contains("-")) ||
-                                CompareVersions(candidate,version??Version)<=0) continue;
-                            version=candidate;
-                            object body;
-                            item.TryGetValue("body",out body);
-                            notes=body as string??"";
-                        }
-                        return version==null?(en?"No newer release found.":"Новых версий не найдено."):
-                            "Winluma "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
+                        return SelectRelease(json,en,beta,out version);
                     }
                 }
             } catch(WebException e){

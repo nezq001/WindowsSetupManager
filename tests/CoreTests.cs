@@ -80,6 +80,22 @@ internal static class CoreTests
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("01.2.3","0.1.0"),"malformed tag");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("1.2.3-beta","0.1.0"),"prerelease on stable channel");
             const string stable=@"{""draft"":false,""prerelease"":false,""tag_name"":""v2.0.0""}";
+            string updateTarget;
+            Check(ReleaseEngine.SelectRelease(stable,true,false,out updateTarget).Contains("v2.0.0") &&
+                updateTarget=="2.0.0","stable response offers canonical setup version");
+            const string feed=@"[
+                {""draft"":false,""prerelease"":true,""tag_name"":""v2.1.0-beta.10"",""body"":""old""},
+                {""draft"":true,""prerelease"":false,""tag_name"":""v8.0.0""},
+                {""draft"":false,""prerelease"":false,""tag_name"":""v9.0.0-rc.1""},
+                {""draft"":false,""prerelease"":true,""tag_name"":""v2.1.0-rc.2"",""body"":""candidate notes""},
+                {""draft"":false,""prerelease"":false,""tag_name"":""v2.0.0""}
+            ]";
+            Check(ReleaseEngine.SelectRelease(feed,true,true,out updateTarget).EndsWith("candidate notes") &&
+                updateTarget=="2.1.0-rc.2","beta selects highest supported release and matching notes");
+            Check(ReleaseEngine.SelectRelease("["+stable+"]",false,true,out updateTarget).Contains("2.0.0") &&
+                updateTarget=="2.0.0","beta users also see stable updates");
+            Reject<InvalidDataException>(()=>ReleaseEngine.SelectRelease("[{}]",true,true,out updateTarget),"missing release flags");
+            Reject<InvalidDataException>(()=>ReleaseEngine.SelectRelease("[]",true,true,out updateTarget),"empty feed is not proof of latest version");
             Check(ReleaseEngine.DescribeRelease(stable,true).Contains("v2.0.0"),"stable release without notes");
             Reject<InvalidDataException>(()=>ReleaseEngine.DescribeRelease(stable.Replace("false","true"),false),"draft update rejected");
             Reject<InvalidDataException>(()=>ReleaseEngine.DescribeRelease("{}",true),"incomplete update rejected");
