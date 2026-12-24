@@ -593,6 +593,121 @@ internal static class StorageCleanupTests
             Directory.Delete(scope);
         }
     }
+    private static byte[] DumpFixture()
+    {
+        var bytes = new byte[65536];
+        // Synthetic recognizable minidump metadata; no dump of a real process is involved.
+        Array.Copy(BitConverter.GetBytes(0x504D444DU), 0, bytes, 0, 4);
+        Array.Copy(BitConverter.GetBytes(0x0123A793U), 0, bytes, 4, 4);
+        Array.Copy(BitConverter.GetBytes(1U), 0, bytes, 8, 4);
+        Array.Copy(BitConverter.GetBytes(32U), 0, bytes, 12, 4);
+        Array.Copy(BitConverter.GetBytes(7U), 0, bytes, 32, 4);
+        Array.Copy(BitConverter.GetBytes(16U), 0, bytes, 36, 4);
+        Array.Copy(BitConverter.GetBytes(44U), 0, bytes, 40, 4);
+        return bytes;
+    }
+    private sealed class DumpMetadataStream : MemoryStream
+    {
+        internal int ReadBytes;
+        internal DumpMetadataStream(byte[] bytes) : base(bytes, false) { }
+        public override int Read(byte[] buffer, int offset, int count)
+        { int read = base.Read(buffer, offset, count); ReadBytes += read; return read; }
+    }
+    private static void TestCrashDumps(string parentScope)
+    {
+        byte[] valid = DumpFixture();
+        using (var stream = new DumpMetadataStream(valid))
+        {
+            stream.Position = 11;
+            Check(StorageCleanup.RecognizableMinidump(stream, stream.Length, CancellationToken.None) && stream.Position == 11 && stream.ReadBytes == 44,
+                "recognizable minidump check reads only header and bounded stream-directory metadata");
+        }
+        foreach (var invalid in new[] { new { Offset = 0, Value = 0U }, new { Offset = 4, Value = 0U }, new { Offset = 8, Value = 0U },
+            new { Offset = 8, Value = 257U }, new { Offset = 12, Value = UInt32.MaxValue }, new { Offset = 12, Value = 12U },
+            new { Offset = 32, Value = 0U }, new { Offset = 36, Value = UInt32.MaxValue }, new { Offset = 40, Value = 0U }, new { Offset = 40, Value = 32U } })
+        {
+            byte[] bytes = (byte[])valid.Clone();
+            Array.Copy(BitConverter.GetBytes(invalid.Value), 0, bytes, invalid.Offset, 4);
+            using (var stream = new MemoryStream(bytes))
+                Check(!StorageCleanup.RecognizableMinidump(stream, stream.Length, CancellationToken.None), "invalid minidump metadata rejected at offset " + invalid.Offset + " value " + invalid.Value);
+        }
+        using (var stream = new MemoryStream(new byte[32]))
+            Check(!StorageCleanup.RecognizableMinidump(stream, stream.Length, CancellationToken.None), "truncated directory rejected");
+        using (var cancel = new CancellationTokenSource())
+        using (var stream = new CancellingReadStream(valid, cancel))
+            Check(Cancelled(() => StorageCleanup.RecognizableMinidump(stream, stream.Length, cancel.Token)) && stream.Reads == 1 && stream.Position == 0,
+                "minidump metadata cancellation stops before further reads and restores stream position");
+
+        string scope = Path.Combine(parentScope, "crash-dump-lab"), dumps = Path.Combine(scope, "CrashDumps"), nested = Path.Combine(dumps, "nested.dmp"),
+            app = Path.Combine(scope, "WindowsSetupManager"), backup = Path.Combine(app, "CleanupBackups");
+        Directory.CreateDirectory(nested);
+        string selected = Path.Combine(dumps, "application.exe.123.dmp"), excluded = Path.Combine(dumps, "second.DMP"),
+            wrongName = Path.Combine(dumps, "notes.bin"), malformed = Path.Combine(dumps, "bad.dmp"), nestedFile = Path.Combine(nested, "nested.dmp"),
+            recent = Path.Combine(dumps, "recent.dmp"), locked = Path.Combine(dumps, "locked.dmp"), hard = Path.Combine(dumps, "hard.dmp"),
+            original = Path.Combine(scope, "hard-original.bin"), linked = Path.Combine(dumps, "symlink.dmp");
+        bool symbolic = false;
+        try
+        {
+            foreach (string path in new[] { selected, excluded, wrongName, nestedFile, recent, locked, original })
+            { File.WriteAllBytes(path, valid); if (path != recent) Age(path); }
+            File.WriteAllBytes(malformed, new byte[valid.Length]); Age(malformed);
+            Check(CreateHardLink(hard, original, IntPtr.Zero), "crash dump hardlink fixture created");
+            symbolic = TrySymbolicLink(linked, original, false);
+            var legacyProgress = new ScanRecorder();
+            var legacy = StorageCleanup.Preview(scope, CancellationToken.None, legacyProgress);
+            Check(legacy.Categories.SequenceEqual(new[] { "Temp", "Shader", "Thumbnail" }) && legacy.Candidates.Length == 0 &&
+                legacyProgress.Reports.All(p => p.Category != "CrashDump") && !Directory.Exists(app), "default scan leaves CrashDumps unexamined and creates no backup metadata");
+            StorageCleanupPreview preview;
+            using (var held = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "CrashDump" });
+                var summary = preview.CategorySummaries.Single();
+                Check(preview.Categories.SequenceEqual(new[] { "CrashDump" }) && preview.Candidates.Select(c => c.Path).OrderBy(p => p).SequenceEqual(new[] { selected, excluded }.OrderBy(p => p)) &&
+                    summary.CandidateCount == 2 && summary.CandidateBytes == 2L * valid.Length && summary.TooNewCount == 1 &&
+                    summary.VerificationFailureCount == 1 && summary.UnsupportedCount == 4 + (symbolic ? 1 : 0) && summary.TraversedDirectoryCount == 0,
+                    "opt-in direct crash dump scan rejects nested, wrong name, malformed, hardlink, locked and recent entries");
+                var explicitAll = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "CrashDump", "Temp", "Thumbnail", "Shader" });
+                Check(explicitAll.Categories.SequenceEqual(new[] { "Temp", "Shader", "Thumbnail", "CrashDump" }), "explicitly selected fourth category uses canonical category ordering");
+            }
+            var selectedCandidate = preview.Candidates.Single(c => c.Path == selected);
+            var forgedDefault = new StorageCleanupPreview(new[] { selectedCandidate }) { Scope = scope, BackupDirectory = backup };
+            try { StorageCleanup.Apply(scope, forgedDefault, forgedDefault.Candidates, CancellationToken.None); throw new InvalidOperationException("Crash dump accepted by default preview."); }
+            catch (InvalidOperationException error) { Check(error.Message.Contains("Unknown preview selection") && !Directory.Exists(app), "default preview cannot authorize opt-in crash dump apply"); }
+            var excludeRecord = StorageCleanup.Exclude(scope, preview, preview.Candidates.Single(c => c.Path == excluded));
+            Check(excludeRecord.Category == "CrashDump" && excludeRecord.State == "Active", "exact crash dump exclusion persisted under direct-file allowlist");
+            try { StorageCleanup.Apply(scope, preview, new[] { selectedCandidate }, CancellationToken.None); throw new InvalidOperationException("Stale exclusions accepted."); }
+            catch (InvalidOperationException error) { Check(error.Message.Contains("exclusions changed") && File.Exists(selected), "crash dump Apply enforces revised exclusion snapshot"); }
+            var filtered = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "CrashDump" });
+            Check(filtered.ExcludedCount == 1 && !filtered.Candidates.Any(c => c.Path == excluded), "crash dump exact exclusion blocks future matching path");
+            StorageCleanup.RemoveExclusion(scope, excludeRecord);
+            var stale = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "CrashDump" });
+            var staleChoice = stale.Candidates.Single(c => c.Path == selected);
+            File.WriteAllBytes(selected, new byte[valid.Length]);
+            File.SetCreationTimeUtc(selected, DateTime.FromFileTimeUtc(staleChoice.Identity.Created));
+            File.SetLastWriteTimeUtc(selected, staleChoice.LastWriteUtc);
+            var rejected = StorageCleanup.Apply(scope, stale, new[] { staleChoice }, CancellationToken.None).Items.Single();
+            Check(rejected.State == "Skipped" && rejected.Message.Contains("source category verification") && File.Exists(selected) && !File.Exists(rejected.BackupPath),
+                "exclusive Apply revalidates crash dump metadata before archive creation even with retained size and timestamp");
+            File.WriteAllBytes(selected, valid); Age(selected);
+            var fresh = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "CrashDump" });
+            var removed = StorageCleanup.Apply(scope, fresh, fresh.Candidates.Where(c => c.Path == selected), CancellationToken.None).Items.Single();
+            Check(removed.State == "Removed" && !File.Exists(selected) && File.Exists(removed.BackupPath) && File.Exists(excluded) && File.Exists(nestedFile),
+                "selected direct crash dump removed only with verified private backup and sibling preserved");
+            var history = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+            Check(history.Category == "CrashDump" && StorageCleanup.VerifyBackup(scope, history, CancellationToken.None).ArchiveVerified &&
+                StorageCleanup.Restore(scope, history).State == "Restored" && File.ReadAllBytes(selected).SequenceEqual(valid), "crash dump archive verifies and restores exact synthetic bytes");
+        }
+        finally
+        {
+            if (symbolic) File.Delete(linked);
+            foreach (string path in new[] { selected, excluded, wrongName, malformed, nestedFile, recent, locked, hard, original }) File.Delete(path);
+            Directory.Delete(nested);
+            Directory.Delete(dumps);
+            if (Directory.Exists(backup)) { foreach (string path in Directory.GetFiles(backup)) File.Delete(path); Directory.Delete(backup); }
+            if (Directory.Exists(app)) Directory.Delete(app);
+            Directory.Delete(scope);
+        }
+    }
     private static void TestPersistentExclusions(string parentScope)
     {
         string scope = Path.Combine(parentScope, "exclusion-lab");
@@ -1702,6 +1817,7 @@ internal static class StorageCleanupTests
             TestBatchVerification(scope, historyRoot);
             TestMinimumAge(scope, historyRoot);
             TestCategorySummaries(scope);
+            TestCrashDumps(scope);
             TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())

@@ -22,7 +22,7 @@ if ($Test) {
     $coreTests = @(
         "CoreTests.cs", "ProfileLibraryTests.cs", "ProfileOptimizationTests.cs", "GamingDiagnosticsTests.cs",
         "DeveloperTests.cs", "StartupManagerTests.cs", "StartupFolderTests.cs", "ScheduledStartupTasksTests.cs", "OptionalAppTests.cs", "ServiceManagerTests.cs", "ServiceRuntimeTests.cs", "ServiceEventDiagnosticsTests.cs", "ServiceDependencyOverviewTests.cs", "ServiceRecoveryReviewTests.cs", "ServiceTriggerOverviewTests.cs", "ServiceFailureOverviewTests.cs",
-        "StorageCleanupTests.cs", "StorageVolumeTests.cs", "StorageHealthTests.cs", "StorageEventTests.cs", "VolumeTrimDiagnosticsTests.cs", "VolumeExtentDiagnosticsTests.cs", "VolumeDirtyDiagnosticsTests.cs", "LargeFileAnalyzerTests.cs", "FileSystemCheckTests.cs", "RecoveryOverviewTests.cs", "SystemRestorePointsTests.cs", "DriverJournalTests.cs", "UnifiedScanTests.cs",
+        "StorageCleanupTests.cs", "StorageVolumeTests.cs", "StorageHealthTests.cs", "StorageEventTests.cs", "VolumeTrimDiagnosticsTests.cs", "VolumeExtentDiagnosticsTests.cs", "VolumeDirtyDiagnosticsTests.cs", "LargeFileAnalyzerTests.cs", "FileSystemCheckTests.cs", "ComponentHealthDiagnosticsTests.cs", "SystemFileVerificationTests.cs", "RecoveryOverviewTests.cs", "SystemRestorePointsTests.cs", "DriverJournalTests.cs", "UnifiedScanTests.cs",
         "VendorSourcesTests.cs", "MixedDriverTests.cs"
     ) | ForEach-Object { Join-Path $PSScriptRoot (Join-Path "tests" $_) }
     & $compiler @options /target:exe /out:build/CoreTests.exe @logic @coreTests

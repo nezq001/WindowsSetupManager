@@ -78,6 +78,48 @@ internal static class CleanupPublicLab
         }
     }
 
+    private static void CrashDumpFixture(string local,Guid id)
+    {
+        // The entrypoint requires a disposable wsmci standard-user profile. This extra guard
+        // prevents even a synthetic CrashDumps inventory from running on a developer's computer.
+        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
+            throw new InvalidOperationException("Hosted disposable crash dump fixture required.");
+        string root=Path.Combine(local,"CrashDumps"),suffix=id.ToString("N");
+        bool createdRoot=!Directory.Exists(root);
+        Directory.CreateDirectory(root);
+        string file=Path.Combine(root,"winquora-crash-"+suffix+".dmp"), malformed=Path.Combine(root,"winquora-invalid-"+suffix+".dmp"),
+            sibling=Path.Combine(root,"winquora-sibling-"+suffix+".DMP"),nested=Path.Combine(root,"winquora-nested-"+suffix),nestedFile=Path.Combine(nested,"nested.dmp");
+        if(new[]{file,malformed,sibling}.Any(File.Exists)||Directory.Exists(nested))throw new InvalidOperationException("Crash dump fixture name collision.");
+        Directory.CreateDirectory(nested);
+        // Recognizable synthetic metadata, not a crash or real process-memory dump.
+        byte[] expected=new byte[65536];
+        foreach(var field in new[]{new{Offset=0,Value=0x504D444DU},new{Offset=4,Value=0xA793U},new{Offset=8,Value=1U},new{Offset=12,Value=32U},
+            new{Offset=32,Value=7U},new{Offset=36,Value=16U},new{Offset=40,Value=44U}})
+            Array.Copy(BitConverter.GetBytes(field.Value),0,expected,field.Offset,4);
+        try{
+            foreach(var path in new[]{file,malformed,sibling,nestedFile}){
+                File.WriteAllBytes(path,path==malformed?new byte[expected.Length]:expected);
+                File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-30));File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-30));
+            }
+            var normal=StorageCleanup.Preview(CancellationToken.None);
+            Check(normal.Categories.SequenceEqual(new[]{"Temp","Shader","Thumbnail"})&&!normal.Candidates.Any(c=>c.Path==file||c.Path==sibling),"default public preview does not scan disposable CrashDumps");
+            var preview=StorageCleanup.Preview(CancellationToken.None,null,null,new[]{"CrashDump"},14);
+            var candidate=preview.Candidates.Single(c=>c.Path==file);
+            Check(candidate.Category=="CrashDump"&&preview.Categories.SequenceEqual(new[]{"CrashDump"})&&preview.Candidates.Any(c=>c.Path==sibling)&&
+                !preview.Candidates.Any(c=>c.Path==malformed||c.Path==nestedFile),"opt-in public crash dump preview selects only recognizable direct files");
+            var removed=StorageCleanup.Apply(preview,new[]{candidate},CancellationToken.None).Items.Single();
+            Check(removed.State=="Removed"&&!File.Exists(file)&&File.Exists(removed.BackupPath)&&File.Exists(sibling)&&File.Exists(malformed)&&File.Exists(nestedFile),
+                "public crash dump cleanup removes only selected file after verified backup");
+            var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
+            Check(history.Category=="CrashDump"&&StorageCleanup.VerifyBackup(history).ArchiveVerified&&StorageCleanup.Restore(history).State=="Restored"&&
+                File.ReadAllBytes(file).SequenceEqual(expected),"public crash dump backup verifies and restores original synthetic data");
+        }finally{
+            foreach(var path in new[]{file,malformed,sibling,nestedFile})if(File.Exists(path))File.Delete(path);
+            Directory.Delete(nested);
+            if(createdRoot&&!Directory.EnumerateFileSystemEntries(root).Any())Directory.Delete(root);
+        }
+    }
+
     private static void StartupFixture(Guid id)
     {
         const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -499,6 +541,7 @@ internal static class CleanupPublicLab
             if(Directory.Exists(fixture))Directory.Delete(fixture);
         }
         ThumbnailFixture(local,id,expected);
+        CrashDumpFixture(local,id);
         ExclusionFixture(local,id,expected);
         BatchIntegrityFixture(local,id,expected);
         StartupFixture(id);

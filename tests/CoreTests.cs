@@ -92,6 +92,8 @@ internal static class CoreTests
             VolumeDirtyDiagnosticsTests.Run();
             LargeFileAnalyzerTests.Run();
             FileSystemCheckTests.Run();
+            ComponentHealthDiagnosticsTests.Run();
+            SystemFileVerificationTests.Run();
             RecoveryOverviewTests.Run();
             SystemRestorePointsTests.Run();
             DriverJournalTests.Run();

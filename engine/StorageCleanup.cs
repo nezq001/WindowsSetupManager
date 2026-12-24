@@ -278,7 +278,9 @@ namespace Wsm
         public static StorageCleanupHistoryItem VerifyBackup(StorageCleanupHistoryItem reviewed, CancellationToken cancel)
         { return VerifyBackup(LocalDirectory, reviewed, LocalAccess, cancel); }
 
+        // These three categories are the historical default scan selection. Crash dumps require opt-in.
         internal static string[] AllCategories() { return new[] { "Temp", "Shader", "Thumbnail" }; }
+        private static string[] AllowedCategories() { return new[] { "Temp", "Shader", "Thumbnail", "CrashDump" }; }
         private static void ValidateMinimumAge(int minimumAgeDays)
         {
             if (minimumAgeDays != 14 && minimumAgeDays != 30 && minimumAgeDays != 90)
@@ -306,7 +308,7 @@ namespace Wsm
         private static string[] ValidateCategories(IEnumerable<string> categories)
         {
             if (categories == null) throw new ArgumentNullException("categories");
-            var allowed = AllCategories();
+            var allowed = AllowedCategories();
             var selected = new HashSet<string>(StringComparer.Ordinal);
             foreach (string category in categories)
             {
@@ -411,13 +413,14 @@ namespace Wsm
                             summary.ExaminedCount++;
                             try
                             {
-                                // Explorer's thumbnail category covers only matching direct files.
-                                if (category == "Thumbnail" && !IsThumbnailName(path)) { summary.UnsupportedCount++; continue; }
+                                // Direct-file categories do not traverse subdirectories or inspect unrelated names.
+                                if ((category == "Thumbnail" && !IsThumbnailName(path)) || (category == "CrashDump" && !IsCrashDumpName(path)))
+                                { summary.UnsupportedCount++; continue; }
                                 FileAttributes a = File.GetAttributes(path);
                                 if ((a & FileAttributes.ReparsePoint) != 0) { summary.UnsupportedCount++; continue; }
                                 if ((a & FileAttributes.Directory) != 0)
                                 {
-                                    if (category == "Thumbnail") summary.UnsupportedCount++;
+                                    if (category == "Thumbnail" || category == "CrashDump") summary.UnsupportedCount++;
                                     else { pending.Push(path); summary.TraversedDirectoryCount++; }
                                     continue;
                                 }
@@ -434,6 +437,7 @@ namespace Wsm
                                     using (var stream = new FileStream(handle, FileAccess.Read))
                                     {
                                         identity.SecurityDescriptor = SourceSecurity(stream);
+                                        RequireCategoryContent(category, stream, identity.Size, cancel);
                                         string hash = HashStream(stream, identity.Size, cancel);
                                         if (!identity.Matches(Inspect(handle, path))) throw new IOException("File changed during verification.");
                                         candidate = new StorageCleanupCandidate { Path = path, Category = category, SizeBytes = identity.Size,
@@ -767,6 +771,8 @@ namespace Wsm
                         stage = "source read stream";
                         using (var source = new FileStream(handle, FileAccess.Read))
                         {
+                            stage = "source category verification";
+                            RequireCategoryContent(item.Category, source, item.SizeBytes, cancel);
                             stage = "source content verification";
                             if (HashStream(source, item.SizeBytes, cancel) != item.Hash)
                                 throw new IOException("File content changed after preview.");
@@ -1209,6 +1215,7 @@ namespace Wsm
                                     output.Position = 0;
                                     if (HashStream(output, item.SizeBytes, CancellationToken.None) != item.Hash)
                                         throw new IOException("Restored content did not match the backup.");
+                                    RequireCategoryContent(item.Category, output, item.SizeBytes, CancellationToken.None);
                                     // Keep the same read-locked archive handle throughout
                                     // verification and copy, including the final raw hash.
                                     archive.Position = 0;
@@ -1802,6 +1809,7 @@ namespace Wsm
             if (category == "Temp") return Path.Combine(scope, "Temp");
             if (category == "Shader") return Path.Combine(scope, "D3DSCache");
             if (category == "Thumbnail") return Path.Combine(scope, "Microsoft", "Windows", "Explorer");
+            if (category == "CrashDump") return Path.Combine(scope, "CrashDumps");
             throw new ArgumentException("Unknown cleanup category.");
         }
         private static bool IsThumbnailName(string path)
@@ -1809,6 +1817,69 @@ namespace Wsm
             string name = Path.GetFileName(path);
             return name.Length > "thumbcache_.db".Length && name.StartsWith("thumbcache_", StringComparison.OrdinalIgnoreCase) &&
                 name.EndsWith(".db", StringComparison.OrdinalIgnoreCase);
+        }
+        private static bool IsCrashDumpName(string path)
+        {
+            string name = Path.GetFileName(path);
+            return name.Length > ".dmp".Length && name.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase);
+        }
+        private static void RequireCategoryContent(string category, Stream stream, long length, CancellationToken cancel)
+        {
+            if (category == "CrashDump" && !RecognizableMinidump(stream, length, cancel))
+                throw new UnsupportedCleanupFileException("Windows minidump header or bounded stream directory could not be recognized.");
+        }
+        internal static bool RecognizableMinidump(Stream stream, long length, CancellationToken cancel)
+        {
+            const int headerSize = 32, directoryEntrySize = 12, maxStreams = 256;
+            cancel.ThrowIfCancellationRequested();
+            if (!stream.CanRead || !stream.CanSeek || length < headerSize + directoryEntrySize) return false;
+            long originalPosition = stream.Position;
+            try
+            {
+                var header = new byte[headerSize];
+                stream.Position = 0;
+                if (!ReadMinidumpMetadata(stream, header, cancel) ||
+                    BitConverter.ToUInt32(header, 0) != 0x504D444D || (BitConverter.ToUInt32(header, 4) & 0xFFFF) != 0xA793)
+                    return false;
+                uint count = BitConverter.ToUInt32(header, 8);
+                long directoryStart = BitConverter.ToUInt32(header, 12);
+                if (count == 0 || count > maxStreams || directoryStart < headerSize) return false;
+                long directoryEnd = directoryStart + count * directoryEntrySize;
+                if (directoryEnd > length) return false;
+                stream.Position = directoryStart;
+                var entry = new byte[directoryEntrySize];
+                bool hasData = false;
+                for (int i = 0; i < count; i++)
+                {
+                    if (!ReadMinidumpMetadata(stream, entry, cancel)) return false;
+                    uint streamType = BitConverter.ToUInt32(entry, 0);
+                    long dataSize = BitConverter.ToUInt32(entry, 4), dataStart = BitConverter.ToUInt32(entry, 8);
+                    if (dataSize == 0)
+                    {
+                        if (dataStart != 0 && (dataStart < headerSize || dataStart > length)) return false;
+                        continue;
+                    }
+                    long dataEnd = dataStart + dataSize;
+                    if (dataStart < headerSize || dataEnd > length || (dataStart < directoryEnd && dataEnd > directoryStart)) return false;
+                    if (streamType != 0) hasData = true;
+                }
+                cancel.ThrowIfCancellationRequested();
+                return hasData;
+            }
+            finally { stream.Position = originalPosition; }
+        }
+        private static bool ReadMinidumpMetadata(Stream stream, byte[] bytes, CancellationToken cancel)
+        {
+            int offset = 0;
+            while (offset < bytes.Length)
+            {
+                cancel.ThrowIfCancellationRequested();
+                int count = stream.Read(bytes, offset, bytes.Length - offset);
+                if (count == 0) return false;
+                offset += count;
+            }
+            cancel.ThrowIfCancellationRequested();
+            return true;
         }
         private static void EnsureAllowed(string scope, string path, string category)
         {
@@ -1819,6 +1890,8 @@ namespace Wsm
                 throw new IOException("Path is outside the cleanup allowlist.");
             if (category == "Thumbnail" && (!String.Equals(Path.GetDirectoryName(path), categoryRoot, StringComparison.OrdinalIgnoreCase) ||
                 !IsThumbnailName(path))) throw new IOException("Path is outside the thumbnail cache allowlist.");
+            if (category == "CrashDump" && (!String.Equals(Path.GetDirectoryName(path), categoryRoot, StringComparison.OrdinalIgnoreCase) ||
+                !IsCrashDumpName(path))) throw new IOException("Path is outside the crash dump allowlist.");
         }
         private static void EnsureBackupRoot(string scope)
         {

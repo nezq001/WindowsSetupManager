@@ -19,8 +19,8 @@ namespace Wsm
         private CancellationTokenSource cleanupDestinationCancellation;
         private string cleanupDestinationNote;
         private readonly HashSet<StorageCleanupCandidate> cleanupSelected = new HashSet<StorageCleanupCandidate>();
-        private static readonly string[] CleanupScanCategoryOrder = { "Temp", "Shader", "Thumbnail" };
-        private readonly HashSet<string> cleanupScanCategories = new HashSet<string>(CleanupScanCategoryOrder, StringComparer.Ordinal);
+        private static readonly string[] CleanupScanCategoryOrder = { "Temp", "Shader", "Thumbnail", "CrashDump" };
+        private readonly HashSet<string> cleanupScanCategories = new HashSet<string>(new[] { "Temp", "Shader", "Thumbnail" }, StringComparer.Ordinal);
         private string cleanupScanCategoryFocus;
         private static readonly int[] CleanupMinimumAgeChoices = { StorageCleanup.DefaultMinimumAgeDays, 30, 90 };
         private int cleanupMinimumAgeDays = StorageCleanup.DefaultMinimumAgeDays;
@@ -195,6 +195,7 @@ namespace Wsm
             if (category == "Temp") return T("Временные файлы пользователя", "User temporary files");
             if (category == "Shader") return T("Кэш шейдеров DirectX", "DirectX shader cache");
             if (category == "Thumbnail") return T("Кэш эскизов Проводника", "Explorer thumbnail cache");
+            if (category == "CrashDump") return T("Дампы сбоев приложений", "Application crash dumps");
             return category;
         }
 
@@ -348,16 +349,19 @@ namespace Wsm
             foreach (string key in CleanupScanCategoryOrder)
             {
                 string category = key;
-                var option = new CheckBox { Content = Txt(CleanupCategory(category), 13, Fg, false),
+                string label = CleanupCategory(category) + (category == "CrashDump" ? T(" (дополнительно)", " (optional)") : String.Empty);
+                var option = new CheckBox { Content = Txt(label, 13, Fg, false),
                     IsChecked = cleanupScanCategories.Contains(category), IsEnabled = idle,
                     VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 16, 5), Tag = category };
-                AutomationProperties.SetName(option, T("Сканировать категорию: ", "Scan category: ") + CleanupCategory(category));
+                AutomationProperties.SetName(option, T("Сканировать категорию: ", "Scan category: ") + label);
                 option.Checked += delegate { ChangeCleanupScanCategory(category, true, option.IsKeyboardFocusWithin); };
                 option.Unchecked += delegate { ChangeCleanupScanCategory(category, false, option.IsKeyboardFocusWithin); };
                 if (restoreFocus == category)
                     option.Loaded += delegate { if (!closed && token == revision) option.Focus(); };
                 options.Children.Add(option);
             }
+            card.Children.Add(Txt(T(@"Дополнительная категория проверяет распознанные файлы минидампов .dmp непосредственно в %LOCALAPPDATA%\CrashDumps. Дампы полезны для диагностики и могут содержать память приложений; копии хранятся в защищённом хранилище.",
+                @"The optional category checks recognized .dmp minidumps directly in %LOCALAPPDATA%\CrashDumps. Dumps are useful for diagnosis and may contain application memory; backups stay in private storage."), 12, Muted, false));
             if (cleanupScanCategories.Count == 0)
                 card.Children.Add(Txt(T("Выберите хотя бы одну категорию.", "Select at least one category."), 13, Accent, true));
         }

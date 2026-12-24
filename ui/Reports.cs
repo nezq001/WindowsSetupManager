@@ -18,8 +18,10 @@ public partial class Shell {
             var actions=await Task.Run(()=>SystemEngine.Actions(section,english));
             if(token!=revision || closed)return;
             foreach(var a in actions){
+                if((a.Id=="scan-health"||a.Id=="verify-files")&&FileSystemCheck.Administrator)continue;
                 SystemAction action=a;var button=Btn(a.Title,()=>ConfirmAction(action),false);
-                button.IsEnabled=!reads.ContainsKey(a.Id)||reads[a.Id].Done;
+                button.IsEnabled=(!reads.ContainsKey(a.Id)||reads[a.Id].Done)&&
+                    (maintenanceVerificationCancellation==null||!MaintenanceVerificationAction(a.Id));
                 bar.Children.Add(button);
             }
         } catch(Exception e){if(token==revision&&!closed)bar.Children.Add(Txt(e.GetBaseException().Message,13,Muted,false));}

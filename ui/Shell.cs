@@ -92,13 +92,17 @@ public partial class Shell : Window {
             if(cleanupReleaseReviewCancellation!=null)cleanupReleaseReviewCancellation.Cancel();
             if(cleanupBatchCancellation!=null)cleanupBatchCancellation.Cancel();
             if(fileSystemCheckCancellation!=null)fileSystemCheckCancellation.Cancel();
+            if(maintenanceVerificationCancellation!=null)maintenanceVerificationCancellation.Cancel();
             foreach(var c in cancellation.Values)c.Cancel();
         };
         PreviewKeyDown+=delegate(object s,KeyEventArgs e){
             if(e.Key==Key.K && Keyboard.Modifiers==ModifierKeys.Control){search.Focus();search.SelectAll();e.Handled=true;}
             if(e.Key==Key.Escape && search.IsKeyboardFocusWithin){search.Clear();e.Handled=true;}
         };
-        Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){if(busy){e.Cancel=true;MessageBox.Show(this,T("Дождитесь завершения операции.","Wait for the operation to finish."),Title);}};
+        Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e){
+            if(maintenanceVerificationCancellation!=null){maintenanceVerificationCancellation.Cancel();UpdateMaintenanceVerificationProgress();e.Cancel=true;MessageBox.Show(this,T("Отмена запрошена. Дождитесь завершения диагностического вызова Windows.","Cancellation requested. Wait for the Windows diagnostic call to finish."),Title);}
+            else if(busy){e.Cancel=true;MessageBox.Show(this,T("Дождитесь завершения операции.","Wait for the operation to finish."),Title);}
+        };
     }
     private string T(string ru,string eng){return en?eng:ru;}
     private string Label(Page p){return T(p.Ru,p.En);}
@@ -163,7 +167,7 @@ public partial class Shell : Window {
             (startupFolderRead!=null&&!startupFolderRead.IsCompleted)||(startupTaskRead!=null&&!startupTaskRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
             (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(cleanupBatchRead!=null&&!cleanupBatchRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
-            fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||busy;
+            fileSystemCheckCancellation!=null||maintenanceVerificationCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;
@@ -217,6 +221,7 @@ public partial class Shell : Window {
         if(current=="home")foreach(var id in new[]{"drivers","profiles","recovery"}){var p=pages.First(x=>x.Id==id);actions.Children.Add(Btn(Label(p)+"  ›",delegate{Go(p.Id);},false));}
         LoadActions(actions,current,revision);
         AddSettingsLink(actions); AddReadStatus();
+        if(MaintenanceVerificationPage)RenderMaintenanceVerification();
         if(cache.ContainsKey(CacheKey()))ShowReport(cache[CacheKey()],dates[CacheKey()]);else LoadReport(revision,CacheKey(),current,en);
     }
     private async void LoadReport(int token,string key,string section,bool english){
@@ -239,6 +244,7 @@ public partial class Shell : Window {
         ReportCards(report);
     }
     private void ConfirmAction(SystemAction action){
+        if(maintenanceVerificationCancellation!=null&&MaintenanceVerificationAction(action.Id))return;
         string detail=action.Detail+(action.Elevated?Environment.NewLine+T("Windows запросит права администратора.","Windows will request administrator approval."):"");
         if(!Confirm(action.Title,detail))return;if(action.Id.StartsWith("stage.",StringComparison.Ordinal))ResetDriverPanel();bool english=en;if(action.Id=="scan-drivers" || action.Id=="scan-updates" || action.Id=="trim-status"){RunRead(action.Id,action.Title,()=>SystemEngine.Run(action.Id,english));return;}RunAction(action.Title,()=>SystemEngine.Run(action.Id,english));
     }

@@ -365,7 +365,7 @@ namespace Wsm
         internal OwnedFileSystemCheckProcess(ProcessStartInfo start)
         {
             process=Process.Start(start);
-            if(process==null)throw new IOException("Could not start Windows CHKDSK.");
+            if(process==null)throw new IOException("Could not start the Windows diagnostic process.");
         }
         public TextReader Output {get{return process.StandardOutput;}}
         public TextReader Error {get{return process.StandardError;}}
@@ -427,7 +427,7 @@ namespace Wsm
             Task stdout=null,stderr=null;
             try{
                 process=factory(start);
-                if(process==null)throw new IOException("Could not start Windows CHKDSK.");
+                if(process==null)throw new IOException("Could not start the Windows diagnostic process.");
                 result.ProcessStarted=true;
                 process.CloseInput();
                 stdout=StartDrain(output,process.Output);

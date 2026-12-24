@@ -525,6 +525,7 @@ namespace Wsm.Tests
             Assert(keys.All(key=>option(key).IsChecked==true&&System.Windows.Automation.AutomationProperties.GetName(option(key)).StartsWith(
                 english?"Scan category: ":"Сканировать категорию: "))&&Field<CancellationTokenSource>("cleanupScan")==null,
                 "Cleanup categories are missing accessible default choices or started an automatic scan.");
+            Assert(option("CrashDump").IsChecked==false,"Sensitive crash dump category must default to opt-out.");
             option("Shader").IsChecked=false;Pump();
             Assert(categories.SetEquals(new[]{"Temp","Thumbnail"})&&Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0&&
                 Field<CancellationTokenSource>("cleanupScan")==null,
@@ -551,7 +552,7 @@ namespace Wsm.Tests
             typeof(Shell).GetField("cleanupDestinationCancellation",Private).SetValue(window,destinationCancel);
             Call("Go","storage");Pump();Call("Go","storage");Pump();
             Assert(Object.ReferenceEquals(Field<Task<StorageCleanupDestination[]>>("cleanupDestinationRead"),pendingDestination.Task)&&
-                keys.All(key=>!option(key).IsEnabled)&&!age().IsEnabled&&!scan().IsEnabled,"Pending volume discovery was duplicated or left scan filters active.");
+                keys.All(key=>!option(key).IsEnabled)&&!option("CrashDump").IsEnabled&&!age().IsEnabled&&!scan().IsEnabled,"Pending volume discovery was duplicated or left scan filters active.");
             Call("CompleteCleanupDestinationRead",pendingDestination.Task,destinationCancel,Field<int>("revision"));
             Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel volume discovery":"Отменить поиск томов"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -577,7 +578,7 @@ namespace Wsm.Tests
             typeof(Shell).GetField("cleanupReleaseReviewCancellation",Private).SetValue(window,reviewCancel);
             Call("Go","storage");Pump();Call("Go","storage");Pump();
             Assert(Object.ReferenceEquals(Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead"),pendingReview.Task)&&
-                keys.All(key=>!option(key).IsEnabled)&&!age().IsEnabled&&!scan().IsEnabled,"Pending backup review was duplicated or left scan filters active.");
+                keys.All(key=>!option(key).IsEnabled)&&!option("CrashDump").IsEnabled&&!age().IsEnabled&&!scan().IsEnabled,"Pending backup review was duplicated or left scan filters active.");
             Call("CompleteCleanupBackupReview",pendingReview.Task,reviewCancel,Field<int>("revision"));
             Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel backup verification":"Отменить проверку архива"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -591,6 +592,49 @@ namespace Wsm.Tests
                 "Cancelled archive review accepted late verification or retained its pending request.");
             Assert(keys.All(key=>option(key).IsEnabled)&&age().IsEnabled&&scan().IsEnabled,"Scan filters did not become available after cancelling review.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void CleanupCrashDumpOptIn(bool english)
+        {
+            var categories=Field<HashSet<string>>("cleanupScanCategories");
+            Assert(categories.SetEquals(new[]{"Temp","Shader","Thumbnail"}),"Crash dump cleanup must be opt-in.");
+            var original=CleanupFixture("winquora-opt-in-fixture.tmp","Temp",4096);
+            var before=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{original}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(before,4096L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(before,Path.Combine(Path.GetTempPath(),"winquora-opt-in-backup"),null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,before);
+            var chosen=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");chosen.Clear();chosen.Add(original);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Func<CheckBox> option=()=>Descendants<CheckBox>(Field<StackPanel>("body")).Single(b=>Equals(b.Tag,"CrashDump"));
+            Assert(option().IsChecked==false&&System.Windows.Automation.AutomationProperties.GetName(option()).Contains(english?"optional":"дополнительно")&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(@"%LOCALAPPDATA%\CrashDumps")&&t.Text.Contains(english?"application memory":"память приложений")),
+                "Crash dump opt-in control or diagnostic privacy explanation missing.");
+            option().IsChecked=true;Pump();
+            Assert(categories.Contains("CrashDump")&&Field<StorageCleanupPreview>("cleanupPreview")==null&&chosen.Count==0&&
+                Field<CancellationTokenSource>("cleanupScan")==null,"Opting into crash dumps retained a stale preview or launched scanning.");
+            var dump=CleanupFixture("winquora-opt-in-fixture.dmp","CrashDump",8192);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
+                new object[]{new[]{dump},new[]{"Temp","Shader","Thumbnail","CrashDump"},14},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,8192L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,before.BackupDirectory,null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            Call("Go","storage");Pump();panel=Field<StackPanel>("body");
+            var file=Descendants<CheckBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==dump.Path);
+            Assert(file.IsEnabled&&file.IsChecked==false&&chosen.Count==0&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Application crash dumps":"Дампы сбоев приложений")),
+                "Crash dump candidate should be visible yet require explicit file selection.");
+            var query=Descendants<TextBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==
+                (english?"Search file name or path":"Поиск по имени или пути"));
+            query.Text=".dmp";Pump();
+            file=Descendants<CheckBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==dump.Path);
+            Assert(file.IsChecked==false,"Finding a crash dump auto-selected it.");
+            file.IsChecked=true;
+            var reviewed=(StorageCleanupCandidate[])typeof(Shell).GetMethod("CleanupReviewSelection",Private).Invoke(window,new object[]{preview});
+            Assert(reviewed.SequenceEqual(new[]{dump}),"Crash dump review omitted its explicitly selected exact identity.");
+            query.Text="";Pump();
+            option().IsChecked=false;Pump();
+            Assert(categories.SetEquals(new[]{"Temp","Shader","Thumbnail"})&&Field<StorageCleanupPreview>("cleanupPreview")==null&&chosen.Count==0,
+                "Unchecking crash dumps did not clear the reviewed preview and selection.");
         }
 
         private static void ScheduledStartupTaskSelection(bool english)
@@ -1114,6 +1158,77 @@ namespace Wsm.Tests
             return value;
         }
 
+        private static void MaintenanceVerificationSelection(bool english)
+        {
+            string title=english?"Windows integrity":"Целостность Windows";
+            string flags=english?"Check DISM flags":"Проверить флаги DISM";
+            string full=english?"Full DISM scan":"Полная диагностика DISM";
+            const string sfc="SFC /verifyonly";
+            string cancel=english?"Cancel integrity check":"Отменить диагностику";
+            Func<Border> card=()=>Field<StackPanel>("body").Children.OfType<Border>().Single(x=>Descendants<TextBlock>(x).Any(t=>t.Text==title));
+            Func<string,Button> button=label=>Descendants<Button>(card()).Single(b=>Equals(b.Content,label));
+            foreach(string page in new[]{"diagnostics","repair"})
+            {
+                Call("Go",page);Pump();
+                Assert(Field<CancellationTokenSource>("maintenanceVerificationCancellation")==null&&
+                    Field<ComponentHealthResult>("componentHealthResult")==null&&Field<FileSystemCheckResult>("systemFileVerificationResult")==null,
+                    "Opening a maintenance page automatically started verification.");
+                foreach(string label in new[]{flags,full,sfc})
+                    Assert(button(label).IsEnabled==FileSystemCheck.Administrator&&
+                        System.Windows.Automation.AutomationProperties.GetName(button(label))==label,
+                        "Maintenance verification entry point has incorrect administrator or accessibility gate: "+label);
+            }
+            var component=HealthFixture<ComponentHealthResult>(new Dictionary<string,object>{
+                {"Mode",ComponentHealthMode.FlagsOnly},{"Status",ComponentHealthStatus.Completed},{"Stage",ComponentHealthStage.Complete},
+                {"Health",ComponentHealthState.Healthy},{"ObservedUtc",DateTime.UtcNow}});
+            var files=(FileSystemCheckResult)Activator.CreateInstance(typeof(FileSystemCheckResult),true);
+            foreach(var item in new Dictionary<string,object>{{"Outcome",FileSystemCheckOutcome.Completed},{"ProcessStarted",true},
+                {"ProcessExited",true},{"ExitCode",0},{"OutputComplete",true},{"StandardOutput","fixture SFC output"}})
+                typeof(FileSystemCheckResult).GetProperty(item.Key).SetValue(files,item.Value,null);
+            typeof(Shell).GetField("componentHealthResult",Private).SetValue(window,component);
+            typeof(Shell).GetField("systemFileVerificationResult",Private).SetValue(window,files);
+            Call("Go","diagnostics");Pump();var view=card();
+            Assert(Descendants<TextBlock>(view).Any(t=>t.Text.Contains(english?"DISM flags":"Флаги DISM")&&
+                t.Text.Contains(english?"No recorded corruption flag":"Признак повреждения не зарегистрирован"))&&
+                Descendants<TextBlock>(view).Any(t=>t.Text==(english?"SFC /verifyonly · Process completed":"SFC /verifyonly · Процесс завершён"))&&
+                button(english?"View DISM report":"Показать отчёт DISM").IsEnabled&&button(english?"View SFC report":"Показать отчёт SFC").IsEnabled,
+                "Observed diagnostic summaries or separate report buttons are missing.");
+            Assert(SystemFileVerification.Report(files,english).Contains("fixture SFC output"),"SFC fixture report omitted observed output.");
+            typeof(ComponentHealthResult).GetProperty("Mode").SetValue(component,ComponentHealthMode.FullScan,null);
+            typeof(ComponentHealthResult).GetProperty("Health").SetValue(component,ComponentHealthState.Repairable,null);
+            Call("Go","repair");Pump();view=card();
+            Assert(Descendants<TextBlock>(view).Any(t=>t.Text.Contains(full)&&
+                t.Text.Contains(english?"Repairable corruption reported":"Обнаружено устранимое повреждение")),
+                "Full component scan result did not identify observed repairable state.");
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_INTEGRITY")))
+            {
+                view.BringIntoView();Pump();
+                CaptureHostedView("WINQUORA_CAPTURE_INTEGRITY","Windows integrity fixture");
+            }
+            var source=new CancellationTokenSource();
+            var progress=HealthFixture<ComponentHealthProgress>(new Dictionary<string,object>{{"Current",3u},{"Total",8u}});
+            typeof(Shell).GetField("maintenanceVerificationCancellation",Private).SetValue(window,source);
+            typeof(Shell).GetField("maintenanceVerificationTitle",Private).SetValue(window,"Fixture integrity");
+            typeof(Shell).GetField("componentHealthProgress",Private).SetValue(window,progress);
+            Call("Go","diagnostics");Pump();Call("Go","repair");Pump();view=card();
+            Assert(new[]{flags,full,sfc}.All(label=>!button(label).IsEnabled)&&
+                Descendants<TextBlock>(view).Any(t=>t.Text.Contains(english?"Windows progress 3/8":"Прогресс Windows 3/8"))&&
+                Descendants<ProgressBar>(view).Any(p=>Math.Abs(p.Value-37.5)<0.01&&
+                    System.Windows.Automation.AutomationProperties.GetName(p)==(english?"Windows integrity progress":"Ход диагностики Windows")),
+                "Pending maintenance verification did not gate commands or display observed progress.");
+            button(cancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(source.IsCancellationRequested&&!button(cancel).IsEnabled&&new[]{flags,full,sfc}.All(label=>!button(label).IsEnabled)&&
+                Descendants<TextBlock>(view).Any(t=>t.Text.Contains(english?"Cancellation requested. Wait for Windows to finish the call.":"Отмена запрошена. Дождитесь завершения вызова Windows.")),
+                "Cancelling maintenance verification did not retain pending state and disabled actions.");
+            typeof(Shell).GetField("maintenanceVerificationCancellation",Private).SetValue(window,null);
+            typeof(Shell).GetField("componentHealthProgress",Private).SetValue(window,null);
+            typeof(Shell).GetField("componentHealthResult",Private).SetValue(window,null);
+            typeof(Shell).GetField("systemFileVerificationResult",Private).SetValue(window,null);
+            source.Dispose();
+            Call("Go","repair");Pump();
+            Assert(new[]{flags,full,sfc}.All(label=>button(label).IsEnabled==FileSystemCheck.Administrator),"Idle maintenance controls did not recover.");
+        }
+
         private static void StorageHealthSelection(bool english)
         {
             typeof(Shell).GetField("storageHealthSnapshot",Private).SetValue(window,null);
@@ -1387,6 +1502,7 @@ namespace Wsm.Tests
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
+                    CleanupCrashDumpOptIn(english);
                     CleanupMinimumAgeSelection(english);
                     CleanupCandidateFiltering(english);
                     StartupFolderSelection(english);
@@ -1397,6 +1513,7 @@ namespace Wsm.Tests
                     CleanupBatchVerification(english);
                     CleanupBackupVerification(english);
                     StorageHealthSelection(english);
+                    MaintenanceVerificationSelection(english);
                     ServiceInventory(english);
                     RuntimeServiceSelection(english);
                     DriverSelection(english);

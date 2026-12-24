@@ -10,6 +10,10 @@ on:
         description: Verify native service, cleanup and filesystem paths on a disposable client
         type: boolean
         default: false
+      repair_diagnostics:
+        description: Verify native diagnostic-only DISM and SFC paths on a disposable client
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -93,3 +97,20 @@ jobs:
       - name: Verify read-only filesystem diagnostic on the disposable client
         shell: powershell
         run: ./tests/filesystem-lab.ps1
+  repair-diagnostics:
+    if: inputs.repair_diagnostics
+    runs-on: windows-11-arm
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the x64 Windows application
+        shell: powershell
+        run: ./build.ps1
+      - name: Verify actual diagnostic-only DISM flag and component scan
+        shell: powershell
+        run: ./tests/component-health-lab.ps1
+      - name: Verify actual SFC verification-only process and captured output
+        shell: powershell
+        run: ./tests/system-file-verification-lab.ps1

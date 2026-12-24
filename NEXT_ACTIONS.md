@@ -1,6 +1,5 @@
 # Next actions
 
-1. Verify alpha.24 local package, bilingual UI and read-only probes. Run guarded native task and dirty-flag acceptance plus mandatory Windows 11 restore-point gate and publish only after all gates pass.
-2. Confirm alpha.23 stress, native Windows 11 client and Server 2022/2025 compatibility; record SHA-256 and test evidence.
-3. Confirm published alpha.11/15/20 legacy journal compatibility in alpha.24, including safe shared-host runtime recovery behavior and interrupted cleanup completion.
-4. Continue the original maintenance diagnostics and safety audit until the owner-directed 07:00 MSK deadline. Keep publisher signing and Windows 11 x64 physical hardware/driver binding acceptance outstanding until appropriate isolated resources exist.
+1. Verify alpha.25 final local package and validate native guarded DISM flags/full scan, SFC verifyonly output, optional minidump backup/restore and mandatory Windows 11 restore-point gate. Publish only after success and independently verify downloaded artifacts.
+2. Run Windows 11 ARM64 client repair/maintenance compatibility separately and verify actual results. Retain explicit failure/unavailable evidence for any native architecture difference.
+3. Continue original maintenance diagnostics and safety audit until 07:00 MSK. Keep signing and Windows 11 x64 physical hardware driver/reboot acceptance outstanding until appropriate isolated resources exist.

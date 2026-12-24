@@ -29,7 +29,11 @@ Archives remain available after cleanup and restoration unless the user explicit
 
 ## Scan categories and cancellation
 
-Choose the current-user temporary files, DirectX shader cache and Explorer thumbnail cache categories before scanning. All three are initially selected. Changing the category selection clears the previous preview and checked files. The next scan records the selected categories and offers only their verified candidates. At least one category is required.
+Choose the current-user temporary files, DirectX shader cache and Explorer thumbnail cache categories before scanning. These three are initially selected. The separate crash dump category is initially unchecked. Changing the category selection clears the previous preview and checked files. The next scan records the selected categories and offers their verified candidates. At least one category is required.
+
+**Application crash dumps (optional)** examines direct ordinary `.dmp` files in the documented default `%LOCALAPPDATA%\CrashDumps` folder. Winquora checks the Windows minidump signature, version and bounded stream-directory metadata before displaying the candidate and again on the exclusively held source before archiving. The same minimum age, size, path, identity, security, exclusions and verified recovery rules apply. Dumps may be valuable for troubleshooting and may contain application memory. Their compressed backups stay in the protected per-user archive. Windows Error Reporting configuration and dump acquisition are outside this cleanup operation.
+
+[Windows LocalDumps location](https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps) · [Minidump header structure](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header) · [Minidump directory structure](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_directory).
 
 The minimum age selector offers 14 days (default), 30 days or 90 days. Both creation and last-write times must meet the selected minimum. Choosing a different age clears the previous preview and file selection. The scan records the exact selected age and UTC cutoff. Apply verifies the original native file identity and both timestamps against the reviewed cutoff and current eligibility before archiving and again before removal; an altered, stale or overly broad preview is refused.
 
