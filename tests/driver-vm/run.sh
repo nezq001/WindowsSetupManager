@@ -20,14 +20,15 @@ prepare() {
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
-  fetch 'https://github.com/nezq001/WindowsSetupManager/releases/download/v0.1.0-alpha.30/WindowsSetupManager-Setup-x64.exe' "$work/media/Winquora-Setup.exe" & local setup_pid=$!
+  local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0-rc.1'
+  fetch "$release/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe" & local setup_pid=$!
+  fetch "$release/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip" & local portable_pid=$!
   local pid
-  for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid"; do wait "$pid"; done
-  test "$(stat -c %s "$work/windows.iso")" = 5112850432
-  test "$(stat -c %s "$work/old.iso")" = 789645312
-  test "$(stat -c %s "$work/new.iso")" = 877373440
-  (cd "$work/media" && echo 'a671db4730ba20fb84dd0e463f97237ad9c15b2a3338bd987daf68f9257bbeee  Winquora-Setup.exe' | sha256sum -c -)
-  sha256sum "$work/windows.iso" "$work/old.iso" "$work/new.iso" | sed "s|$work/||" | tee "$out/media-sha256.txt"
+  for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid" "$portable_pid"; do wait "$pid"; done
+  cp tests/driver-vm/media-sha256.txt "$out/"
+  (cd "$work" && sha256sum -c "$out/media-sha256.txt")
+  mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winquora-Setup.exe"
+  mv "$work/WindowsSetupManager-Portable-x64.zip" "$work/media/portable.zip"
   local bundle
   for bundle in old new; do
     7z e -ssc- -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
@@ -41,7 +42,7 @@ prepare() {
 }
 
 fetch() {
-  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 --connect-timeout 15 -o "$2" "$1"
+  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 --connect-timeout 15 --speed-limit 100000 --speed-time 45 -o "$2" "$1"
   echo "Downloaded $(basename "$2") ($(stat -c %s "$2") bytes)"
 }
 

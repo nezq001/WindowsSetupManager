@@ -1,6 +1,10 @@
 # Test results
 
-## Latest verified maintenance preview
+## Winquora 1.0.0-rc.1
+
+Source `df3708e8f8d63e29a8fd4478a9a5e9b6e2a966ac`. [Windows build](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622745733) tested update metadata handling, installed version display, navigation, setup, portable launch, standard-user recovery and System Restore. The [upgrade matrix](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803541) passed all nine service and cleanup journal migration jobs. [Ten regression runs](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803602) passed with 1,312 assertions per run. Both [Server compatibility jobs](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803617) passed. [Windows 11 ARM64](https://github.com/nezq001/WindowsSetupManager/actions/runs/51622803556) passed the client UI and native maintenance jobs.
+
+## Previous maintenance preview
 
 [Winquora v0.1.0-alpha.30](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) passed the [full Windows release gate](https://github.com/nezq001/WindowsSetupManager/actions/runs/51500015802). Both downloaded SHA-256 values match the release manifest and GitHub's recorded asset digests. Native service and cleanup operations ran on disposable Windows only. The [official package acceptance](https://github.com/nezq001/WindowsSetupManager/actions/runs/51502793986) exercised installation, upgrade from alpha.29, uninstall and all 17 bilingual pages of the exact published executable on Windows 11 ARM64 under x64 emulation. The [cleanup preview screenshot](docs/screenshots/storage-cleanup-preview-light.png) uses synthetic files.
 

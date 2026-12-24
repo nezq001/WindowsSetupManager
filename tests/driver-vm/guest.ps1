@@ -117,6 +117,28 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
     throw "$Verb exceeded its confirmation or completion deadline."
 }
 
+function Test-OfflineLaunch([string]$Executable) {
+    $process = Start-Process -FilePath $Executable -PassThru
+    try {
+        if (!$process.WaitForInputIdle(60000)) { throw "No UI message loop for $Executable." }
+        for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            $process.Refresh()
+            if ($process.HasExited) { throw "Premature exit for $Executable." }
+            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.Responding) {
+                Write-Lab "OFFLINE responsive $Executable version=$((Get-Item $Executable).VersionInfo.ProductVersion)"
+                return
+            }
+            Start-Sleep -Seconds 1
+        }
+        throw "No responsive main window for $Executable."
+    } finally {
+        if (!$process.HasExited) {
+            $null = $process.CloseMainWindow()
+            if (!$process.WaitForExit(10000)) { $process.Kill(); throw "Close timed out for $Executable." }
+        }
+    }
+}
+
 function Start-NextBoot {
     Write-Lab 'RESTART requested'
     Restart-Computer -Force
@@ -126,9 +148,12 @@ if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
     if ($Bootstrap) {
-        if (Test-Path "$root\guest.ps1") { return }
+        if (Test-Path "$root\guest.ps1") {
+            & (Join-Path $root 'guest.ps1')
+            return
+        }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
-        foreach ($file in @('guest.ps1','driver-lab-evidence.ps1','Winquora-Setup.exe','old','new')) {
+        foreach ($file in @('guest.ps1','driver-lab-evidence.ps1','Winquora-Setup.exe','portable.zip','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
         $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
@@ -152,6 +177,12 @@ try {
         if ($setup.ExitCode -ne 0 -or !(Test-Path -LiteralPath $broker)) {
             throw "Winquora setup exit=$($setup.ExitCode); expected x64 broker: $broker"
         }
+        Expand-Archive -LiteralPath "$root\portable.zip" -DestinationPath "$root\portable"
+        $portable = "$root\portable\WindowsSetupManager.exe"
+        if ((Get-FileHash $portable).Hash -ne (Get-FileHash $app).Hash -or
+            (Test-Path "$root\portable\Wsm.DriverHost.exe")) { throw 'Unexpected portable package contents.' }
+        Test-OfflineLaunch $app
+        Test-OfflineLaunch $portable
         $assembly = [Reflection.Assembly]::LoadFrom($app)
         $devices = @(Get-LabAdapters)
         $old = Join-Path $root 'old'
@@ -177,7 +208,7 @@ try {
         })
         $null = Write-Phase Baseline $devices $plan.Inf
         $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
-        $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_)) }) -join ','
+        $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
         Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
         $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
         if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
