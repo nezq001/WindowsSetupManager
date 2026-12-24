@@ -12,6 +12,14 @@ jobs:
           persist-credentials: false
       - name: Audit Winluma pages and branding
         run: python tests/brand-audit.py
+      - name: Parse release and upgrade lab scripts without executing them
+        shell: powershell
+        run: |
+          foreach($path in 'tests/driver-vm/discovery.ps1','tests/driver-vm/update.ps1','tests/signed-update-lab.ps1'){
+            $errors=$null
+            $null=[Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$path $errors"}
+          }
       - name: Compile, run isolated tests, package
         run: ./build.ps1 -Test -Package
       - name: Verify read-only Windows diagnostics

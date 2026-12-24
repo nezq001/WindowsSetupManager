@@ -116,10 +116,12 @@ foreach($file in @('core\ReleaseEngine.cs','updater\UpdateHost.cs')) {
     $path=(Resolve-Path $file).Path
     [IO.File]::WriteAllText($path,[IO.File]::ReadAllText($path).Replace('api.github.com','localhost').Replace('github.com','localhost'))
 }
+$versionTemplates=@{}
 foreach($v in @('1.2.0','1.2.1')){
     foreach($file in @('core\ReleaseEngine.cs','core\AssemblyInfo.cs','packaging\setup.iss','packaging\app.manifest','packaging\driver-host.manifest')){
         $path=(Resolve-Path $file).Path
-        [IO.File]::WriteAllText($path,[IO.File]::ReadAllText($path).Replace('1.2.1',$v))
+        if(!$versionTemplates.ContainsKey($path)){$versionTemplates[$path]=[IO.File]::ReadAllText($path)}
+        [IO.File]::WriteAllText($path,$versionTemplates[$path].Replace('1.2.1',$v))
     }
     Write-Lab "BUILD signing $v"
     & .\build.ps1 -Package -Sign @pins -TimestampUrl '' 2>&1 | ForEach-Object {

@@ -10,10 +10,12 @@ $sha=[Security.Cryptography.SHA256]::Create()
 function Get-LabPin($cert) { [BitConverter]::ToString($sha.ComputeHash($cert.RawData)).Replace('-','') }
 $parameters=@{Package=$true;Sign=$true;PublisherPin=(Get-LabPin $publisher);ManifestPin=(Get-LabPin $manifest);TimestampUrl=''}
 $versions=@('1.2.0','1.2.1')
+$versionTemplates=@{}
 foreach ($version in $versions) {
     foreach ($path in @('core/AssemblyInfo.cs','core/ReleaseEngine.cs','packaging/setup.iss','packaging/app.manifest','packaging/driver-host.manifest')) {
         $file=(Resolve-Path $path).Path
-        [IO.File]::WriteAllText($file,[IO.File]::ReadAllText($file).Replace('1.2.1',$version))
+        if(!$versionTemplates.ContainsKey($file)){$versionTemplates[$file]=[IO.File]::ReadAllText($file)}
+        [IO.File]::WriteAllText($file,$versionTemplates[$file].Replace('1.2.1',$version))
     }
     & ./build.ps1 @parameters
     Copy-Item dist "$lab\$version" -Recurse
