@@ -12,7 +12,12 @@ using Microsoft.Win32;
 
 namespace Wsm {
 public static class Desktop {
-    [STAThread] public static void Main() { new Application().Run(new Shell()); }
+    [STAThread] public static void Main() {
+        var app=new Application();
+        var shell=new Shell();
+        shell.ContentRendered+=shell.CheckAtStartup;
+        app.Run(shell);
+    }
 }
 
 public partial class Shell : Window {
@@ -303,12 +308,7 @@ public partial class Shell : Window {
         stack=new StackPanel();stack.Children.Add(Txt(T("Язык интерфейса","Display language"),16,Fg,true));row=new WrapPanel{Margin=new Thickness(0,10,0,0)};stack.Children.Add(row);
         row.Children.Add(Btn("Русский",delegate{SavePrefs(false,light);},!en));row.Children.Add(Btn("English",delegate{SavePrefs(true,light);},en));body.Children.Add(Surface(stack));
         body.Children.Add(Txt(T("Установленная версия ","Installed version ")+ReleaseEngine.Version,15,Fg,true));
-        var check=Btn(T("Проверить обновления Winquora","Check for Winquora updates"),delegate{
-            bool english=en;
-            RunRead("release",T("Обновления Winquora","Winquora updates"),()=>ReleaseEngine.Check(english));
-        },false);
-        check.IsEnabled=!reads.ContainsKey("release") || reads["release"].Done;
-        body.Children.Add(check);
+        UpdatePreferences();
         AddReadStatus();
     }
     private void SavePrefs(bool english,bool pale){

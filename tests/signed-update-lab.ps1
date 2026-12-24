@@ -28,8 +28,12 @@ $flags=[Reflection.BindingFlags]'Static,NonPublic'
 $apply=$hostType.GetMethod('Apply',$flags)
 $restore=$hostType.GetMethod('Restore',$flags)
 $fetch=[Func[string,string,long,byte[]]]{param($version,$name,$limit) return ,([IO.File]::ReadAllBytes("$lab\$version\$name"))}
-function Assert-LabReject([scriptblock]$Operation) {
-    try { & $Operation } catch { Write-Output "Rejected: $($_.Exception.GetBaseException().Message)"; return }
+function Assert-LabReject([scriptblock]$Operation,[string]$Pattern) {
+    try { & $Operation } catch {
+        $reason=$_.Exception.GetBaseException().Message
+        if($reason -notmatch $Pattern){throw}
+        Write-Output "Rejected: $reason"; return
+    }
     throw 'Invalid update accepted.'
 }
 function Assert-LabVersion([string]$Expected) {
@@ -41,20 +45,30 @@ function Assert-LabVersion([string]$Expected) {
     Write-Output "PASS verified installed version $Expected"
 }
 Assert-LabVersion '1.1.0'
+$key='HKCU:\Software\WindowsSetupManager\UI'
+New-Item -Path $key -Force | Out-Null
+Set-ItemProperty $key -Name Language -Value 'en'
 foreach ($name in @('release-manifest.p7m','WindowsSetupManager-Setup-x64.exe')) {
     $path="$lab\1.1.1\$name"
     $original=[IO.File]::ReadAllBytes($path)
     $changed=$original.Clone()
     $changed[$changed.Length-1]=$changed[$changed.Length-1] -bxor 1
     [IO.File]::WriteAllBytes($path,$changed)
-    Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) }
+    $pattern=if($name -like '*.exe'){'Invalid installer bytes'}else{'signature|cryptographic|invalid data|hash value'}
+    Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) } $pattern
     [IO.File]::WriteAllBytes($path,$original)
     Assert-LabVersion '1.1.0'
 }
 $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch))
 Assert-LabVersion '1.1.1'
-Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.1','1.1.0',$fetch)) }
+Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.1','1.1.0',$fetch)) } 'Expected a newer version'
+$backup="$install\Updates\1.1.0\WindowsSetupManager-Setup-x64.exe"
+[IO.File]::AppendAllText($backup,'changed')
+Assert-LabReject { $restore.Invoke($null,@()) } 'integrity verification failed'
+Assert-LabVersion '1.1.1'
+Copy-Item $installer $backup -Force
 $restore.Invoke($null,@())
 Assert-LabVersion '1.1.0'
-Assert-LabReject { $restore.Invoke($null,@()) }
+Assert-LabReject { $restore.Invoke($null,@()) } 'transaction.txt|cannot find'
+if ((Get-ItemProperty $key).Language -ne 'en') {throw 'Lost settings'}
 Write-Output 'PASS isolated signed update and local rollback.'

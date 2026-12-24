@@ -52,7 +52,7 @@ namespace Wsm
         {
             using(var certificate=VendorSignature.VerifiedCertificate(path))
                 if(Digest(certificate.RawData)!=UpdatePins.Publisher ||
-                   FileVersionInfo.GetVersionInfo(path).ProductVersion!=version)
+                   (FileVersionInfo.GetVersionInfo(path).ProductVersion??"").Trim()!=version)
                     throw new InvalidDataException("Unexpected publisher or product version: "+Path.GetFileName(path));
         }
 
@@ -202,6 +202,7 @@ namespace Wsm
                ReleaseEngine.CompareVersions(record[2],record[1])<=0)
                 throw new InvalidDataException("No valid rollback transaction.");
             if(record[0]=="complete") Installed(record[2]);
+            Verify(Path.Combine(Cache,record[1]),record[1]);
             Record("pending",record[1],record[2]);
             Install(record[1]);
             File.Delete(State);
@@ -214,9 +215,16 @@ namespace Wsm
                 string version=ReleaseEngine.Version;
                 if(!String.Equals(Application.ExecutablePath,Path.Combine(Root,"Wsm.Update-"+version+".exe"),StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Installed updater required.");
-                if(args.Length!=2 || (args[0]!="restore" && args[0]!="update")) return 87;
+                int parent;
+                if(args.Length!=3 || !Int32.TryParse(args[2],out parent) || parent<=0 ||
+                   (args[0]!="restore" && args[0]!="update")) return 87;
                 bool restore=args[0]=="restore";
                 if(!restore) ReleaseEngine.RequireVersion(args[1]);
+                try {
+                    using(var process=Process.GetProcessById(parent))
+                        if(!process.WaitForExit(30000)) throw new IOException("Close Winquora and try again.");
+                } catch(ArgumentException) { /* Parent already exited. */ }
+                ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
                 Regular(Root);
                 Directory.CreateDirectory(Cache);
                 Regular(Cache);

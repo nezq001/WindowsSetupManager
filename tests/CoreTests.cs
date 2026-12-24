@@ -62,6 +62,11 @@ internal static class CoreTests
             using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden","text");
             Reject<InvalidDataException>(()=>ProfileEngine.Preview(keys,true),"registry type mismatch");
             Check(ReleaseEngine.CompareStable("v10.0.0","2.99.99")>0 && ReleaseEngine.CompareStable("0.1.0+build.2","v0.1.0")==0,"stable SemVer precedence");
+            Check(ReleaseEngine.CompareVersions("1.1.0","1.1.0-rc.9")>0 &&
+                  ReleaseEngine.CompareVersions("1.1.0-rc.1","1.1.0-beta.10")>0 &&
+                  ReleaseEngine.CompareVersions("1.1.0-beta.10","1.1.0-beta.2")>0,"update channel precedence");
+            Reject<InvalidDataException>(()=>ReleaseEngine.RequireVersion("1.2.3/../setup"),"unsafe update path");
+            Reject<InvalidDataException>(()=>ReleaseEngine.RequireVersion("1.2.3-beta.01"),"invalid preview counter");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("01.2.3","0.1.0"),"malformed tag");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("1.2.3-beta","0.1.0"),"prerelease on stable channel");
             const string stable=@"{""draft"":false,""prerelease"":false,""tag_name"":""v2.0.0""}";
