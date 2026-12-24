@@ -87,7 +87,8 @@ function Assert-LabTransition($Baseline, $Previous, $Current, $Journal, [bool]$R
         } else {
             $expected = $device.Target
         }
-        if ($live[0].Active.ProblemCode -ne 0 -or $row.ActiveInf -ine $expected.Inf) {
+        if ($live[0].Active.ProblemCode -ne 0 -or $row.ActiveInf -ine $expected.Inf -or
+            $row.RollbackAvailable -ne !$Restoring) {
             throw "Journal or PnP health does not match the expected driver for $($device.Instance)."
         }
         Assert-LabIdentity $live[0].Active $expected $device.Instance
@@ -113,7 +114,7 @@ function Get-LabActiveDriver([string]$Instance) {
     }
     [pscustomobject]@{
         Inf=$inf
-        Hash=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path "$env:windirINF" $inf)).Hash
+        Hash=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path (Join-Path $env:windir 'INF') $inf)).Hash
         Section=$properties.DEVPKEY_Device_DriverInfSection
         Version=$properties.DEVPKEY_Device_DriverVersion
         Provider=$properties.DEVPKEY_Device_DriverProvider
@@ -153,10 +154,16 @@ $processors = @(Get-CimInstance Win32_Processor)
 if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or !$processors.Count -or
     @($processors | Where-Object Architecture -NE 9).Count) { throw 'Native Windows 11 x64 client required.' }
 $directory = Get-Item -LiteralPath $EvidenceDirectory
-if (!$directory.PSIsContainer -or $directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw 'Select an existing ordinary directory for the lab reports.'
+if (!$directory.PSIsContainer -or $directory.FullName -notmatch '\A[A-Za-z]:\\' -or
+    [IO.DriveInfo]::new([IO.Path]::GetPathRoot($directory.FullName)).DriveType -ne [IO.DriveType]::Fixed) {
+    throw 'Select an existing directory on a local fixed disk for the lab reports.'
 }
-if (!$ApplicationPath) { $ApplicationPath = Join-Path $env:ProgramFiles 'Windows Setup ManagerWindowsSetupManager.exe' }
+for ($ancestor = $directory; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected lab evidence directory.' }
+}
+if (!$ApplicationPath) {
+    $ApplicationPath = Join-Path (Join-Path $env:ProgramFiles 'Windows Setup Manager') 'WindowsSetupManager.exe'
+}
 $app = Get-Item -LiteralPath $ApplicationPath
 $broker = Get-Item -LiteralPath (Join-Path $app.DirectoryName 'Wsm.DriverHost.exe')
 $reportPath = Join-Path $directory.FullName "$Phase.json"

@@ -25,7 +25,7 @@ $sourceDevices = @()
 $installedDevices = @()
 $restoredDevices = @()
 foreach ($index in 1,2) {
-    $instance = "ROOTWINQUORA_FIXTURE$index"
+    $instance = "ROOT\WINQUORA_FIXTURE\$index"
     $identity = [pscustomobject]@{
         Inf="oem$index.inf"; Hash='1'*64; Section='Before'; Version='1.0'; Provider='Fixture'
         ClassGuid='4d36e96e-e325-11ce-bfc1-08002be10318'; ProblemCode=0
@@ -42,7 +42,7 @@ foreach ($index in 1,2) {
     $rows += [pscustomobject]@{
         Instance=$instance; Id=[guid]::NewGuid(); BackupId=$batch; BootUtc=$boot.ToString('o')
         StartedUtc=$boot.AddMinutes(3).ToString('o'); Phase='InstallAccepted'; Status='InstalledAfterRestart'
-        ProblemCode=0; ActiveInf=$target.Inf; RestoredInf=$null
+        ProblemCode=0; ActiveInf=$target.Inf; RestoredInf=$null; RollbackAvailable=$true
         Selection=[pscustomobject]@{
             Inf=$target.Inf; Hash=$target.Hash; Section=$target.Section; Version=$target.Version
             Provider=$target.Provider; ClassGuid=$target.ClassGuid; CurrentInf=$identity.Inf
@@ -81,6 +81,7 @@ for ($i=0; $i -lt $rows.Count; $i++) {
     $rows[$i].Phase = 'RollbackAccepted'
     $rows[$i].Status = 'RolledBackAfterRestart'
     $rows[$i].RestoredInf = $rows[$i].ActiveInf = $restoredDevices[$i].Active.Inf
+    $rows[$i].RollbackAvailable = $false
 }
 Assert-LabTransition $baseline $installed $restored $rows $true
 $rows[1].Id = [guid]::NewGuid()
@@ -91,7 +92,7 @@ if ($HostedObservation) {
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
         throw 'Disposable hosted runner required.'
     }
-    $app = Join-Path (Split-Path $PSScriptRoot) 'buildWindowsSetupManager.exe'
+    $app = Join-Path (Join-Path (Split-Path $PSScriptRoot) 'build') 'WindowsSetupManager.exe'
     $null = [Reflection.Assembly]::LoadFrom($app)
     $network = Get-PnpDevice -PresentOnly -Class Net -Status OK | Select-Object -First 1
     if (!$network) { throw 'No healthy hosted network adapter for readback.' }
