@@ -49,7 +49,7 @@ if ($Sign) {
     $pins='namespace Wsm { internal static class UpdatePins { internal const string Publisher="' + $PublisherPin.ToLowerInvariant() + '", Manifest="' + $ManifestPin.ToLowerInvariant() + '"; } }'
     Set-Content build/UpdatePins.cs -Value $pins -Encoding ASCII
     $helper="build/Wsm.Update-$version.exe"
-    & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest "/out:$helper" @shared core/ReleaseEngine.cs updater/UpdateHost.cs build/UpdatePins.cs
+    & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest "/out:$helper" @shared core\ReleaseEngine.cs updater\UpdateHost.cs build\UpdatePins.cs
     if ($LASTEXITCODE) {throw 'Updater compilation failed'}
     & ./packaging/authenticode.ps1 -Files @('build/WindowsSetupManager.exe','build/Wsm.DriverHost.exe',$helper) -Pin $PublisherPin -TimestampUrl $TimestampUrl
 }
