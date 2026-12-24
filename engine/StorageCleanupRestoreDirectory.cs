@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace Wsm
@@ -62,10 +63,11 @@ namespace Wsm
                 return CreateRelativeFile(directory, Path.GetFileName(temporary), false);
             }
 
-            internal void Publish(SafeFileHandle source, string temporary, string original)
+            internal void Publish(SafeFileHandle source, string temporary, string original, CancellationToken cancel = default(CancellationToken))
             {
                 VerifyFile(source, temporary);
                 RequireDirectChild(original);
+                cancel.ThrowIfCancellationRequested();
                 RenameRelativeNoReplace(source, directory, Path.GetFileName(original));
                 VerifyFile(source, original);
             }

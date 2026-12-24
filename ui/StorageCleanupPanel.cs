@@ -1290,6 +1290,11 @@ namespace Wsm
 
         private void RunCleanupJob(string title,Func<CancellationToken,string> operation, bool exclusionChange = false)
         {
+            RunCleanupJob(title, (token, progress) => operation(token), exclusionChange);
+        }
+
+        private void RunCleanupJob(string title,Func<CancellationToken,IProgress<string>,string> operation, bool exclusionChange = false)
+        {
             using(var cancellationSource=new CancellationTokenSource())
             {
                 string result=String.Empty;bool finished=false;
@@ -1313,8 +1318,12 @@ namespace Wsm
                 cancel.Click+=delegate{if(busy)requestCancel();};
                 cancel.HorizontalAlignment=HorizontalAlignment.Left;content.Children.Add(cancel);
                 dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){if(!finished){e.Cancel=true;requestCancel();}};
+                var updates=new Progress<string>(message=>
+                {
+                    if(!finished&&!cancellationSource.IsCancellationRequested)note.Text=message;
+                });
                 dialog.Loaded+=async delegate{
-                    try{result=await Task.Run(()=>operation(cancellationSource.Token));}
+                    try{result=await Task.Run(()=>operation(cancellationSource.Token,updates));}
                     catch(OperationCanceledException){result=exclusionChange ? T("Изменение исключения отменено.","Exclusion update cancelled.") :
                         T("Операция отменена. Проверьте журнал восстановления.","Operation cancelled. Review the recovery journal.");}
                     catch(Exception error){
@@ -1603,21 +1612,43 @@ namespace Wsm
             cleanupPreview = null;
             cleanupSelected.Clear();
             cleanupScanNote = T("Выполните новое сканирование после восстановления.", "Scan again after restoring files.");
-            RunCleanupJob(title, delegate(CancellationToken token)
+            RunCleanupJob(title, delegate(CancellationToken token, IProgress<string> progress)
             {
                 var report = new StringBuilder();
+                int processed = 0;
                 foreach (var item in items)
                 {
                     if(token.IsCancellationRequested)break;
-                    try { AppendCleanupHistoryItem(report, StorageCleanup.Restore(item)); }
+                    try
+                    {
+                        int number = processed + 1;
+                        AppendCleanupHistoryItem(report, StorageCleanup.Restore(item, token,
+                            phase => progress.Report(CleanupRestoreProgressText(phase, number, items.Length))));
+                    }
+                    catch (OperationCanceledException) { break; }
                     catch (Exception error)
                     {
                         report.AppendLine(item.Path);
                         report.AppendLine(error.GetBaseException().Message);
                     }
+                    processed++;
                 }
-                return report.ToString();
+                return String.Format(T("Обработано записей: {0} из {1}", "Records processed: {0} of {1}"), processed, items.Length) +
+                    Environment.NewLine + Environment.NewLine + report;
             });
+        }
+
+        private string CleanupRestoreProgressText(StorageCleanupRestorePhase phase, int number, int count)
+        {
+            string description;
+            switch (phase)
+            {
+                case StorageCleanupRestorePhase.VerifyBackup: description = T("Проверяем резервную копию…", "Verifying backup…"); break;
+                case StorageCleanupRestorePhase.StageFile: description = T("Подготавливаем файл…", "Staging file…"); break;
+                case StorageCleanupRestorePhase.PublishFile: description = T("Проверяем исходный путь…", "Checking original path…"); break;
+                default: description = T("Подтверждаем восстановление…", "Recording restoration…"); break;
+            }
+            return String.Format(T("Файл {0} из {1}. {2}", "File {0} of {1}. {2}"), number, count, description);
         }
 
         private string CleanupBackupLabel(StorageCleanupHistoryItem item)

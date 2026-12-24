@@ -128,6 +128,8 @@ namespace Wsm
         public bool IsLimited { get; internal set; }
         public bool IsComplete { get; internal set; }
     }
+    public enum StorageCleanupRestorePhase { VerifyBackup, StageFile, PublishFile, RecordCompletion }
+
     public sealed class StorageCleanupHistoryItem
     {
         public StorageCleanupHistoryItem() { FreeBytesBefore = -1; FreeBytesAfter = -1; BackupFreeBytesBefore = -1; BackupFreeBytesAfter = -1; }
@@ -269,6 +271,13 @@ namespace Wsm
         public static StorageCleanupHistoryItem[] History() { return History(LocalDirectory); }
         public static StorageCleanupHistoryItem[] History(CancellationToken cancel) { return History(LocalDirectory, cancel); }
         public static StorageCleanupHistoryItem Restore(StorageCleanupHistoryItem item) { RequireNormalUser(); return Restore(LocalDirectory, item); }
+        public static StorageCleanupHistoryItem Restore(StorageCleanupHistoryItem item, CancellationToken cancel,
+            Action<StorageCleanupRestorePhase> report = null)
+        {
+            cancel.ThrowIfCancellationRequested();
+            RequireNormalUser();
+            return Restore(LocalDirectory, item, LocalAccess, cancel, report);
+        }
         public static StorageCleanupHistoryItem ReleaseRestoredBackup(StorageCleanupHistoryItem reviewed)
         { RequireNormalUser(); return ReleaseRestoredBackup(LocalDirectory, reviewed); }
         public static StorageCleanupHistoryItem ReviewRestoredBackup(StorageCleanupHistoryItem reviewed)
@@ -1194,18 +1203,26 @@ namespace Wsm
         internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested)
         { return Restore(scope, requested, LocalAccess); }
         internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested, CleanupDestinationAccess access)
+        { return Restore(scope, requested, access, CancellationToken.None); }
+        internal static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested, CancellationToken cancel,
+            Action<StorageCleanupRestorePhase> report = null)
+        { return Restore(scope, requested, LocalAccess, cancel, report); }
+        private static StorageCleanupHistoryItem Restore(string scope, StorageCleanupHistoryItem requested, CleanupDestinationAccess access,
+            CancellationToken cancel, Action<StorageCleanupRestorePhase> report = null)
         {
+            cancel.ThrowIfCancellationRequested();
             if (requested == null || !ValidId(requested.ItemId)) throw new ArgumentException("Unknown cleanup backup.");
-            lock (MutationLock)
-            using (var processLock = new ProcessGuard())
+            using (var mutation = new MutationGuard(cancel))
+            using (var processLock = new ProcessGuard(cancel))
             using (var backups = new DirectoryGuard(BackupRoot(scope)))
             {
+                cancel.ThrowIfCancellationRequested();
                 VerifyPrivateBackup(scope);
-                var item = ReadJournal(scope, JournalPath(scope, requested), access);
+                var item = ReadJournal(scope, JournalPath(scope, requested), access, () => AvailableVolumes(access, cancel));
                 if (!ReviewedJournalMatches(item, requested) &&
                     !(item.ArchiveVolumeUnavailable && ReviewedJournalIdentityMatches(item, requested)))
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
-                Reconcile(scope, item);
+                Reconcile(scope, item, cancel);
                 if (!item.CanRestore) return item;
                 if (requested.State == "RestorePending" && item.State != "RestorePending")
                 {
@@ -1214,13 +1231,16 @@ namespace Wsm
                 }
                 try
                 {
+                    ReportRestoreProgress(report, StorageCleanupRestorePhase.VerifyBackup);
+                    cancel.ThrowIfCancellationRequested();
                     using (var archiveGuard = OpenArchiveGuard(item))
                     using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
                     using (var archive = new FileStream(archiveHandle, FileAccess.Read))
                     using (var parents = new CleanupRestoreDirectory(Path.GetDirectoryName(item.Path), RequireJournalSourceVolume(item)))
                     {
                         string archiveHash;
-                        var verifiedArchive = VerifyArchive(item, archiveHandle, archive, out archiveHash);
+                        var verifiedArchive = VerifyArchive(item, archiveHandle, archive, out archiveHash, cancel);
+                        bool published = false;
                         if (!PathPresent(item.Path))
                         {
                             if (requested.State == "RestorePending" || item.State == "RestorePending")
@@ -1234,22 +1254,26 @@ namespace Wsm
                                     parents.VerifyFile(handle, temporary);
                                     if (SourceSecurity(output) != item.Identity.SecurityDescriptor)
                                         throw new IOException("Original security permissions no longer match the parent directory.");
+                                    ReportRestoreProgress(report, StorageCleanupRestorePhase.StageFile);
+                                    cancel.ThrowIfCancellationRequested();
                                     archive.Position = 0;
                                     using (var gzip = new GZipStream(archive, CompressionMode.Decompress, true))
-                                        CopyChecked(gzip, output, item.SizeBytes, CancellationToken.None);
+                                        CopyChecked(gzip, output, item.SizeBytes, cancel);
                                     output.Flush(true);
                                     output.Position = 0;
-                                    if (HashStream(output, item.SizeBytes, CancellationToken.None) != item.Hash)
+                                    if (HashStream(output, item.SizeBytes, cancel) != item.Hash)
                                         throw new IOException("Restored content did not match the backup.");
-                                    RequireCategoryContent(item.Category, output, item.SizeBytes, CancellationToken.None);
+                                    RequireCategoryContent(item.Category, output, item.SizeBytes, cancel);
                                     // Keep the same read-locked archive handle throughout
                                     // verification and copy, including the final raw hash.
                                     archive.Position = 0;
-                                    if (HashStream(archive, item.BackupBytes, CancellationToken.None) != archiveHash)
+                                    if (HashStream(archive, item.BackupBytes, cancel) != archiveHash)
                                         throw new IOException("Backup archive content changed during restoration.");
+                                    ReportRestoreProgress(report, StorageCleanupRestorePhase.PublishFile);
+                                    cancel.ThrowIfCancellationRequested();
                                     VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
                                     EnsureCurrentArchiveVolume(item);
-                                    parents.Publish(handle, temporary, item.Path);
+                                    parents.Publish(handle, temporary, item.Path, cancel);
                                     // Set the recorded times after rename because NTFS can tunnel
                                     // an earlier creation time when the original name is reused.
                                     SetOriginalMetadata(handle, item.Identity);
@@ -1257,6 +1281,7 @@ namespace Wsm
                                     parents.VerifyFile(handle, item.Path);
                                     if (SourceSecurity(output) != item.Identity.SecurityDescriptor)
                                         throw new IOException("Restored security permissions changed during publication.");
+                                    published = true;
                                 }
                                 catch (Exception primary)
                                 {
@@ -1267,16 +1292,22 @@ namespace Wsm
                                 }
                             }
                         }
+                        ReportRestoreProgress(report, StorageCleanupRestorePhase.RecordCompletion);
+                        // Once a new original is published, finish the verified marker.
+                        // Finalizing an already-existing original can stop until the marker write.
+                        var completion = published ? CancellationToken.None : cancel;
+                        completion.ThrowIfCancellationRequested();
                         // Keep the observed original and archive read-locked through the durable
                         // completion marker. This also finalizes a crash after original creation.
                         using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
                         using (var original = new FileStream(originalHandle, FileAccess.Read))
                         {
                             parents.VerifyFile(originalHandle, item.Path);
-                            VerifyRestoredOriginal(item, originalHandle, original);
+                            VerifyRestoredOriginal(item, originalHandle, original, completion);
                             VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
                             EnsureCurrentArchiveVolume(item);
                             parents.VerifyFile(originalHandle, item.Path);
+                            completion.ThrowIfCancellationRequested();
                             WriteMarker(scope, item, "restored");
                         }
                         Reconcile(scope, item);
@@ -1291,6 +1322,12 @@ namespace Wsm
                 }
                 return item;
             }
+        }
+        private static void ReportRestoreProgress(Action<StorageCleanupRestorePhase> report, StorageCleanupRestorePhase phase)
+        {
+            if (report == null) return;
+            try { report(phase); }
+            catch (Exception) { /* Progress display cannot interrupt a verified transaction. */ }
         }
         private static void Reconcile(string scope, StorageCleanupHistoryItem item)
         { Reconcile(scope, item, CancellationToken.None); }

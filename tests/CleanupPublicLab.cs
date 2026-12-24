@@ -552,7 +552,27 @@ internal static class CleanupPublicLab
                 "disposable absent original parent preserves verified backup and is not automatically recreated");
             Directory.CreateDirectory(fixture);
             history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
-            var restored=StorageCleanup.Restore(history);
+            using(var beforePublication=new CancellationTokenSource()){
+                bool cancelled=false;
+                try{
+                    StorageCleanup.Restore(history,beforePublication.Token,phase=>{
+                        if(phase==StorageCleanupRestorePhase.PublishFile) beforePublication.Cancel();
+                    });
+                }catch(OperationCanceledException){cancelled=true;}
+                Check(cancelled&&!File.Exists(file)&&!Directory.GetFileSystemEntries(fixture).Any()&&
+                    StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId).CanRestore,
+                    "public restore cancellation before native publication discards only staging and preserves rollback");
+                VerifyRetainedFixture(history,file);
+            }
+            StorageCleanupHistoryItem restored;
+            using(var afterPublication=new CancellationTokenSource()){
+                restored=StorageCleanup.Restore(history,afterPublication.Token,phase=>{
+                    if(phase==StorageCleanupRestorePhase.RecordCompletion) afterPublication.Cancel();
+                });
+                Check(afterPublication.IsCancellationRequested&&restored.State=="Restored"&&
+                    File.ReadAllBytes(Path.ChangeExtension(restored.BackupPath,".restored")).SequenceEqual(new byte[]{1}),
+                    "public restore cancellation after native publication allows durable verified completion");
+            }
             Check(restored.State=="Restored"&&File.ReadAllBytes(file).SequenceEqual(expected),"public restoration returned original file content");
             string restoredMarker=Path.ChangeExtension(restored.BackupPath,".restored");
             File.WriteAllBytes(restoredMarker,new byte[0]);

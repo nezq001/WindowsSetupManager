@@ -118,6 +118,20 @@ internal static class StorageCleanupTests
         var fresh = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
         Check(fresh.CanRestore && StorageCleanup.Restore(scope, fresh).State == "Restored" && File.ReadAllBytes(source).All(value => value == 0x73),
             "explicit restore works after ordinary original parent is recreated");
+        var completed = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        var releaseReview = StorageCleanup.ReviewRestoredBackup(scope, completed);
+        recordFields["SourceVolumeId"] = Guid.NewGuid().ToString();
+        File.WriteAllText(journal, serializer.Serialize(recordFields));
+        var changedAfterRestore = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(releaseReview.CanReleaseBackup && changedAfterRestore.State == "SourceVolumeUnavailable" &&
+            changedAfterRestore.CanVerifyBackup && !changedAfterRestore.CanReviewRelease &&
+            StorageCleanup.VerifyBackup(scope, changedAfterRestore, CancellationToken.None).ArchiveVerified,
+            "original volume mismatch after restoration retains an independently verifiable archive and blocks release review");
+        RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, releaseReview),
+            "stale release approval cannot consume an archive after its original volume evidence changes");
+        Check(File.Exists(releaseReview.BackupPath) && File.ReadAllBytes(source).All(value => value == 0x73),
+            "stale release refusal leaves both restored source and archive intact");
+        File.WriteAllText(journal, canonical);
         File.Delete(source);
         Directory.Delete(directory);
     }
@@ -261,6 +275,74 @@ internal static class StorageCleanupTests
     {
         return !item.CanRestore && !item.CanReviewRelease && !item.CanReleaseBackup && !item.CanVerifyBackup && item.Review == null &&
             item.ArchiveReleasedBytes == 0;
+    }
+
+    private static void TestRestoreCancellation(string scope, string backupDirectory)
+    {
+        string parent = Directory.CreateDirectory(Path.Combine(scope, "Temp", "restore-cancellation")).FullName;
+        string original = Path.Combine(parent, "restore-cancellation.tmp");
+        byte[] contents = Enumerable.Repeat((byte)0x51, 256 * 1024).ToArray();
+        File.WriteAllBytes(original, contents);
+        Age(original);
+        var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
+        var candidate = preview.Candidates.Single(item => item.Path == original);
+        var removed = StorageCleanup.Apply(scope, preview, new[] { candidate }, CancellationToken.None).Items.Single();
+        Check(removed.State == "Removed", "cancellable restore fixture archived");
+        var reviewed = StorageCleanup.History(scope).Single(item => item.ItemId == removed.ItemId);
+        string journal = Path.Combine(backupDirectory, removed.ItemId + ".json");
+        string marker = Path.Combine(backupDirectory, removed.ItemId + ".restored");
+        byte[] journalBytes = File.ReadAllBytes(journal), archiveBytes = File.ReadAllBytes(reviewed.BackupPath);
+        Check(Cancelled(() => StorageCleanup.Restore(scope, reviewed, new CancellationToken(true))),
+            "pre-cancelled restore starts no work");
+
+        foreach (var target in new[] { StorageCleanupRestorePhase.VerifyBackup, StorageCleanupRestorePhase.StageFile, StorageCleanupRestorePhase.PublishFile })
+        {
+            using (var source = new CancellationTokenSource())
+            {
+                var observed = new List<StorageCleanupRestorePhase>();
+                bool cancelled = Cancelled(() => StorageCleanup.Restore(scope, reviewed, source.Token, phase =>
+                {
+                    observed.Add(phase);
+                    if (phase == target) source.Cancel();
+                }));
+                Check(cancelled && observed.LastOrDefault() == target && observed.Count > 0 && !File.Exists(original) &&
+                    !File.Exists(marker) && !Directory.EnumerateFileSystemEntries(parent).Any() &&
+                    File.ReadAllBytes(journal).SequenceEqual(journalBytes) && File.ReadAllBytes(reviewed.BackupPath).SequenceEqual(archiveBytes),
+                    "restore cancellation at " + target + " leaves no staged or original file and preserves recovery evidence");
+            }
+        }
+
+        using (var afterPublication = new CancellationTokenSource())
+        {
+            var phases = new List<StorageCleanupRestorePhase>();
+            var completed = StorageCleanup.Restore(scope, reviewed, afterPublication.Token, phase =>
+            {
+                phases.Add(phase);
+                if (phase == StorageCleanupRestorePhase.RecordCompletion)
+                {
+                    afterPublication.Cancel();
+                    throw new InvalidOperationException("Synthetic unavailable progress display.");
+                }
+            });
+            Check(afterPublication.IsCancellationRequested && phases.SequenceEqual(new[] { StorageCleanupRestorePhase.VerifyBackup,
+                StorageCleanupRestorePhase.StageFile, StorageCleanupRestorePhase.PublishFile, StorageCleanupRestorePhase.RecordCompletion }) &&
+                completed.State == "Restored" && File.ReadAllBytes(marker).SequenceEqual(new byte[] { 1 }) &&
+                File.ReadAllBytes(original).SequenceEqual(contents), "cancellation and progress errors after publication let the exact file finalize durably");
+        }
+        File.Delete(marker);
+        var pending = StorageCleanup.History(scope).Single(item => item.ItemId == removed.ItemId);
+        using (var finalize = new CancellationTokenSource())
+        {
+            Check(pending.State == "RestorePending" && Cancelled(() => StorageCleanup.Restore(scope, pending, finalize.Token, phase =>
+            {
+                if (phase == StorageCleanupRestorePhase.RecordCompletion) finalize.Cancel();
+            })) && !File.Exists(marker) && File.ReadAllBytes(original).SequenceEqual(contents),
+                "cancellation before finalizing an existing exact original preserves the file and pending marker state");
+        }
+        Check(StorageCleanup.Restore(scope, pending).State == "Restored" && File.Exists(marker),
+            "explicit retry after cancelled finalization completes from original evidence");
+        File.Delete(original);
+        Directory.Delete(parent);
     }
     private static void TestArchiveVerification(string scope, string backupDirectory)
     {
@@ -1962,6 +2044,7 @@ internal static class StorageCleanupTests
                 NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
             TestHistoryCancellation(scope, historyRoot);
             TestArchiveVerification(scope, historyRoot);
+            TestRestoreCancellation(scope, historyRoot);
             TestBatchVerification(scope, historyRoot);
             TestMinimumAge(scope, historyRoot);
             TestCategorySummaries(scope);

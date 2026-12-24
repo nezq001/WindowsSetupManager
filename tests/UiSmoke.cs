@@ -472,6 +472,11 @@ namespace Wsm.Tests
                 Descendants<Button>(unavailablePanel).Any(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")&&b.IsEnabled)&&
                 !Descendants<Button>(unavailablePanel).Any(b=>Equals(b.Content,english?"Restore…":"Восстановить…")),
                 "An unavailable original volume should leave read-only archive verification available and hide restoration.");
+            var restoreProgressText=(string)typeof(Shell).GetMethod("CleanupRestoreProgressText",Private)
+                .Invoke(window,new object[]{StorageCleanupRestorePhase.StageFile,2,7});
+            Assert(restoreProgressText==
+                (english?"File 2 of 7. Staging file…":"Файл 2 из 7. Подготавливаем файл…"),
+                "Restoration progress must show the correct selected-file position and current phase in both languages.");
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&
