@@ -69,6 +69,25 @@ Test-OfflineLaunch $app
 New-Item -Path $pref -Force | Out-Null
 Set-ItemProperty $pref Language en
 Set-ItemProperty $pref Theme light
+# Load each release in its own process so the assemblies do not lock the installation.
+function Test-ProfileTransfer([string]$operation) {
+    $scriptBlock={
+        $ErrorActionPreference='Stop'
+        $file=Join-Path $env:ProgramFiles 'Windows Setup Manager\WindowsSetupManager.exe'
+        [void][Reflection.Assembly]::LoadFrom($file)
+        if($env:WINLUMA_PROFILE_TEST -eq 'create'){
+            [void][Wsm.ProfileLibrary]::Save('Upgrade fixture',[string[]]@('extensions','hidden'),$null)
+        }
+        $matchesFound=@([Wsm.ProfileLibrary]::List() | Where-Object Name -eq 'Upgrade fixture')
+        if($matchesFound.Count -ne 1 -or (($matchesFound[0].Settings | Sort-Object) -join ',') -ne 'extensions,hidden'){exit 1}
+        exit 0
+    }
+    $env:WINLUMA_PROFILE_TEST=$operation
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command $scriptBlock
+    if($LASTEXITCODE){throw "Saved profile check failed $operation"}
+    Write-Lab "Saved profile verified $operation"
+}
+Test-ProfileTransfer create
 New-ItemProperty $pref -Name CheckDays -PropertyType QWord -Value 0 -Force | Out-Null
 $sentinel=Join-Path $env:LOCALAPPDATA 'WindowsSetupManager\migration-check.txt'
 New-Item -ItemType Directory -Path (Split-Path $sentinel) -Force | Out-Null
@@ -118,6 +137,7 @@ foreach($attempt in 1,2){
     if($entries.Count -ne 1 -or $entries[0].DisplayName -notlike 'Winluma*' -or $entries[0].DisplayVersion -ne '1.2.0'){throw "Invalid migration registration $($entries.DisplayName)"}
     if((Test-Path "$menu\Windows Setup Manager\Winquora.lnk") -or !(Test-Path "$menu\Winluma\Winluma.lnk") -or !(Test-Path "$desktopDir\Winluma.lnk")){throw 'Migration shortcuts mismatch'}
     if((Get-Item $app).VersionInfo.ProductName -ne 'Winluma' -or (Get-ItemProperty $pref).Theme -ne 'light' -or (Get-ItemProperty $pref).CheckDays -ne 0 -or [IO.File]::ReadAllText($sentinel) -ne 'keep'){throw 'Migration identity or preference mismatch'}
+    Test-ProfileTransfer read
     Write-Lab "Migration $attempt verified shortcuts, registration, settings and local file"
 }
 if((Get-FileHash $app).Hash -ne (Get-FileHash "$lab\portable\WindowsSetupManager.exe").Hash){throw 'Portable mismatch'}
@@ -155,6 +175,7 @@ Test-OfflineLaunch $app
 $recovery=Start-Process "$install\Wsm.Update-1.2.1.exe" -ArgumentList restore -PassThru
 Confirm-Dialog $recovery Winluma 'Restore previous version' Yes
 Finish-Helper $recovery '1.2.0'
+Test-ProfileTransfer restored
 if(Test-Path "$install\Updates\transaction.txt"){throw 'Rollback transaction still active'}
 Test-OfflineLaunch $app
 Write-Lab 'WINLUMA-LAB PASS SIGNED-UPDATE-ROLLBACK'
