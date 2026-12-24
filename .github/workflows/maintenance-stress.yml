@@ -14,6 +14,10 @@ on:
         description: Also exercise the disposable VHD test fixture
         type: boolean
         default: false
+      volume_acceptance:
+        description: Also run the separate-volume public cleanup and replacement-volume test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -38,6 +42,10 @@ jobs:
         if: inputs.volume_probe
         shell: powershell
         run: ./tests/cleanup-volume-probe.ps1
+      - name: Verify public cleanup with a replacement volume and remount
+        if: inputs.volume_acceptance
+        shell: powershell
+        run: ./tests/cleanup-user-lab.ps1 -SeparateVolume
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

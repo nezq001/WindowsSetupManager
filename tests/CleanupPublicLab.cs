@@ -93,20 +93,14 @@ internal static class CleanupPublicLab
     {
         string folder=Path.Combine(local,"Temp","winquora-external-fixture-"+id.ToString("N"));
         string file=Path.Combine(folder,"old-incompressible.tmp");
+        string decoyTemplate=Path.Combine(folder,"hosted-decoy-template.gz");
         var expected=new byte[65536];new Random(8675309).NextBytes(expected);
         if(phase=="prepare"){
             if(Directory.Exists(folder)||Directory.Exists(StorageCleanup.BackupDirectory))
                 throw new InvalidOperationException("Fresh separate-volume fixture profile required.");
             // Verify that the disposable NTFS volume is writable by the fixture account itself.
             string rootProbeFolder=Path.Combine(expectedRoot,"hosted-root-write-"+id.ToString("N"));
-            var security=new DirectorySecurity();
-            using(var identity=WindowsIdentity.GetCurrent()){
-                security.SetOwner(identity.User);
-                security.SetAccessRuleProtection(true,false);
-                security.AddAccessRule(new FileSystemAccessRule(identity.User,FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-            }
-            Directory.CreateDirectory(rootProbeFolder,security);
+            CreatePrivateFixtureDirectory(rootProbeFolder);
             string rootProbe=Path.Combine(rootProbeFolder,"owned-file.tmp");
             using(var stream=new FileStream(rootProbe,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
                 stream.WriteByte(42);stream.Flush(true);
@@ -153,6 +147,8 @@ internal static class CleanupPublicLab
             Check(history.ArchiveVolumeId==destination.VolumeId&&history.ArchiveVolumeSerial==destination.SerialNumber&&
                 !history.ArchiveVolumeUnavailable&&history.CanRestore&&history.BackupPath.StartsWith(destination.BackupDirectory+"\\",StringComparison.OrdinalIgnoreCase),
                 "separate-volume journal binds archive to native volume identity");
+            // Retain exact synthetic backup bytes for a decoy on the unrelated replacement volume.
+            File.Copy(history.BackupPath,decoyTemplate,false);
             return 0;
         }
         var recorded=StorageCleanup.History().Single(i=>String.Equals(i.Path,file,StringComparison.OrdinalIgnoreCase));
@@ -163,6 +159,30 @@ internal static class CleanupPublicLab
                 "detached separate volume retains unavailable journal and blocks mutations");
             Check(StorageCleanup.Restore(recorded).State=="BackupUnavailable"&&!File.Exists(file),
                 "public restoration does not fall back to another archive location");
+            return 0;
+        }
+        if(phase=="replaced"){
+            string sid;
+            using(var identity=WindowsIdentity.GetCurrent())sid=identity.User.Value;
+            string decoyFolder=Path.Combine(expectedRoot,"Winquora-Cleanup-"+sid);
+            CreatePrivateFixtureDirectory(decoyFolder);
+            string decoy=Path.Combine(decoyFolder,recorded.ItemId+".gz");
+            try{
+                File.Copy(decoyTemplate,decoy,false);
+                byte[] exactArchive=File.ReadAllBytes(decoy);
+                using(var sha=System.Security.Cryptography.SHA256.Create())
+                    Check(BitConverter.ToString(sha.ComputeHash(exactArchive)).Replace("-","")==recorded.BackupHash,
+                        "replacement volume contains a byte-identical owned decoy archive");
+                var unavailable=StorageCleanup.History().Single(i=>i.ItemId==recorded.ItemId);
+                Check(unavailable.ArchiveVolumeUnavailable&&unavailable.State=="BackupUnavailable"&&!unavailable.CanRestore&&
+                    unavailable.BackupPath==null&&StorageCleanup.Restore(unavailable).State=="BackupUnavailable"&&
+                    !File.Exists(file)&&File.ReadAllBytes(decoy).SequenceEqual(exactArchive),
+                    "lookalike archive on a different volume at the original drive letter ignored");
+            }finally{
+                if(File.Exists(decoy))File.Delete(decoy);
+                Directory.Delete(decoyFolder);
+            }
+            File.Delete(decoyTemplate);
             return 0;
         }
         if(phase!="restore")return 2;
@@ -180,6 +200,19 @@ internal static class CleanupPublicLab
         File.Delete(file);Directory.Delete(folder);
         Console.WriteLine("PASS hosted standard-user cleanup: separate-volume fixture finalized");
         return 0;
+    }
+
+    private static void CreatePrivateFixtureDirectory(string path)
+    {
+        if(Directory.Exists(path)||File.Exists(path))throw new InvalidOperationException("Unexpected fixture directory entry.");
+        var security=new DirectorySecurity();
+        using(var identity=WindowsIdentity.GetCurrent()){
+            security.SetOwner(identity.User);
+            security.SetAccessRuleProtection(true,false);
+            security.AddAccessRule(new FileSystemAccessRule(identity.User,FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+        }
+        Directory.CreateDirectory(path,security);
     }
 
     public static int Main(string[] args)

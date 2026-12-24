@@ -134,3 +134,15 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - [Published prerelease v0.1.0-alpha.15](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.15) was downloaded and both assets matched the SHA-256 manifest.
 - Setup bff3aaafc877e4687bfc385dedc9e5f3f9cc5cbaa51d86345137726e17e95c87.
 - Portable 3d6c8dddaceb13a60a3160c0ef45871f24a51222ce3aeef561c49c9164254b31.
+
+### Alpha.15 repeated hosted regression
+
+[Run 51468868041](https://github.com/nezq001/WindowsSetupManager/actions/runs/51468868041) passed 20 core suites, each with 651 explicit PASS lines (13,020 total), with no skipped fixture cases. Downloaded logs confirmed each count. The fixture-only outbound network block and standard-user cleanup lab passed.
+
+### Published alpha.16
+
+- [CI run 51469194520](https://github.com/nezq001/WindowsSetupManager/actions/runs/51469194520) passed the full build and release gate including the existing native service/cleanup/VHD/CHKDSK labs. The read-only diagnostics observed two physical disks with associated reliability counter objects and one reviewed SCM event, zero exact matches and completed status.
+- The actual [hosted physical-disk UI image](docs/screenshots/storage-health-light.png) uses synthetic provider fixtures, and was visually checked before adding it to documentation.
+- [Published prerelease v0.1.0-alpha.16](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.16) downloaded and verified against SHA-256.
+- Setup cdcfc2240edc329ac3821599109a591160703f9c5478824a4396fbd000a15689.
+- Portable e49fff6e4e05c4878243ff6bd98e0070f421ffc06267df74754098f48c91a2f3.

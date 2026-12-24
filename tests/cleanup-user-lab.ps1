@@ -21,6 +21,7 @@ $account = New-LocalUser -Name $name -Password $password -Description 'Disposabl
 $ruleName = 'Winquora-Cleanup-Fixture-Block-' + $id
 $createdRule = $false
 $volumeFixture = $null
+$replacementFixture = $null
 function Invoke-StandardUserFixture([string]$Arguments,[string]$Marker) {
     $start = [System.Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $runner
@@ -86,6 +87,14 @@ try {
         Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root) --hosted-vhd-fixture" 'separate-volume journal binds archive to native volume identity'
         Dismount-CleanupFixtureVolume $volumeFixture
         Invoke-StandardUserFixture "$name $id offline $($volumeFixture.Root) --hosted-vhd-fixture" 'public restoration does not fall back to another archive location'
+        $replacementId = [Guid]::NewGuid().ToString('N')
+        $replacementFixture = New-CleanupFixtureVolume $folder $replacementId $account.SID
+        if ($replacementFixture.VolumeUniqueId -eq $volumeFixture.VolumeUniqueId) { throw 'Replacement image unexpectedly has the same volume identity' }
+        $replacementRoot = Set-CleanupFixtureLetter $replacementFixture ($volumeFixture.Root.Substring(0,1))
+        Invoke-StandardUserFixture "$name $id replaced $replacementRoot --hosted-vhd-fixture" 'lookalike archive on a different volume at the original drive letter ignored'
+        Dismount-CleanupFixtureVolume $replacementFixture
+        Remove-Item -LiteralPath $replacementFixture.ImagePath -Force
+        $replacementFixture = $null
         $newRoot = Mount-CleanupFixtureVolumeAtNewLetter $volumeFixture
         Invoke-StandardUserFixture "$name $id restore $newRoot --hosted-vhd-fixture" 'separate-volume fixture finalized'
     } else {
@@ -93,9 +102,16 @@ try {
     }
 } finally {
     try {
-        if ($volumeFixture) {
-            Dismount-CleanupFixtureVolume $volumeFixture
-            Remove-Item -LiteralPath $volumeFixture.ImagePath -Force
+        try {
+            if ($replacementFixture) {
+                Dismount-CleanupFixtureVolume $replacementFixture
+                Remove-Item -LiteralPath $replacementFixture.ImagePath -Force
+            }
+        } finally {
+            if ($volumeFixture) {
+                Dismount-CleanupFixtureVolume $volumeFixture
+                Remove-Item -LiteralPath $volumeFixture.ImagePath -Force
+            }
         }
     } finally {
         try { if ($createdRule) { Remove-NetFirewallRule -Name $ruleName } }

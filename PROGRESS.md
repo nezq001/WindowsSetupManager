@@ -85,3 +85,11 @@ Alpha.15 published successfully from [source run 51468448600](https://github.com
 The new physical-disk health and selected-service event diagnostics are integrated into the alpha.16 preview. Final versioned packaging, local tests and hosted native read-only verification, UI screenshot and existing maintenance gates are in progress.
 
 Alpha.16 versioned local build completed with 706 explicit PASS lines, installer version 0.1.0-alpha.16 and a portable executable entry matching the build artifact SHA-256. All 17 bilingual UI pages and 12 read-only reports passed again, including the two native diagnostics. Hosted release and screenshot verification are next.
+
+Alpha.15 repeated hosted regression passed 20 consecutive suites with 651 explicit PASS lines each (13,020 total), no skipped fixture cases, and the normal-user cleanup lab under the fixture-only outbound deny rule. [CI](https://github.com/nezq001/WindowsSetupManager/actions/runs/51468868041).
+
+Alpha.16 published successfully after [CI 51469194520](https://github.com/nezq001/WindowsSetupManager/actions/runs/51469194520). Native hosted diagnostics returned two physical disks, each with an associated reliability counter object, and a completed SCM event scan. Both release assets matched SHA-256. The actual hosted UI screenshot with synthetic provider fixtures was inspected and added to documentation. [Release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.16).
+
+## Alpha.17 in development
+
+The cleanup engine and UI are gaining explicit category selection, cancellable alternate-volume discovery, cancellable read-only archive verification and cancellable transaction lock waiting. The service view will add a bounded graph of existing dependency observations. A strengthened native VHD lab now introduces a different volume at the original drive letter containing an exact byte copy of the synthetic archive, verifies rejection, then remounts the recorded original volume for restoration. All new native mutation tests remain guarded hosted-only.

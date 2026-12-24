@@ -90,25 +90,39 @@ function Dismount-CleanupFixtureVolume($Fixture) {
     if ((Get-DiskImage -ImagePath $Fixture.ImagePath -ErrorAction Stop).Attached) { throw 'Fixture image remains attached' }
 }
 
-function Mount-CleanupFixtureVolumeAtNewLetter($Fixture) {
-    Mount-FixtureImageForUser $Fixture.ImagePath $Fixture.AccountSid
+function Get-CleanupFixturePartition($Fixture) {
     $disk = Get-FixtureDisk $Fixture.ImagePath $Fixture.OriginalDiskNumbers
     $partitions = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter })
-    if ($partitions.Count -ne 1) { throw 'Reattached fixture volume is unavailable' }
+    if ($partitions.Count -ne 1) { throw 'Attached fixture volume is unavailable' }
     $partition = $partitions[0]
     $volume = $partition | Get-Volume -ErrorAction Stop
     if ($volume.UniqueId -ne $Fixture.VolumeUniqueId -or $volume.FileSystemLabel -ne $Fixture.Label -or $volume.FileSystem -ne 'NTFS') {
-        throw 'Reattached fixture volume identity changed'
+        throw 'Attached fixture volume identity changed'
     }
+    return $partition
+}
+
+function Set-CleanupFixtureLetter($Fixture, [string]$NewLetter) {
+    if ($NewLetter -cnotmatch '^[A-Z]$') { throw 'An exact drive letter is required' }
+    $partition = Get-CleanupFixturePartition $Fixture
+    if ([string]$partition.DriveLetter -ne $NewLetter) {
+        if (Get-Volume -DriveLetter $NewLetter -ErrorAction SilentlyContinue) { throw 'Requested fixture drive letter is occupied' }
+        if (Get-PSDrive -Name $NewLetter -ErrorAction SilentlyContinue) { throw 'Requested fixture drive letter is occupied' }
+        Set-Partition -InputObject $partition -NewDriveLetter $NewLetter -ErrorAction Stop
+    }
+    $current = Get-CleanupFixturePartition $Fixture
+    if ([string]$current.DriveLetter -ne $NewLetter) { throw 'Fixture volume letter reassignment failed' }
+    return ($NewLetter + ':\')
+}
+
+function Mount-CleanupFixtureVolumeAtNewLetter($Fixture) {
+    Mount-FixtureImageForUser $Fixture.ImagePath $Fixture.AccountSid
+    $null = Get-CleanupFixturePartition $Fixture
     $oldLetter = $Fixture.Root.Substring(0,1)
     $occupied = @(Get-Volume | Where-Object DriveLetter | ForEach-Object { [string]$_.DriveLetter })
     $occupied += @(Get-PSDrive -PSProvider FileSystem | ForEach-Object Name)
     $newLetter = @('Z','Y','X','W','V','U','T','S','R','Q','P','O','N','M','L','K','J','I','H','G') |
         Where-Object { $_ -notin $occupied -and $_ -ne $oldLetter } | Select-Object -First 1
     if (!$newLetter) { throw 'No unused fixture drive letter is available' }
-    Set-Partition -InputObject $partition -NewDriveLetter $newLetter -ErrorAction Stop
-    $current = Get-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber
-    $volume = $current | Get-Volume -ErrorAction Stop
-    if ([string]$current.DriveLetter -ne $newLetter -or $volume.UniqueId -ne $Fixture.VolumeUniqueId) { throw 'Fixture volume letter reassignment failed' }
-    return ($newLetter + ':\')
+    return (Set-CleanupFixtureLetter $Fixture $newLetter)
 }
