@@ -11,9 +11,9 @@ $runner = Join-Path $root 'build\ScheduledStartupTaskLab.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Native scheduled task fixture runner compilation failed' }
 
 $id = [Guid]::NewGuid().ToString('N')
-$name = 'Winquora CI startup task ' + $id
+$name = 'Winluma CI startup task ' + $id
 $path = '\' + $name
-$marker = 'WinquoraFixtureArgument' + $id
+$marker = 'WinlumaFixtureArgument' + $id
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 try { $sid = $identity.User.Value } finally { $identity.Dispose() }
 $command = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
@@ -23,7 +23,7 @@ $escapedCommand = [Security.SecurityElement]::Escape($command)
 # command is supplied only to satisfy the Exec definition and is never launched.
 $xml = @"
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Winquora disposable CI fixture $id</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Winluma disposable CI fixture $id</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>$sid</UserId></LogonTrigger></Triggers>
   <Principals><Principal id="FixtureUser"><UserId>$sid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings><Enabled>false</Enabled><Hidden>true</Hidden><AllowStartOnDemand>false</AllowStartOnDemand><StartWhenAvailable>false</StartWhenAvailable></Settings>
@@ -55,7 +55,7 @@ try {
     $exec = $definition.SelectSingleNode('/t:Task/t:Actions/t:Exec/t:Command',$ns)
     $argsNode = $definition.SelectSingleNode('/t:Task/t:Actions/t:Exec/t:Arguments',$ns)
     if ($before.Path -cne $path -or $before.Enabled -or $beforeState -ne 1 -or
-        $null -eq $description -or $description.InnerText -cne "Winquora disposable CI fixture $id" -or
+        $null -eq $description -or $description.InnerText -cne "Winluma disposable CI fixture $id" -or
         $null -eq $exec -or $exec.InnerText -cne $command -or
         $null -eq $argsNode -or $argsNode.InnerText -cne "/d /c rem $marker" -or
         $before.GetInstances(0).Count -ne 0) { throw 'Unexpected fixture identity before inventory' }

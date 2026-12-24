@@ -14,7 +14,7 @@ $timeArgs=@()
 if ($TimestampUrl) {
     if (([uri]$TimestampUrl).Scheme -ne 'https') {throw 'HTTPS timestamp URL required.'}
     $timeArgs=@('/tr',$TimestampUrl,'/td','SHA256')
-} elseif ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $certs[0].Subject -ne 'CN=Winquora CI Publisher') {
+} elseif ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $certs[0].Subject -ne 'CN=Winluma CI Publisher') {
     throw 'Timestamp required for production signing.'
 }
 foreach ($file in $Files) {

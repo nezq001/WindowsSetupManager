@@ -20,8 +20,8 @@ namespace Wsm
             RenderStartupTaskPanel();
             var info=new StackPanel();
             info.Children.Add(Txt(T("Записи текущего пользователя (Run)","Current user registrations (Run)"),17,Fg,true));
-            info.Children.Add(Txt(T("Выберите конкретную запись. Winquora сохранит её команду и тип перед отключением. Действие влияет на следующий вход в Windows. Оценка влияния на скорость загрузки и состояние переключателя Windows здесь недоступны.",
-                "Select an individual registration. Winquora saves its command and type before disabling it. The change affects the next Windows sign-in. Startup impact and Windows' startup toggle state are unavailable here."),13,Muted,false));
+            info.Children.Add(Txt(T("Выберите конкретную запись. Winluma сохранит её команду и тип перед отключением. Действие влияет на следующий вход в Windows. Оценка влияния на скорость загрузки и состояние переключателя Windows здесь недоступны.",
+                "Select an individual registration. Winluma saves its command and type before disabling it. The change affects the next Windows sign-in. Startup impact and Windows' startup toggle state are unavailable here."),13,Muted,false));
             body.Children.Add(Surface(info));
             try{
                 var entries=StartupManager.List();
@@ -30,7 +30,7 @@ namespace Wsm
                     var entry=e;var panel=new StackPanel();
                     panel.Children.Add(Txt(String.IsNullOrEmpty(entry.Name)?T("Значение по умолчанию","Default value"):entry.Name,16,Fg,true));
                     string status=entry.State=="Registered"?T("Зарегистрировано","Registered"):
-                        entry.State=="Disabled"?T("Отключено в Winquora","Disabled in Winquora"):
+                        entry.State=="Disabled"?T("Отключено в Winluma","Disabled in Winluma"):
                         entry.State=="AlreadyRegistered"?T("Исходная регистрация существует","Original registration present"):
                         entry.State=="Conflict"?T("Конфликт с изменённой записью","Conflicting registration"):
                         T("Недоступный для изменения тип","Unsupported registry type");

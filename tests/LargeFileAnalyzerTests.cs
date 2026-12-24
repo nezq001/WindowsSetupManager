@@ -64,7 +64,7 @@ internal static class LargeFileAnalyzerTests
 
     internal static void Run()
     {
-        string fixture = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "winquora-large-file-test-" + Guid.NewGuid().ToString("N"));
+        string fixture = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "winluma-large-file-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fixture);
         try
         {

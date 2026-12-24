@@ -41,8 +41,8 @@ namespace Wsm
         internal static string HostRequirement(bool en)
         {
             return en
-                ? "Install this version of Windows Setup Manager for all users to enable driver changes. The portable app can inspect the Driver Store and verify the active INF."
-                : "Для изменения драйверов установите эту версию Windows Setup Manager для всех пользователей. В переносимой версии доступны поиск пакетов и проверка активного INF.";
+                ? "Install this version of Winluma for all users to enable driver changes. The portable app can inspect the Driver Store and verify the active INF."
+                : "Для изменения драйверов установите эту версию Winluma для всех пользователей. В переносимой версии доступны поиск пакетов и проверка активного INF.";
         }
 
         internal static bool ValidCommand(string command, string identity)
@@ -89,7 +89,7 @@ namespace Wsm
                 ? (en?"Original packages are backed up. Queue paused for Windows restart. Review the journal and rescan after reboot.":"Исходные пакеты сохранены. Очередь остановлена для перезагрузки. После неё проверьте журнал и повторите поиск.")
                 : (en?"Original packages backed up and all selected operations verified. Per-device rollback is available in the journal.":"Исходные пакеты сохранены, все выбранные операции проверены. Откат каждого устройства доступен в журнале.");
             string result = code == 3010
-                ? (en ? "Windows requests a restart. Restart when ready, then reopen WSM." : "Windows запрашивает перезагрузку. Перезагрузите компьютер в удобное время и снова откройте WSM.")
+                ? (en ? "Windows requests a restart. Restart when ready, then reopen Winluma." : "Windows запрашивает перезагрузку. Перезагрузите компьютер в удобное время и снова откройте Winluma.")
                 : (en ? "Windows completed the driver operation." : "Windows завершила операцию с драйвером.");
             return result + Environment.NewLine + (en
                 ? "Check the driver transaction report for the observed INF on this device."
@@ -107,7 +107,7 @@ namespace Wsm
 
         private static void AddDriverJournal(Report report)
         {
-            report.Group(T(report.En,"Проверка активного INF по журналу WSM","Active INF verification against WSM history"),
+            report.Group(T(report.En,"Проверка активного INF по журналу Winluma","Active INF verification against Winluma history"),
                 () => new[] { DriverJournal.Report(report.En) });
         }
 

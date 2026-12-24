@@ -21,8 +21,8 @@ namespace Wsm
         {
             var card = new StackPanel();
             card.Children.Add(Txt(T("Точки восстановления Windows", "Windows restore points"), 18, Fg, true));
-            card.Children.Add(Txt(T("Точка восстановления предназначена для системных изменений Windows. Журналы Winquora и резервные копии файлов остаются необходимыми.",
-                "Restore points cover Windows system changes. Winquora journals and file backups remain relevant."), 13, Muted, false));
+            card.Children.Add(Txt(T("Точка восстановления предназначена для системных изменений Windows. Журналы Winluma и резервные копии файлов остаются необходимыми.",
+                "Restore points cover Windows system changes. Winluma journals and file backups remain relevant."), 13, Muted, false));
             var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
             card.Children.Add(actions);
             var refresh = Btn(T("Обновить точки восстановления", "Refresh restore points"), StartRestorePointRead, false);

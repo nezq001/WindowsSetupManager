@@ -43,7 +43,7 @@ public partial class Shell : Window {
         new Page("privacy","Конфиденциальность","Privacy","\uE72E",1),
         new Page("repair","Обслуживание","Repair","\uE90F",2),
         new Page("recovery","Восстановление","Recovery","\uE777",2),
-        new Page("settings","Параметры Winquora","Preferences","\uE713",2)
+        new Page("settings","Параметры Winluma","Preferences","\uE713",2)
     };
     private string current="home";
     private bool en,light,busy;

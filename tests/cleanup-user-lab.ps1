@@ -6,7 +6,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $id = [Guid]::NewGuid().ToString('N')
 $name = 'wsmci' + $id.Substring(0,12)
-$folder = Join-Path $env:RUNNER_TEMP ('winquora-cleanup-lab-' + $id)
+$folder = Join-Path $env:RUNNER_TEMP ('winluma-cleanup-lab-' + $id)
 New-Item -ItemType Directory -Path $folder | Out-Null
 $app = Join-Path $folder 'WindowsSetupManager.exe'
 Copy-Item -LiteralPath (Join-Path $root 'build\WindowsSetupManager.exe') -Destination $app
@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Public cleanup fixture runner compilation fail
 if ($LASTEXITCODE -ne 0) { throw 'Elevated cleanup permission gate test failed' }
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { throw 'Fixture account already exists' }
 $password = ConvertTo-SecureString ('aA9!' + [Guid]::NewGuid().ToString('N') + '!') -AsPlainText -Force
-$account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winquora standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)
+$account = New-LocalUser -Name $name -Password $password -Description 'Disposable Winluma standard-user CI fixture' -AccountExpires (Get-Date).AddHours(2)
 $ruleName = 'Winquora-Cleanup-Fixture-Block-' + $id
 $createdRule = $false
 $volumeFixture = $null
@@ -77,7 +77,7 @@ try {
     try { $markerFile.Write($markerBytes,0,$markerBytes.Length); $markerFile.Flush($true) } finally { $markerFile.Dispose() }
     if ($BlockNetwork) {
         if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) { throw 'Unexpected existing fixture firewall rule' }
-        New-NetFirewallRule -Name $ruleName -DisplayName 'Disposable Winquora cleanup fixture outbound block' `
+        New-NetFirewallRule -Name $ruleName -DisplayName 'Disposable Winluma cleanup fixture outbound block' `
             -Program $runner -Direction Outbound -Action Block -Enabled True -Profile Any | Out-Null
         $createdRule = $true
         $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $ruleName

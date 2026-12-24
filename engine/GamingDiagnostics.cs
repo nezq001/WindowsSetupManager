@@ -323,7 +323,7 @@ namespace Wsm
                     T(en,"Предел производительности (счётчик Windows): ","Performance limit (Windows counter): ")+Value(x["PercentPerformanceLimit"])+" % • Flags: "+Value(x["PerformanceLimitFlags"]));
             r.Group(T(en,"GPU • наиболее загруженные экземпляры движков","GPU • busiest engine counter instances")+" • "+time+" • Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine",()=>GpuCounters(en,cancellation));
             r.Group(T(en,"Режимы графики и ограничения измерений","Graphics modes and measurement scope"),()=>new[]{
-                T(en,"Hardware-accelerated GPU Scheduling (HAGS): недоступно через поддерживаемый интерфейс чтения WSM.","Hardware-accelerated GPU Scheduling (HAGS): unavailable through WSM's supported read APIs."),
+                T(en,"Hardware-accelerated GPU Scheduling (HAGS): недоступно через поддерживаемый интерфейс чтения Winluma.","Hardware-accelerated GPU Scheduling (HAGS): unavailable through Winluma's supported read APIs."),
                 T(en,"VRR конкретного монитора: недоступно. DRR — отдельный режим Windows.","Per-monitor VRR: unavailable. DRR is a separate Windows mode."),
                 T(en,"Параметры HAGS / VRR: ms-settings:display-advancedgraphics-default. HDR и частота: ms-settings:display.","HAGS / VRR settings: ms-settings:display-advancedgraphics-default. HDR and refresh rate: ms-settings:display."),
                 T(en,"Причина ограничений CPU (включая температурный троттлинг) и FPS игры по одной выборке недоступны.","CPU limit cause (including thermal throttling) and game FPS are unavailable from a single sample.")});

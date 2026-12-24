@@ -10,18 +10,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Audit Winluma pages and branding
+        run: python tests/brand-audit.py
       - name: Compile, run isolated tests, package
         run: ./build.ps1 -Test -Package
       - name: Verify read-only Windows diagnostics
         run: ./tests/engine-smoke.ps1
       - name: Verify app navigation and selection without applying changes
         env:
-          WINQUORA_CAPTURE_RECOVERY: ${{ runner.temp }}\winquora-recovery-overview.png
-          WINQUORA_CAPTURE_STORAGE: ${{ runner.temp }}\winquora-storage-health.png
-          WINQUORA_CAPTURE_RESTOREPOINT: ${{ runner.temp }}\winquora-system-restore.png
-          WINQUORA_CAPTURE_STARTUP_FOLDER: ${{ runner.temp }}\winquora-startup-folder.png
-          WINQUORA_CAPTURE_INTEGRITY: ${{ runner.temp }}\winquora-integrity.png
-          WINQUORA_CAPTURE_CLEANUP_PREVIEW: ${{ runner.temp }}\winquora-cleanup-preview.png
+          WINLUMA_CAPTURE_RECOVERY: ${{ runner.temp }}\winluma-recovery-overview.png
+          WINLUMA_CAPTURE_STORAGE: ${{ runner.temp }}\winluma-storage-health.png
+          WINLUMA_CAPTURE_RESTOREPOINT: ${{ runner.temp }}\winluma-system-restore.png
+          WINLUMA_CAPTURE_STARTUP_FOLDER: ${{ runner.temp }}\winluma-startup-folder.png
+          WINLUMA_CAPTURE_INTEGRITY: ${{ runner.temp }}\winluma-integrity.png
+          WINLUMA_CAPTURE_CLEANUP_PREVIEW: ${{ runner.temp }}\winluma-cleanup-preview.png
         run: ./tests/ui-smoke.ps1
       - name: Verify startup mode and rollback on disposable service fixture
         shell: powershell
@@ -55,38 +57,38 @@ jobs:
         run: ./tests/installer-vm.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: WindowsSetupManager-preview-x64
+          name: Winluma-preview-x64
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-recovery-ui
-          path: ${{ runner.temp }}\winquora-recovery-overview.png
+          name: Winluma-recovery-ui
+          path: ${{ runner.temp }}\winluma-recovery-overview.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-storage-health-ui
-          path: ${{ runner.temp }}\winquora-storage-health.png
+          name: Winluma-storage-health-ui
+          path: ${{ runner.temp }}\winluma-storage-health.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-system-restore-ui
-          path: ${{ runner.temp }}\winquora-system-restore.png
+          name: Winluma-system-restore-ui
+          path: ${{ runner.temp }}\winluma-system-restore.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-startup-folder-ui
-          path: ${{ runner.temp }}\winquora-startup-folder.png
+          name: Winluma-startup-folder-ui
+          path: ${{ runner.temp }}\winluma-startup-folder.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-integrity-ui
-          path: ${{ runner.temp }}\winquora-integrity.png
+          name: Winluma-integrity-ui
+          path: ${{ runner.temp }}\winluma-integrity.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Winquora-cleanup-preview-ui
-          path: ${{ runner.temp }}\winquora-cleanup-preview.png
+          name: Winluma-cleanup-preview-ui
+          path: ${{ runner.temp }}\winluma-cleanup-preview.png
           if-no-files-found: error
   client-restore:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish alpha]')))
@@ -131,7 +133,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: WindowsSetupManager-preview-x64
+          name: Winluma-preview-x64
           path: dist
       - name: Publish verified preview artifacts
         shell: pwsh
@@ -139,17 +141,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = (Get-Item dist/WindowsSetupManager-Setup-x64.exe).VersionInfo.ProductVersion.Trim()
+          $version = (Get-Item dist/Winluma-Setup-x64.exe).VersionInfo.ProductVersion.Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {throw 'Only alpha builds can use the unsigned preview pipeline'}
           $checksumLines = @(Get-Content dist/SHA256SUMS.txt)
           if ($checksumLines.Count -ne 2) {throw 'Both release asset checksums are required'}
           $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
           foreach ($line in $checksumLines) {
-            if ($line -cnotmatch '^([0-9a-f]{64})  (WindowsSetupManager-(?:Setup-x64\.exe|Portable-x64\.zip))$') {throw 'Malformed checksum file'}
+            if ($line -cnotmatch '^([0-9a-f]{64})  (Winluma-(?:Setup-x64\.exe|Portable-x64\.zip))$') {throw 'Malformed checksum file'}
             $expectedHash = $Matches[1]
             $assetName = $Matches[2]
             if (!$seen.Add($assetName)) {throw 'Duplicate release asset checksum'}
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path dist $assetName)).Hash.ToLowerInvariant() -cne $expectedHash) {throw 'Release asset hash mismatch'}
           }
-          gh release create "v$version" dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "Winquora Preview $version" --notes-file CHANGELOG.md
+          gh release create "v$version" dist/Winluma-Setup-x64.exe dist/Winluma-Portable-x64.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --title "Winluma Preview $version" --notes-file CHANGELOG.md
           if ($LASTEXITCODE -ne 0) {throw 'GitHub prerelease creation failed'}

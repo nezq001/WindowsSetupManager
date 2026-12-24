@@ -54,7 +54,7 @@ public partial class Shell {
         row.Children.Add(Btn(T("Включая beta и RC","Include beta and RC"),()=>SetUpdateSetting("Beta",1),beta));
         panel.Children.Add(row);
         row=new WrapPanel();
-        var check=Btn(T("Проверить обновления Winquora","Check for Winquora updates"),()=>CheckRelease(false),true);
+        var check=Btn(T("Проверить обновления Winluma","Check for Winluma updates"),()=>CheckRelease(false),true);
         check.IsEnabled=!checkingRelease;
         row.Children.Add(check);
         if(HasUpdater && File.Exists(Path.Combine(InstallRoot,"Updates","transaction.txt")))
@@ -78,10 +78,10 @@ public partial class Shell {
                 releaseStatus=null;
                 return;
             }
-            releaseStatus=target==null?result:"Winquora "+target;
+            releaseStatus=target==null?result:"Winluma "+target;
             SetUpdateSetting(beta?"LastBeta":"LastStable",DateTime.UtcNow.Ticks);
             if(target!=null || !automatic) {
-                ReportDialog(T("Обновления Winquora","Winquora updates"),result);
+                ReportDialog(T("Обновления Winluma","Winluma updates"),result);
                 if(target!=null && HasUpdater && !closed) StartUpdater(target);
             }
         } catch(Exception e) {
@@ -99,8 +99,8 @@ public partial class Shell {
             }
             if(target!=null) ReleaseEngine.RequireVersion(target);
             string prompt=target==null?T("Восстановить предыдущую версию из проверенной копии?","Restore the previous version from the verified backup?"):
-                T("Скачать, проверить и установить Winquora ","Download, verify and install Winquora ")+target+"?";
-            if(!Confirm("Winquora",prompt+T("\nПрограмма закроется. Потребуются права администратора.","\nThe app will close. Administrator privileges are required."))) return;
+                T("Скачать, проверить и установить Winluma ","Download, verify and install Winluma ")+target+"?";
+            if(!Confirm("Winluma",prompt+T("\nПрограмма закроется. Потребуются права администратора.","\nThe app will close. Administrator privileges are required."))) return;
             string command=(target==null?"restore -":"update "+target)+" "+Process.GetCurrentProcess().Id;
             using(var child=Process.Start(new ProcessStartInfo(UpdateProgram,command){UseShellExecute=true,Verb="runas",WorkingDirectory=InstallRoot})) {
                 if(child!=null) Close();

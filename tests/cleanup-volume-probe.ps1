@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'Hosted runner temp directory unavailable' }
 . (Join-Path $PSScriptRoot 'cleanup-volume-fixture.ps1')
 $id = [Guid]::NewGuid().ToString('N')
-$folder = Join-Path $env:RUNNER_TEMP ('winquora-volume-probe-' + $id)
+$folder = Join-Path $env:RUNNER_TEMP ('winluma-volume-probe-' + $id)
 New-Item -ItemType Directory -Path $folder | Out-Null
 $fixture = $null
 try {

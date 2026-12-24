@@ -1,0 +1,46 @@
+name: Published Winquora 1.1.0 on native Windows 11 x64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, upgrade]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify published downloads and launch the native client
+        env:
+          MODE: ${{ matrix.mode }}
+          WINLUMA_TEST_SOURCE: 'true'
+        run: |
+          set -euo pipefail
+          release=https://github.com/nezq001/WindowsSetupManager/releases/download
+          mkdir -p "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          for asset in WindowsSetupManager-Setup-x64.exe WindowsSetupManager-Portable-x64.zip SHA256SUMS.txt; do
+            curl -fsSL --proto '=https' --retry 3 "$release/v1.1.0/$asset" -o "$asset"
+          done
+          echo '6030d884c6e8da92522cfd1c49468ed724496c1ba52be1169d4d48d0ca3c85ac  SHA256SUMS.txt' | sha256sum -c -
+          echo 'c0b8c9e4e4b7bf31e4858e2d8aaac3fdcfafc464ab1e1ab951c6b4b4183e538d  WindowsSetupManager-Setup-x64.exe' | sha256sum -c -
+          echo '9448d1545d476b0e188394037f3f29daae7fecbf4cad19b90bc8001909f40003  WindowsSetupManager-Portable-x64.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          cd "$GITHUB_WORKSPACE"
+          if [[ "$MODE" == upgrade ]]; then
+            curl -fsSL --proto '=https' --retry 3 "$release/v1.0.0/WindowsSetupManager-Setup-x64.exe" -o tests/driver-vm/previous.exe
+            echo '389fe014957d5908b458704dea38c7e0d32fb1bd8317677854378226c9b4fe4f  tests/driver-vm/previous.exe' | sha256sum -c -
+          fi
+          bash tests/driver-vm/run.sh prepare
+          bash tests/driver-vm/run.sh accept
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: published-${{ matrix.mode }}
+          path: ${{ runner.temp }}/winluma-driver-vm-evidence/
+          retention-days: 14

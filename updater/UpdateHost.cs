@@ -14,7 +14,7 @@ namespace Wsm
 {
     internal static class UpdateHost
     {
-        internal const string Setup="WindowsSetupManager-Setup-x64.exe";
+        internal const string Setup="Winluma-Setup-x64.exe";
         internal const string Manifest="release-manifest.p7m";
         internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Windows Setup Manager");
         internal static readonly string Cache=Path.Combine(Root,"Updates");
@@ -42,7 +42,7 @@ namespace Wsm
             string json=new UTF8Encoding(false,true).GetString(cms.ContentInfo.Content);
             string prefix="{\"schema\":1,\"version\":\""+version+"\",\"architecture\":\"x64\",\"assets\":[{\"name\":\""+Setup+"\",\"size\":";
             var match=Regex.Match(json,@"\A"+Regex.Escape(prefix)+
-                @"([1-9][0-9]{0,8}),""sha256"":""([a-f0-9]{64})""\},\{""name"":""WindowsSetupManager-Portable-x64\.zip"",""size"":[1-9][0-9]{0,8},""sha256"":""[a-f0-9]{64}""\}\]\}\z");
+                @"([1-9][0-9]{0,8}),""sha256"":""([a-f0-9]{64})""\},\{""name"":""Winluma-Portable-x64\.zip"",""size"":[1-9][0-9]{0,8},""sha256"":""[a-f0-9]{64}""\}\]\}\z");
             if(!match.Success) throw new InvalidDataException("Unexpected release version, architecture or manifest format.");
             size=Int64.Parse(match.Groups[1].Value);
             if(size>268435456) throw new InvalidDataException("Installer too large.");
@@ -67,17 +67,23 @@ namespace Wsm
         private static byte[] Download(string version,string name,long limit)
         {
             var uri=new Uri("https://github.com/nezq001/WindowsSetupManager/releases/download/v"+version+"/"+name);
+            string suffix="/releases/download/v"+version+"/"+name;
             for(int hop=0;hop<4;hop++) {
+                // A renamed repository may redirect once before the asset CDN.
+                if(uri.Host=="github.com" &&
+                    uri.AbsolutePath!="/nezq001/WindowsSetupManager"+suffix &&
+                    uri.AbsolutePath!="/nezq001/Winluma"+suffix)
+                    throw new InvalidDataException("Unexpected release repository.");
                 if(uri.Scheme!="https" || !uri.IsDefaultPort || uri.UserInfo!="" ||
                     (uri.Host!="github.com" && uri.Host!="release-assets.githubusercontent.com" && uri.Host!="objects.githubusercontent.com"))
                     throw new InvalidDataException("Unexpected download host.");
                 var request=(HttpWebRequest)WebRequest.Create(uri);
-                request.UserAgent="Winquora/"+ReleaseEngine.Version;
+                request.UserAgent="Winluma/"+ReleaseEngine.Version;
                 request.AllowAutoRedirect=false;
                 request.Timeout=30000;
                 request.ReadWriteTimeout=30000;
                 using(var response=(HttpWebResponse)request.GetResponse()) {
-                    if((int)response.StatusCode==302 || (int)response.StatusCode==307) {
+                    if((int)response.StatusCode==301 || (int)response.StatusCode==302 || (int)response.StatusCode==307 || (int)response.StatusCode==308) {
                         uri=new Uri(uri,response.Headers["Location"]);
                         continue;
                     }
@@ -183,7 +189,7 @@ namespace Wsm
                 try {
                     using(File.Open(file,FileMode.Open,FileAccess.Write,FileShare.None)) {}
                 } catch(IOException) {
-                    throw new IOException("Close all Winquora windows and driver operations before retrying.");
+                    throw new IOException("Close all Winluma windows and driver operations before retrying.");
                 }
             }
         }
@@ -228,7 +234,7 @@ namespace Wsm
         private static void WithProgress(bool restore,Action work)
         {
             using(var window=new Form {
-                Text="Winquora",Width=510,Height=132,StartPosition=FormStartPosition.CenterScreen,
+                Text="Winluma",Width=510,Height=132,StartPosition=FormStartPosition.CenterScreen,
                 ControlBox=false,FormBorderStyle=FormBorderStyle.FixedDialog
             }) {
                 window.Controls.Add(new Label {
@@ -258,7 +264,7 @@ namespace Wsm
             try {
                 string version=ReleaseEngine.Version;
                 if(args.Length==1 && args[0]=="restore") {
-                    if(MessageBox.Show("Вернуть предыдущую версию? / Restore previous version?","Winquora",
+                    if(MessageBox.Show("Вернуть предыдущую версию? / Restore previous version?","Winluma",
                         MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return 0;
                     args=new[]{"restore","-","0"};
                 }
@@ -271,7 +277,7 @@ namespace Wsm
                 if(!restore) ReleaseEngine.RequireVersion(args[1]);
                 try {
                     if(parent!=0) using(var process=Process.GetProcessById(parent))
-                        if(!process.WaitForExit(30000)) throw new IOException("Close Winquora and try again.");
+                        if(!process.WaitForExit(30000)) throw new IOException("Close Winluma and try again.");
                 } catch(ArgumentException) { /* Parent already exited. */ }
                 ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
                 Regular(Root);
@@ -285,11 +291,11 @@ namespace Wsm
                         else Apply(version,args[1],Download);
                     });
                 }
-                MessageBox.Show("Winquora "+FileVersionInfo.GetVersionInfo(App).ProductVersion+
-                    "\nГотово. Откройте программу снова. / Complete. Reopen the application.","Winquora");
+                MessageBox.Show("Winluma "+FileVersionInfo.GetVersionInfo(App).ProductVersion+
+                    "\nГотово. Откройте программу снова. / Complete. Reopen the application.","Winluma");
                 return 0;
             } catch(Exception error) {
-                MessageBox.Show(error.Message,"Winquora",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                MessageBox.Show(error.Message,"Winluma",MessageBoxButtons.OK,MessageBoxIcon.Error);
                 return 1;
             }
         }

@@ -10,7 +10,7 @@ namespace Wsm
 {
     internal static class BrandDesign
     {
-        internal const string Product="Winquora",ShortName="Winquora",Slogan="Your PC. Your Rules.";
+        internal const string Product="Winluma",ShortName="Winluma",Slogan="Make Windows yours.";
         internal const string DarkBackground="#15171C",LightBackground="#F3F5F8";
         internal const string DarkRail="#101217",LightRail="#E8EDF3";
         internal const string DarkCard="#1D2027",LightCard="#FFFFFF";
@@ -36,8 +36,10 @@ namespace Wsm
 
         internal static FrameworkElement Mark(Brush ink,double size)
         {
-            var mark=new Path{Data=Geometry.Parse("M 7,11 L 14,28 L 22,16 L 30,28 L 37,11 M 35,28 L 41,34"),Stroke=ink,StrokeThickness=3.6,StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,Stretch=Stretch.Uniform};
-            return new Viewbox{Width=size,Height=size,Child=mark};
+            var grid=new Grid{Width=64,Height=64};
+            grid.Children.Add(new Path{Data=Geometry.Parse("M 11,22 L 20,45 Q 22,50 24.5,45 L 32,29 L 39.5,45 Q 42,50 44,45 L 53,16"),Stroke=ink,StrokeThickness=7,StrokeLineJoin=PenLineJoin.Round,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,Stretch=Stretch.None});
+            grid.Children.Add(new Path{Data=Geometry.Parse("M 32,6 Q 33,14 41,15 Q 33,16 32,24 Q 31,16 23,15 Q 31,14 32,6 Z"),Fill=ink,Stretch=Stretch.None});
+            return new Viewbox{Width=size,Height=size,Child=grid};
         }
 
         internal static void Enter(UIElement element)

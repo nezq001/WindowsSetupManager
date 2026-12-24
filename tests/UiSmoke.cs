@@ -283,6 +283,13 @@ namespace Wsm.Tests
         private static void OptimizationSelection(bool english)
         {
             Call("Go","profiles");Pump();var panel=Field<StackPanel>("body");
+            if(new Version(ReleaseEngine.Version.Split('-')[0])>=new Version(1,2,0)) {
+                var profileName=Descendants<TextBox>(panel).Single(box=>System.Windows.Automation.AutomationProperties.GetName(box)==(english?"Profile name":"Название профиля"));
+                Assert(profileName.MinWidth>=220,"Profile name field is too narrow.");
+                profileName.Text="New profile draft";
+                Call("Go","profiles");Pump();panel=Field<StackPanel>("body");
+                Assert(Descendants<TextBox>(panel).Any(box=>box.Text=="New profile draft"),"Profile draft lost on redraw.");
+            }
             Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Open profile":"Открыть профиль"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(Field<HashSet<string>>("chosen").SetEquals(new[]{"extensions","hidden"}),"Saved profile did not restore its checked settings.");
@@ -339,21 +346,21 @@ namespace Wsm.Tests
 
         private static void CleanupSelection(bool english)
         {
-            var first=CleanupFixture("winquora-ui-fixture-a.tmp","Temp",4096);
-            var second=CleanupFixture("winquora-ui-fixture-b.tmp","Temp",8192);
-            var third=CleanupFixture("winquora-ui-fixture-c.cache","Shader",16384);
-            var fourth=CleanupFixture("winquora-ui-fixture-d.db","Thumbnail",32768);
+            var first=CleanupFixture("winluma-ui-fixture-a.tmp","Temp",4096);
+            var second=CleanupFixture("winluma-ui-fixture-b.tmp","Temp",8192);
+            var third=CleanupFixture("winluma-ui-fixture-c.cache","Shader",16384);
+            var fourth=CleanupFixture("winluma-ui-fixture-d.db","Thumbnail",32768);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
                 new object[]{new[]{first,second,third,fourth}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,61440L,null);
             typeof(StorageCleanupPreview).GetProperty("FreeBytes").SetValue(preview,1073741824L,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-ui-fixture-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-ui-fixture-backup"),null);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
             Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
             Func<Button> review=()=>Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…"));
             Assert(!review().IsEnabled&&selected.Count==0,"Cleanup must begin with no selected files.");
-            var boxes=Descendants<CheckBox>(panel).Where(c=>System.Windows.Automation.AutomationProperties.GetName(c).Contains("winquora-ui-fixture-")).ToArray();
+            var boxes=Descendants<CheckBox>(panel).Where(c=>System.Windows.Automation.AutomationProperties.GetName(c).Contains("winluma-ui-fixture-")).ToArray();
             Assert(boxes.Length==4&&boxes.All(b=>b.IsChecked==false),"Missing explicit cleanup choices.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Explorer thumbnail cache":"Кэш эскизов Проводника")),"Thumbnail cleanup category missing.");
             boxes.Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==first.Path).IsChecked=true;
@@ -469,7 +476,7 @@ namespace Wsm.Tests
                 "Interrupted cleanup restoration offers only finalization and the finalized missing original offers no file mutation.");
             var verifyButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")).ToArray();
             Assert(verifyButtons.Length==2&&verifyButtons.All(b=>b.IsEnabled)&&verifyButtons.All(b=>
-                System.Windows.Automation.AutomationProperties.GetName(b).Contains("winquora-ui-fixture-")),
+                System.Windows.Automation.AutomationProperties.GetName(b).Contains("winluma-ui-fixture-")),
                 "Read-only backup verification should be accessible for retained available records regardless of elevation, excluding released or unavailable records.");
             Assert(Descendants<TextBlock>(historyPanel).Any(t=>t.Text.StartsWith(english?"Archive volume unavailable: ":"Том архива недоступен: ")&&
                 t.Text.Contains(volumeId.ToString("D"))),"Disconnected journal volume identity is missing.");
@@ -498,7 +505,7 @@ namespace Wsm.Tests
             Assert(save.IsEnabled,"Recovery journal overview did not finish.");
             foreach(RecoveryModule module in Enum.GetValues(typeof(RecoveryModule)))
                 Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==RecoveryOverview.ModuleLabel(module,english)),"Missing recovery overview source: "+module);
-            if(english)CaptureHostedView("WINQUORA_CAPTURE_RECOVERY","recovery overview");
+            if(english)CaptureHostedView("WINLUMA_CAPTURE_RECOVERY","recovery overview");
             CleanupHistoryCancellation(english);
         }
 
@@ -533,11 +540,11 @@ namespace Wsm.Tests
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");
             var keys=new[]{"Temp","Shader","Thumbnail"};
             Assert(categories.SetEquals(keys),"Cleanup scan categories must default to all existing categories.");
-            var file=CleanupFixture("winquora-category-fixture.tmp","Temp",4096);
+            var file=CleanupFixture("winluma-category-fixture.tmp","Temp",4096);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
                 new object[]{new[]{file}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,file.SizeBytes,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-category-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-category-backup"),null);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             selected.Add(file);
             Call("Go","storage");Pump();
@@ -622,10 +629,10 @@ namespace Wsm.Tests
         {
             var categories=Field<HashSet<string>>("cleanupScanCategories");
             Assert(categories.SetEquals(new[]{"Temp","Shader","Thumbnail"}),"Crash dump cleanup must be opt-in.");
-            var original=CleanupFixture("winquora-opt-in-fixture.tmp","Temp",4096);
+            var original=CleanupFixture("winluma-opt-in-fixture.tmp","Temp",4096);
             var before=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{original}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(before,4096L,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(before,Path.Combine(Path.GetTempPath(),"winquora-opt-in-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(before,Path.Combine(Path.GetTempPath(),"winluma-opt-in-backup"),null);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,before);
             var chosen=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");chosen.Clear();chosen.Add(original);
             Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
@@ -636,7 +643,7 @@ namespace Wsm.Tests
             option().IsChecked=true;Pump();
             Assert(categories.Contains("CrashDump")&&Field<StorageCleanupPreview>("cleanupPreview")==null&&chosen.Count==0&&
                 Field<CancellationTokenSource>("cleanupScan")==null,"Opting into crash dumps retained a stale preview or launched scanning.");
-            var dump=CleanupFixture("winquora-opt-in-fixture.dmp","CrashDump",8192);
+            var dump=CleanupFixture("winluma-opt-in-fixture.dmp","CrashDump",8192);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
                 new object[]{new[]{dump},new[]{"Temp","Shader","Thumbnail","CrashDump"},14},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,8192L,null);
@@ -773,13 +780,13 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(disabled.BackupPath))&&
                 Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Current user registrations (Run)":"Записи текущего пользователя (Run)")),
                 "Startup Folder backup path or existing Run inventory missing.");
-            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_STARTUP_FOLDER"))){
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINLUMA_CAPTURE_STARTUP_FOLDER"))){
                 var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Current-user Startup folder");
                 var viewport=Field<ScrollViewer>("scroll");
                 window.UpdateLayout();
                 viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
                 Pump();
-                CaptureHostedView("WINQUORA_CAPTURE_STARTUP_FOLDER","Startup folder fixture");
+                CaptureHostedView("WINLUMA_CAPTURE_STARTUP_FOLDER","Startup folder fixture");
                 viewport.ScrollToTop();
             }
             var pending=new TaskCompletionSource<StartupFolderSnapshot>();var source=new CancellationTokenSource();
@@ -800,9 +807,9 @@ namespace Wsm.Tests
 
         private static void CleanupCandidateFiltering(bool english)
         {
-            var a=CleanupFixture("winquora-filter-alpha.tmp","Temp",4096);
-            var b=CleanupFixture("winquora-filter-beta.tmp","Temp",8192);
-            var c=CleanupFixture("winquora-filter-gamma.tmp","Temp",16384);
+            var a=CleanupFixture("winluma-filter-alpha.tmp","Temp",4096);
+            var b=CleanupFixture("winluma-filter-beta.tmp","Temp",8192);
+            var c=CleanupFixture("winluma-filter-gamma.tmp","Temp",16384);
             typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(a,DateTime.UtcNow.AddDays(-20),null);
             typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(b,DateTime.UtcNow.AddDays(-40),null);
             typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(c,DateTime.UtcNow.AddDays(-30),null);
@@ -811,12 +818,12 @@ namespace Wsm.Tests
             typeof(StorageCleanupPreview).GetProperty("FreeBytes").SetValue(preview,2L*1024*1024*1024,null);
             typeof(StorageCleanupPreview).GetProperty("ExaminedCount").SetValue(preview,14,null);
             typeof(StorageCleanupPreview).GetProperty("SkippedCount").SetValue(preview,11,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-filter-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-filter-backup"),null);
             typeof(Shell).GetField("cleanupScannedAt",Private).SetValue(window,DateTime.Now);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
             Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
-            Func<CheckBox[]> files=()=>Descendants<CheckBox>(panel).Where(x=>System.Windows.Automation.AutomationProperties.GetName(x).Contains("winquora-filter-")).ToArray();
+            Func<CheckBox[]> files=()=>Descendants<CheckBox>(panel).Where(x=>System.Windows.Automation.AutomationProperties.GetName(x).Contains("winluma-filter-")).ToArray();
             Func<string,CheckBox> file=path=>files().Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==path);
             var query=Descendants<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Search file name or path":"Поиск по имени или пути"));
             var sort=Descendants<ComboBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Sort files":"Сортировка файлов"));
@@ -850,14 +857,14 @@ namespace Wsm.Tests
             Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{a.Path,b.Path,c.Path}),
                 "Path sort did not preserve candidate identities.");
             sort.SelectedItem=sort.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,"Size"));Pump();
-            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_CLEANUP_PREVIEW"))){
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINLUMA_CAPTURE_CLEANUP_PREVIEW"))){
                 file(b.Path).IsChecked=true;
                 var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="File list filter");
                 var viewport=Field<ScrollViewer>("scroll");
                 window.UpdateLayout();
                 viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-235));
                 Pump();
-                CaptureHostedView("WINQUORA_CAPTURE_CLEANUP_PREVIEW","cleanup preview fixture");
+                CaptureHostedView("WINLUMA_CAPTURE_CLEANUP_PREVIEW","cleanup preview fixture");
                 viewport.ScrollToTop();
             }
             selected.Clear();
@@ -866,10 +873,10 @@ namespace Wsm.Tests
 
         private static void CleanupScanBreakdown(bool english)
         {
-            var candidate=CleanupFixture("winquora-breakdown-fixture.tmp","Temp",4096);
+            var candidate=CleanupFixture("winluma-breakdown-fixture.tmp","Temp",4096);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{candidate}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,4096L,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-breakdown-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-breakdown-backup"),null);
             var measured=HealthFixture<StorageCleanupCategorySummary>(new Dictionary<string,object>{
                 {"Category","Temp"},{"WasScanned",true},{"ExaminedCount",12},{"CandidateCount",1},{"CandidateBytes",4096L},
                 {"ExcludedCount",2},{"TooNewCount",3},{"UnsupportedCount",1},{"IneligibleSizeCount",1},{"VerificationFailureCount",1},
@@ -900,12 +907,12 @@ namespace Wsm.Tests
         private static void CleanupMinimumAgeSelection(bool english)
         {
             Assert(Field<int>("cleanupMinimumAgeDays")==14,"The default cleanup minimum age must remain 14 days.");
-            var file=CleanupFixture("winquora-age-fixture.tmp","Temp",4096);
+            var file=CleanupFixture("winluma-age-fixture.tmp","Temp",4096);
             typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(file,DateTime.UtcNow.AddDays(-45),null);
             var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{file}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,file.SizeBytes,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-age-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-age-backup"),null);
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
             selected.Add(file);
             Call("Go","storage");Pump();
@@ -1016,13 +1023,13 @@ namespace Wsm.Tests
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Single(b=>Equals(b.Content,create)).IsEnabled&&
                 Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("Fixture restore point")&&t.Text.Contains("42")),"Complete eligible restore point inventory omitted exact records or creation gate.");
-            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_RESTOREPOINT"))){
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINLUMA_CAPTURE_RESTOREPOINT"))){
                 var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Windows restore points");
                 var viewport=Field<ScrollViewer>("scroll");
                 window.UpdateLayout();
                 viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
                 Pump();
-                CaptureHostedView("WINQUORA_CAPTURE_RESTOREPOINT","System Restore point fixture");
+                CaptureHostedView("WINLUMA_CAPTURE_RESTOREPOINT","System Restore point fixture");
                 viewport.ScrollToTop();
             }
             typeof(RestorePointInventory).GetProperty("Status").SetValue(inventory,RestorePointInventoryStatus.Partial,null);
@@ -1059,10 +1066,10 @@ namespace Wsm.Tests
             var interruptedReport=(string)typeof(Shell).GetMethod("FormatCleanupResult",Private).Invoke(window,new object[]{interrupted});
             Assert(interruptedReport.Contains(english?"further removal stopped":"дальнейшее удаление остановлено"),
                 "Cleanup result does not identify the final exclusion-revision stop.");
-            var file=CleanupFixture("winquora-exclusion-fixture.tmp","Temp",4096);
+            var file=CleanupFixture("winluma-exclusion-fixture.tmp","Temp",4096);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{file}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,4096L,null);
-            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-exclusion-backup"),null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winluma-exclusion-backup"),null);
             var active=new StorageCleanupExclusion();
             foreach(var value in new Dictionary<string,object>{{"Path",file.Path+".protected"},{"RecordPath",file.Path+".json"},{"State","Active"},{"CanRemove",true}})
                 typeof(StorageCleanupExclusion).GetProperty(value.Key).SetValue(active,value.Value,null);
@@ -1115,7 +1122,7 @@ namespace Wsm.Tests
 
         private static void CleanupBackupVerification(bool english)
         {
-            var original=CleanupFixture("winquora-verify-fixture.tmp","Temp",8192);
+            var original=CleanupFixture("winluma-verify-fixture.tmp","Temp",8192);
             var volumeId=new Guid("2c9145ad-835b-4b38-ac0a-3d862c928eb8");
             DateTime stamp=new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc);
             var selected=new StorageCleanupHistoryItem{State="Restored",Path=original.Path,BackupPath=@"Q:\Winquora-Cleanup-fixture\backup.gz",
@@ -1273,10 +1280,10 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(view).Any(t=>t.Text.Contains(full)&&
                 t.Text.Contains(english?"Repairable corruption reported":"Обнаружено устранимое повреждение")),
                 "Full component scan result did not identify observed repairable state.");
-            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_INTEGRITY")))
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINLUMA_CAPTURE_INTEGRITY")))
             {
                 view.BringIntoView();Pump();
-                CaptureHostedView("WINQUORA_CAPTURE_INTEGRITY","Windows integrity fixture");
+                CaptureHostedView("WINLUMA_CAPTURE_INTEGRITY","Windows integrity fixture");
             }
             var source=new CancellationTokenSource();
             var progress=HealthFixture<ComponentHealthProgress>(new Dictionary<string,object>{{"Current",3u},{"Total",8u}});
@@ -1357,13 +1364,13 @@ namespace Wsm.Tests
                 hasText(english?"Total read errors: 0":"Ошибки чтения всего: 0")&&
                 hasText(english?"Uncorrected read errors: Unavailable":"Неисправленные ошибки чтения: Недоступно"),
                 "Reliability counters do not preserve reported values or distinguish missing values from zero.");
-            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_STORAGE"))){
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINLUMA_CAPTURE_STORAGE"))){
                 var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Physical disk health");
                 var viewport=Field<ScrollViewer>("scroll");
                 window.UpdateLayout();
                 viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
                 Pump();
-                CaptureHostedView("WINQUORA_CAPTURE_STORAGE","physical-disk health fixture");
+                CaptureHostedView("WINLUMA_CAPTURE_STORAGE","physical-disk health fixture");
                 viewport.ScrollToTop();
             }
             var toggle=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Hide disk details":"Скрыть данные дисков"));
@@ -1417,7 +1424,7 @@ namespace Wsm.Tests
             var search=Descendants<TextBox>(panel).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Search services":"Поиск служб"));
             var manageableFilter=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Manageable":"Дополнительные"));
             var allFilter=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"All services":"Все службы"));
-            search.Text="winquora-ui-nonexisting-service-placeholder";Pump();
+            search.Text="winluma-ui-nonexisting-service-placeholder";Pump();
             Assert(list.Items.Count==0,"Service search did not filter the inventory.");
             search.Text="EventLog";Pump();
             var eventLog=list.Items.OfType<ListBoxItem>().Single(i=>((ServiceEntry)i.Tag).Name=="EventLog");

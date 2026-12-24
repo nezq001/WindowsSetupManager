@@ -78,7 +78,7 @@ namespace Wsm
     public static class SystemRestorePoints
     {
         internal const int MaxPoints=1024;
-        internal const string DescriptionPrefix="Winquora restore point ";
+        internal const string DescriptionPrefix="Winluma restore point ";
         private static int creationActive;
 
         internal static bool ValidDescription(string description)

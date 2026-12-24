@@ -33,7 +33,7 @@ namespace Wsm
             try
             {
                 if (Thread.VolatileRead(ref exitUnconfirmed) != 0)
-                    throw new InvalidOperationException("A previous System File Checker process did not confirm exit. Verify its state before restarting Winquora.");
+                    throw new InvalidOperationException("A previous System File Checker process did not confirm exit. Verify its state before restarting Winluma.");
                 var start = StartInfo(executable());
                 if (cancellation.IsCancellationRequested) return FileSystemCheck.CancelledBeforeStart();
                 var result = capture(start, cancellation, timeout);

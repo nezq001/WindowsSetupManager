@@ -41,7 +41,7 @@ internal static class SystemRestorePointsTests
         var inventory=Inventory(Point(1,"Existing"));
         var plan=SystemRestorePoints.Prepare(inventory);
         var other=SystemRestorePoints.Prepare(inventory);
-        Check(plan.Description.StartsWith("Winquora restore point ")&&plan.Description.Length<64&&plan.Description!=other.Description,
+        Check(plan.Description.StartsWith("Winluma restore point ")&&plan.Description.Length<64&&plan.Description!=other.Description,
             "fixed unique preview name");
         var backend=new Backend{Reader=count=>count==1?inventory:Inventory(inventory.Points[0],Point(2,plan.Description)),Creator=desc=>0};
         var result=SystemRestorePoints.CreateCore(backend,plan,CancellationToken.None);

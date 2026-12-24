@@ -11,12 +11,12 @@ foreach ($w in @("PresentationFramework","PresentationCore","WindowsBase","UIAut
 $options = @("/nologo","/platform:x64","/langversion:5","/optimize+","/utf8output","/codepage:65001") + @($refs | ForEach-Object {"/reference:$_"})
 $logic = @(Get-ChildItem core/*.cs, engine/*.cs | ForEach-Object FullName)
 $window = @(Get-ChildItem ui/*.cs | ForEach-Object FullName)
-& $compiler @options /target:winexe /win32manifest:packaging/app.manifest /win32icon:branding/Winquora.ico /out:build/WindowsSetupManager.exe @logic @window
+& $compiler @options /target:winexe /win32manifest:packaging/app.manifest /win32icon:branding/Winluma.ico /out:build/WindowsSetupManager.exe @logic @window
 if ($LASTEXITCODE -ne 0) {throw "Application compilation failed"}
 
 $broker = @(Get-ChildItem broker/*.cs | ForEach-Object FullName)
 $shared = @("core\AssemblyInfo.cs", "engine\DriverTicket.cs", "engine\DriverBatch.cs", "engine\DriverMixedBatch.cs", "engine\DriverNative.cs", "engine\DriverJournal.cs", "engine\InfModels.cs", "engine\VendorSignature.cs", "engine\Cabinet.cs") | ForEach-Object {Join-Path $PSScriptRoot $_}
-& $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /out:build/Wsm.DriverHost.exe @shared @broker
+& $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /win32icon:branding/Winluma.ico /out:build/Wsm.DriverHost.exe @shared @broker
 if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 & (Join-Path $PSScriptRoot "packaging\get-extractor.ps1")
 if ($Test) {
@@ -49,7 +49,7 @@ if ($Sign) {
     $pins='namespace Wsm { internal static class UpdatePins { internal const string Publisher="' + $PublisherPin.ToLowerInvariant() + '", Manifest="' + $ManifestPin.ToLowerInvariant() + '"; } }'
     Set-Content build/UpdatePins.cs -Value $pins -Encoding ASCII
     $helper="build/Wsm.Update-$version.exe"
-    & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest "/out:$helper" @shared core\ReleaseEngine.cs updater\UpdateHost.cs build\UpdatePins.cs
+    & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest /win32icon:branding/Winluma.ico "/out:$helper" @shared core\ReleaseEngine.cs updater\UpdateHost.cs build\UpdatePins.cs
     if ($LASTEXITCODE) {throw 'Updater compilation failed'}
     & ./packaging/authenticode.ps1 -Files @('build/WindowsSetupManager.exe','build/Wsm.DriverHost.exe',$helper) -Pin $PublisherPin -TimestampUrl $TimestampUrl
 }
@@ -65,10 +65,14 @@ if ($Package) {
     & $iscc /Qp @defines packaging/setup.iss
     if ($LASTEXITCODE -ne 0) {throw "Installer compilation failed"}
     if ($Sign) {
-        & ./packaging/authenticode.ps1 -Files 'dist/WindowsSetupManager-Setup-x64.exe' -Pin $PublisherPin -TimestampUrl $TimestampUrl
+        & ./packaging/authenticode.ps1 -Files 'dist/Winluma-Setup-x64.exe' -Pin $PublisherPin -TimestampUrl $TimestampUrl
     }
-    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, README.en.md, branding, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
-    $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/WindowsSetupManager-Setup-x64.exe, dist/WindowsSetupManager-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
+    $brandDir=Join-Path $PSScriptRoot 'build\branding'
+    New-Item -ItemType Directory -Force -Path $brandDir | Out-Null
+    Copy-Item -LiteralPath branding/Winluma.png,branding/Winluma.ico -Destination $brandDir -Force
+    if(@(Get-ChildItem -LiteralPath $brandDir -Force).Count -ne 2){throw 'Unexpected Portable brand assets.'}
+    Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, README.en.md, build/branding, LICENSE -DestinationPath dist/Winluma-Portable-x64.zip
+    $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/Winluma-Setup-x64.exe, dist/Winluma-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
     $sums | Set-Content -Encoding ASCII dist/SHA256SUMS.txt
     if ($Sign) {
         $release=@{Directory='dist'; Version=$version; ManifestPin=$ManifestPin; PublisherPin=$PublisherPin}

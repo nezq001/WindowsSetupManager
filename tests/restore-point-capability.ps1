@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $os = Get-CimInstance -ClassName Win32_OperatingSystem
 if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000) { throw 'Windows 11 client required' }
 $before = @(Get-CimInstance -Namespace root/default -ClassName SystemRestore)
-$name = 'Winquora CI restore capability ' + [Guid]::NewGuid().ToString('N')
+$name = 'Winluma CI restore capability ' + [Guid]::NewGuid().ToString('N')
 if ($before | Where-Object Description -ceq $name) { throw 'Unexpected fixture name collision' }
 # Enable protection solely on this fresh disposable client to test the provider.
 $drive = $env:SystemDrive + '\'

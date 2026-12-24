@@ -25,7 +25,7 @@ $sourceDevices = @()
 $installedDevices = @()
 $restoredDevices = @()
 foreach ($index in 1,2) {
-    $instance = "ROOT\WINQUORA_FIXTURE\$index"
+    $instance = "ROOT\WINLUMA_FIXTURE\$index"
     $identity = [pscustomobject]@{
         Inf="oem$index.inf"; Hash='1'*64; Section='Before'; Version='1.0'; Provider='Fixture'
         ClassGuid='4d36e96e-e325-11ce-bfc1-08002be10318'; ProblemCode=0
@@ -94,7 +94,7 @@ Require-Rejection { Assert-LabTransition $baseline $installed $restored $rows $t
 Write-Output 'PASS synthetic driver-lab evidence: two boots, batch identity, exact INF identity and rollback aliases.'
 
 & {
-    $fixtureInstance = 'ROOT\WINQUORA_FIXTURE\1'
+    $fixtureInstance = 'ROOT\WINLUMA_FIXTURE\1'
     $fixtureInf = 'OEM42.inf'
     function Get-PnpDevice {
         param([switch]$PresentOnly,[string]$InstanceId)
@@ -109,7 +109,7 @@ Write-Output 'PASS synthetic driver-lab evidence: two boots, batch identity, exa
     }
     function Get-CimInstance {
         param([string]$ClassName,[string]$Filter)
-        if ($Filter -cne "DeviceID='ROOT\\WINQUORA_FIXTURE\\1'") { throw 'Incorrect WQL literal.' }
+        if ($Filter -cne "DeviceID='ROOT\\WINLUMA_FIXTURE\\1'") { throw 'Incorrect WQL literal.' }
         [pscustomobject]@{DeviceID=$fixtureInstance; Present=$true; ConfigManagerErrorCode=0}
     }
     function Get-FileHash {

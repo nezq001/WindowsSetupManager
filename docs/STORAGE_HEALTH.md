@@ -1,7 +1,5 @@
 # Physical disk health
 
-[Example using isolated fixture data](screenshots/storage-health-light.png).
-
 The **Physical disk health** card on the Storage page runs an explicit read-only check using Windows storage management providers. It shows the reported friendly name, capacity, bus and media type, health and operational status for each returned physical disk. The result includes its observation time and identifies unavailable, limited, partial or canceled reads. Refresh starts a fresh observation, and cancellation is cooperative across provider calls.
 
 Reliability counters are attached to a physical disk only through the documented `MSFT_PhysicalDiskToStorageReliabilityCounter` association and a matching provider device identifier. A missing, ambiguous or inconsistent association leaves the counters unavailable. Provider identifiers are used locally during validation and excluded from diagnostic output.
@@ -39,7 +37,7 @@ The engine uses the fixed read-only `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` query
 
 ## NTFS dirty flag
 
-Choose **Filesystem dirty flag** for a ready local NTFS volume to read the Windows dirty-bit observation. Winquora obtains a read-only filesystem-volume handle and calls `FSCTL_IS_VOLUME_DIRTY`. It accepts exactly the returned DWORD, reports the dirty bit and raw hexadecimal flags, and verifies the mounted-volume identity before and after the native call. Access denied, unsupported and cancelled queries are shown separately from a reported clear flag. The query does not mark, lock, dismount or repair the volume. A complete filesystem integrity check is available separately.
+Choose **Filesystem dirty flag** for a ready local NTFS volume to read the Windows dirty-bit observation. Winluma obtains a read-only filesystem-volume handle and calls `FSCTL_IS_VOLUME_DIRTY`. It accepts exactly the returned DWORD, reports the dirty bit and raw hexadecimal flags, and verifies the mounted-volume identity before and after the native call. Access denied, unsupported and cancelled queries are shown separately from a reported clear flag. The query does not mark, lock, dismount or repair the volume. A complete filesystem integrity check is available separately.
 
 - [FSCTL_IS_VOLUME_DIRTY](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/fsctl-is-volume-dirty)
 

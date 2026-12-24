@@ -24,9 +24,9 @@ internal static class CleanupUpgradeLab
         string root=Environment.GetFolderPath(Environment.SpecialFolder.Startup,Environment.SpecialFolderOption.Create);
         Require(!String.IsNullOrEmpty(root)&&Path.GetFullPath(root).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase),
             "Isolated Startup folder required.");
-        string first=Path.Combine(root,"winquora-upgrade-first-"+suffix+".url"),
-            second=Path.Combine(root,"winquora-upgrade-second-"+suffix+".url"),
-            sibling=Path.Combine(root,"winquora-upgrade-sibling-"+suffix+".lnk");
+        string first=Path.Combine(root,"winluma-upgrade-first-"+suffix+".url"),
+            second=Path.Combine(root,"winluma-upgrade-second-"+suffix+".url"),
+            sibling=Path.Combine(root,"winluma-upgrade-sibling-"+suffix+".lnk");
         byte[] bytes=Encoding.UTF8.GetBytes("[InternetShortcut]\r\nURL=about:blank\r\n");
         var created=new DateTime(2021,1,2,3,4,5,DateTimeKind.Utc);var modified=created.AddDays(1);
         Func<string,string> acl=path=>File.GetAccessControl(path,AccessControlSections.Access|AccessControlSections.Owner).GetSecurityDescriptorSddlForm(AccessControlSections.Access|AccessControlSections.Owner);
@@ -79,7 +79,7 @@ internal static class CleanupUpgradeLab
                 File.Exists(marker)&&(File.GetAttributes(marker)&FileAttributes.ReparsePoint)==0&&new FileInfo(marker).Length<=256&&
                 File.ReadAllText(marker)==args[1]+"|"+identity.User.Value,"Hosted upgrade launcher evidence required.");
         }
-        string folder=Path.Combine(local,"Temp","winquora-upgrade-"+args[1]);
+        string folder=Path.Combine(local,"Temp","winluma-upgrade-"+args[1]);
         string file=Path.Combine(folder,"legacy.tmp");
         string excludedFile=Path.Combine(folder,"excluded.tmp");
         string tornFile=Path.Combine(folder,"legacy-restored.tmp");
@@ -96,7 +96,7 @@ internal static class CleanupUpgradeLab
         var choice=plan.Candidates.Single(c=>String.Equals(c.Path,file,StringComparison.OrdinalIgnoreCase));
         var item=StorageCleanup.Apply(plan,new[]{choice},CancellationToken.None).Items.Single();
         Require(item.State=="Removed" && File.Exists(item.BackupPath) && !File.Exists(file),"Legacy archive creation failed.");
-        string registryName="Winquora CI legacy startup "+args[1];
+        string registryName="Winluma CI legacy startup "+args[1];
         using(var key=Registry.CurrentUser.CreateSubKey(RunKey)){
             Require(key.GetValue(registryName,null,RegistryValueOptions.DoNotExpandEnvironmentNames)==null,"Legacy registry fixture collision.");
             key.SetValue(registryName,RunCommand,RegistryValueKind.ExpandString);
@@ -165,7 +165,7 @@ internal static class CleanupUpgradeLab
             StorageCleanup.Preview(CancellationToken.None).Candidates.Any(c=>c.Path==file)&&File.ReadAllBytes(file).SequenceEqual(bytes)&&
             StorageCleanup.History().Single(c=>c.ItemId==item.ItemId).State=="Restored","Legacy history or restored file changed during new exclusion management.");
         Console.WriteLine("PASS alpha."+args[2]+" original private backup root supports candidate exclusion creation and removal.");
-        string registryName="Winquora CI legacy startup "+args[1];
+        string registryName="Winluma CI legacy startup "+args[1];
         var run=StartupManager.List().Single(entry=>entry.Name==registryName);
         Require(run.BackupId.HasValue&&run.State=="Disabled"&&run.Kind=="ExpandString"&&run.Command==RunCommand,"Published Run journal could not be reopened exactly.");
         StartupManager.Restore(run,true);
