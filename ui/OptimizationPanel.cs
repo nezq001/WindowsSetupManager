@@ -105,8 +105,9 @@ namespace Wsm
             if(select.Items.Count>0)panel.Children.Add(select);
             else panel.Children.Add(Txt(T("Сохраните выбранные настройки под своим названием.","Save selected settings under your own name."),13,Muted,false));
             Func<SavedProfile> selection=()=>select.SelectedItem==null?null:(SavedProfile)((ComboBoxItem)select.SelectedItem).Tag;
-            var name=new TextBox{Text=savedProfileName,MaxLength=64,MinHeight=31,Padding=Pad(8,4),Background=Bg,Foreground=Fg,BorderBrush=Line,Margin=new Thickness(0,3,0,8),MaxWidth=440,HorizontalAlignment=HorizontalAlignment.Left};
+            var name=new TextBox{Text=savedProfileName,MaxLength=64,MinWidth=220,MinHeight=31,Padding=Pad(8,4),Background=Bg,Foreground=Fg,BorderBrush=Line,Margin=new Thickness(0,3,0,8),MaxWidth=440,HorizontalAlignment=HorizontalAlignment.Left};
             AutomationProperties.SetName(name,T("Название профиля","Profile name"));
+            name.TextChanged+=delegate{savedProfileName=name.Text;};
             select.SelectionChanged+=delegate{var item=selection();name.Text=item==null?"":item.Name;};
             panel.Children.Add(Txt(T("Название профиля","Profile name"),12,Muted,false));panel.Children.Add(name);
             var buttons=new WrapPanel();panel.Children.Add(buttons);

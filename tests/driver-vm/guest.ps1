@@ -144,6 +144,10 @@ function Start-NextBoot {
 if ($env:COMPUTERNAME -ine 'WinlumaLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
+    if (Test-Path "$PSScriptRoot\published.ps1") {
+        & "$PSScriptRoot\published.ps1"
+        return
+    }
     if (Test-Path "$PSScriptRoot\update.ps1") {
         function Confirm-UpdateEnvironment { Confirm-LabGuest }
         & "$PSScriptRoot\update.ps1"

@@ -18,7 +18,14 @@ prepare() {
   local windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
   local virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
-  if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then
+  if [[ "${MODE:-}" == clean || "${MODE:-}" == upgrade ]]; then
+    cp "$RUNNER_TEMP/candidate"/WindowsSetupManager-{Setup-x64.exe,Portable-x64.zip} "$work/"
+    cp tests/driver-vm/published.ps1 "$work/media/"
+    if [[ "$MODE" == upgrade ]]; then cp tests/driver-vm/previous.exe "$work/media/"; fi
+    sed -n '1p;4,5p' tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
+    wait "$iso_pid"
+    (cd "$work" && sha256sum -c "$out/media-sha256.txt")
+  elif [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then
     local base='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.1.0'
     fetch "$base/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
     fetch "$base/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
@@ -54,7 +61,7 @@ prepare() {
   mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winluma-Setup.exe"
   mv "$work/WindowsSetupManager-Portable-x64.zip" "$work/media/portable.zip"
   local bundle
-  if [[ "${WINLUMA_UPDATE_VM:-}" != true ]]; then
+  if [[ -f "$work/old.iso" ]]; then
   for bundle in old new; do
     7z e -ssc- -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
     test -s "$work/media/$bundle/netkvm.inf"
@@ -177,6 +184,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
+if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then

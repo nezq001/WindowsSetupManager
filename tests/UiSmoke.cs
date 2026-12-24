@@ -283,6 +283,11 @@ namespace Wsm.Tests
         private static void OptimizationSelection(bool english)
         {
             Call("Go","profiles");Pump();var panel=Field<StackPanel>("body");
+            var profileName=Descendants<TextBox>(panel).Single(box=>System.Windows.Automation.AutomationProperties.GetName(box)==(english?"Profile name":"Название профиля"));
+            Assert(profileName.MinWidth>=220,"Profile name field is too narrow.");
+            profileName.Text="New profile draft";
+            Call("Render");Pump();panel=Field<StackPanel>("body");
+            Assert(Descendants<TextBox>(panel).Any(box=>box.Text=="New profile draft"),"Profile draft lost on redraw.");
             Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Open profile":"Открыть профиль"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(Field<HashSet<string>>("chosen").SetEquals(new[]{"extensions","hidden"}),"Saved profile did not restore its checked settings.");
