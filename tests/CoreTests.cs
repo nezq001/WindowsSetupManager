@@ -80,6 +80,14 @@ internal static class CoreTests
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("01.2.3","0.1.0"),"malformed tag");
             Reject<InvalidDataException>(()=>ReleaseEngine.CompareStable("1.2.3-beta","0.1.0"),"prerelease on stable channel");
             const string stable=@"{""draft"":false,""prerelease"":false,""tag_name"":""v2.0.0""}";
+            var requestTime=new DateTimeOffset(nowUtc);
+            string resetAt=requestTime.AddMinutes(15).ToUnixTimeSeconds().ToString();
+            Check(ReleaseEngine.AccessError(true,"0",resetAt,requestTime).Contains("local time") &&
+                  ReleaseEngine.AccessError(false,"0",resetAt,requestTime).Contains("местному времени"),"show local GitHub quota reset");
+            Check(ReleaseEngine.AccessError(true,"1",resetAt,requestTime).Contains("declined") &&
+                  ReleaseEngine.AccessError(true,"0","bad",requestTime).Contains("declined") &&
+                  ReleaseEngine.AccessError(true,"0","123",requestTime).Contains("declined") &&
+                  ReleaseEngine.AccessError(true,"0",Int64.MaxValue.ToString(),requestTime).Contains("declined"),"avoid misleading quota reset");
             string updateTarget;
             Check(ReleaseEngine.SelectRelease(stable,true,false,out updateTarget).Contains("v2.0.0") &&
                 updateTarget=="2.0.0","stable response offers canonical setup version");

@@ -101,6 +101,19 @@ namespace Wsm
             return version==null?(en?"No newer release found.":"Новых версий не найдено."):
                 "Winluma "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
         }
+        internal static string AccessError(bool en,string remaining,string reset,DateTimeOffset now)
+        {
+            long seconds;
+            if(remaining=="0" && Int64.TryParse(reset,out seconds) &&
+               seconds>now.ToUnixTimeSeconds() && seconds<=now.ToUnixTimeSeconds()+86400) {
+                var local=DateTimeOffset.FromUnixTimeSeconds(seconds).ToLocalTime();
+                string time=local.ToString("g",System.Globalization.CultureInfo.GetCultureInfo(en?"en-US":"ru-RU"));
+                return (en?"GitHub API request limit reached. Try again after ":
+                    "Исчерпан лимит запросов GitHub API. Повторите проверку после ")+time+
+                    (en?" (local time).":" по местному времени.");
+            }
+            return en?"GitHub declined the request. Try again later.":"GitHub отклонил запрос. Повторите проверку позже.";
+        }
         public static string Check(bool en)
         {
             string version;
@@ -128,7 +141,8 @@ namespace Wsm
                     if(r!=null && r.StatusCode==HttpStatusCode.NotFound)
                         throw new IOException(en?"No public release is available.":"Публичный выпуск недоступен.");
                     if(r!=null && (r.StatusCode==HttpStatusCode.Forbidden || (int)r.StatusCode==429))
-                        throw new IOException(en?"GitHub declined the request. Try again later.":"GitHub отклонил запрос. Повторите проверку позже.");
+                        throw new IOException(AccessError(en,r.Headers["X-RateLimit-Remaining"],
+                            r.Headers["X-RateLimit-Reset"],DateTimeOffset.UtcNow));
                 }
                 if(e.Status==WebExceptionStatus.NameResolutionFailure || e.Status==WebExceptionStatus.ConnectFailure ||
                    e.Status==WebExceptionStatus.Timeout || e.Status==WebExceptionStatus.ProxyNameResolutionFailure)
