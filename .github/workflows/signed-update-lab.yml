@@ -1,0 +1,15 @@
+name: Signed update and rollback lab
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Sign two builds and verify update, rejection and recovery
+        shell: powershell
+        run: ./tests/signed-update-lab.ps1

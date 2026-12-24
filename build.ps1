@@ -1,4 +1,5 @@
-param([switch]$Package,[switch]$Test)
+param([switch]$Package,[switch]$Test,[switch]$Sign,[string]$PublisherPin,[string]$ManifestPin,
+      [string]$TimestampUrl='https://timestamp.digicert.com')
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 $fx = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319"
@@ -39,6 +40,19 @@ if ($Test) {
     & $testShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "tests\vendor-archive.ps1") -ApplicationPath (Join-Path $PSScriptRoot "build\WindowsSetupManager.exe")
     if ($LASTEXITCODE -ne 0) {throw "Vendor archive tests failed"}
 }
+if ($Sign) {
+    if (!$Package -or $PublisherPin -notmatch '^[0-9a-f]{64}$' -or $ManifestPin -notmatch '^[0-9a-f]{64}$' -or $PublisherPin -eq $ManifestPin) {
+        throw 'Signing requires -Package and two distinct SHA-256 certificate pins.'
+    }
+    $version=(Get-Item build/WindowsSetupManager.exe).VersionInfo.ProductVersion
+    if ($version -cnotmatch '^\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$') {throw 'Invalid update version'}
+    $pins='namespace Wsm { internal static class UpdatePins { internal const string Publisher="' + $PublisherPin.ToLowerInvariant() + '", Manifest="' + $ManifestPin.ToLowerInvariant() + '"; } }'
+    Set-Content build/UpdatePins.cs -Value $pins -Encoding ASCII
+    $helper="build/Wsm.Update-$version.exe"
+    & $compiler @options /target:winexe /win32manifest:packaging/driver-host.manifest "/out:$helper" @shared core/ReleaseEngine.cs updater/UpdateHost.cs build/UpdatePins.cs
+    if ($LASTEXITCODE) {throw 'Updater compilation failed'}
+    & ./packaging/authenticode.ps1 -Files @('build/WindowsSetupManager.exe','build/Wsm.DriverHost.exe',$helper) -Pin $PublisherPin -TimestampUrl $TimestampUrl
+}
 if ($Package) {
     New-Item -ItemType Directory -Force dist | Out-Null
     $iscc = (Get-Command ISCC.exe -ErrorAction Ignore).Source
@@ -46,9 +60,19 @@ if ($Package) {
         $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object {Test-Path $_} | Select-Object -First 1
     }
     if (!$iscc) {throw "Install Inno Setup 6 to generate Setup"}
-    & $iscc /Qp packaging/setup.iss
+    $defines=@()
+    if ($Sign) { $defines+='/DSignedBuild' }
+    & $iscc /Qp @defines packaging/setup.iss
     if ($LASTEXITCODE -ne 0) {throw "Installer compilation failed"}
+    if ($Sign) {
+        & ./packaging/authenticode.ps1 -Files 'dist/WindowsSetupManager-Setup-x64.exe' -Pin $PublisherPin -TimestampUrl $TimestampUrl
+    }
     Compress-Archive -Force -LiteralPath build/WindowsSetupManager.exe, build/extractor, README.md, README.en.md, branding, LICENSE -DestinationPath dist/WindowsSetupManager-Portable-x64.zip
     $sums = Get-FileHash -Algorithm SHA256 -LiteralPath dist/WindowsSetupManager-Setup-x64.exe, dist/WindowsSetupManager-Portable-x64.zip | ForEach-Object {"$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))"}
     $sums | Set-Content -Encoding ASCII dist/SHA256SUMS.txt
+    if ($Sign) {
+        $release=@{Directory='dist'; Version=$version; ManifestPin=$ManifestPin; PublisherPin=$PublisherPin}
+        & ./packaging/sign-release.ps1 -Mode Sign @release
+        & ./packaging/sign-release.ps1 -Mode Verify @release
+    }
 }

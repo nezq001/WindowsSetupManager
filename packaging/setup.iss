@@ -1,9 +1,9 @@
 [Setup]
 AppId={{C8112879-90C5-432D-B284-4B4614849789}
 AppName=Winquora
-#define WsmVersion "1.0.0"
+#define WsmVersion "1.1.0"
 AppVersion={#WsmVersion}
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoProductTextVersion={#WsmVersion}
 AppVerName=Winquora {#WsmVersion}
 VersionInfoProductName=Winquora
@@ -26,6 +26,9 @@ UninstallDisplayIcon={app}\WindowsSetupManager.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
+#ifdef SignedBuild
+Source: "..\build\Wsm.Update-{#WsmVersion}.exe"; DestDir: "{app}"; Flags: onlyifdoesntexist
+#endif
 Source: "..\build\extractor\*"; DestDir: "{app}\extractor"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\build\Wsm.DriverHost.exe"; DestDir: "{commonpf64}\Windows Setup Manager"; Flags: ignoreversion
 Source: "..\build\WindowsSetupManager.exe"; DestDir: "{app}"; Flags: ignoreversion

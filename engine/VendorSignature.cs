@@ -29,6 +29,13 @@ namespace Wsm
                 vendor=="Intel"?"Intel Corporation":vendor=="Realtek"?"Realtek Semiconductor Corp.":"",StringComparison.OrdinalIgnoreCase) && !String.IsNullOrEmpty(name);
         }
         internal static string Publisher(string file,string vendor){
+            using(var certificate=VerifiedCertificate(file)){
+                string name=certificate.GetNameInfo(X509NameType.SimpleName,false);
+                if(!PublisherAllowed(vendor,name))throw new InvalidDataException("Unexpected publisher: "+name);
+                return certificate.Subject;
+            }
+        }
+        internal static X509Certificate2 VerifiedCertificate(string file){
             var details=new FileDetails{Size=(uint)Marshal.SizeOf(typeof(FileDetails)),Path=file};
             IntPtr memory=Marshal.AllocHGlobal((int)details.Size);
             Marshal.StructureToPtr(details,memory,false);
@@ -36,11 +43,7 @@ namespace Wsm
                 var trust=new TrustData{Size=(uint)Marshal.SizeOf(typeof(TrustData)),Ui=2,Revocation=1,Choice=1,File=memory,Flags=0x80};
                 var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
                 if(WinVerifyTrust(new IntPtr(-1),ref action,ref trust)!=0)throw new InvalidDataException("Windows Authenticode validation failed.");
-                using(var certificate=new X509Certificate2(X509Certificate.CreateFromSignedFile(file))){
-                    string name=certificate.GetNameInfo(X509NameType.SimpleName,false);
-                    if(!PublisherAllowed(vendor,name))throw new InvalidDataException("Unexpected publisher: "+name);
-                    return certificate.Subject;
-                }
+                using(var signed=X509Certificate.CreateFromSignedFile(file))return new X509Certificate2(signed);
             }finally{Marshal.DestroyStructure(memory,typeof(FileDetails));Marshal.FreeHGlobal(memory);}
         }
         [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]

@@ -9,7 +9,27 @@ namespace Wsm
 {
     public static class ReleaseEngine
     {
-        public const string Version="1.0.0";
+        public const string Version="1.1.0";
+        internal static void RequireVersion(string version)
+        {
+            if(version==null || version.Length>64 || !Regex.IsMatch(version,@"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?\z"))
+                throw new InvalidDataException("Invalid update version.");
+        }
+        internal static int CompareVersions(string left,string right)
+        {
+            RequireVersion(left);
+            RequireVersion(right);
+            var a=left.Split('-');
+            var b=right.Split('-');
+            int order=CompareStable(a[0],b[0]);
+            if(order!=0) return order;
+            if(a.Length!=b.Length) return b.Length.CompareTo(a.Length);
+            if(a.Length==1) return 0;
+            var x=a[1].Split('.');
+            var y=b[1].Split('.');
+            order=String.CompareOrdinal(x[0],y[0]);
+            return order!=0?order:CompareStable("0.0."+x[1],"0.0."+y[1]);
+        }
         private static readonly Regex Stable=new Regex(@"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z");
         internal static int CompareStable(string left,string right)
         {
@@ -38,12 +58,17 @@ namespace Wsm
             data.TryGetValue("body",out body);
             string notes=body as string ?? "";
             return (en?"Available stable release: ":"Доступен стабильный выпуск: ")+tag+Environment.NewLine+
-                notes.Substring(0,Math.Min(notes.Length,8000))+Environment.NewLine+
-                (en?"Automatic installation is unavailable until publisher signing is configured.":"Автоустановка недоступна до настройки подписи издателя.");
+                notes.Substring(0,Math.Min(notes.Length,8000));
         }
         public static string Check(bool en)
         {
-            var q=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/nezq001/WindowsSetupManager/releases/latest");
+            string version;
+            return Check(en,false,out version);
+        }
+        internal static string Check(bool en,bool beta,out string version)
+        {
+            version=null;
+            var q=(HttpWebRequest)WebRequest.Create("https://api.github.com/repos/nezq001/WindowsSetupManager/releases"+(beta?"?per_page=20":"/latest"));
             q.UserAgent="Winquora/"+Version;
             q.AllowAutoRedirect=false; q.Timeout=15000; q.ReadWriteTimeout=15000;
             try {
@@ -52,7 +77,30 @@ namespace Wsm
                     using(var r=new StreamReader(response.GetResponseStream())){
                         char[] buf=new char[262145]; int length=r.ReadBlock(buf,0,buf.Length);
                         if(length==buf.Length) throw new InvalidDataException("Release response too large.");
-                        return DescribeRelease(new string(buf,0,length),en);
+                        string json=new string(buf,0,length);
+                        if(!beta) {
+                            string text=DescribeRelease(json,en);
+                            string tag=(string)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json)["tag_name"];
+                            if(tag.StartsWith("v",StringComparison.Ordinal) && Stable.IsMatch(tag) && !tag.Contains("+") &&
+                                CompareVersions(tag.Substring(1),Version)>0) version=tag.Substring(1);
+                            return text;
+                        }
+                        string notes="";
+                        foreach(var item in new JavaScriptSerializer().Deserialize<Dictionary<string,object>[]>(json)) {
+                            if(!Object.Equals(item["draft"],false)) continue;
+                            string tag=item["tag_name"] as string;
+                            if(String.IsNullOrEmpty(tag) || tag[0]!='v') continue;
+                            string candidate=tag.Substring(1);
+                            try { RequireVersion(candidate); } catch(InvalidDataException) { continue; }
+                            if(!Object.Equals(item["prerelease"],candidate.Contains("-")) ||
+                                CompareVersions(candidate,version??Version)<=0) continue;
+                            version=candidate;
+                            object body;
+                            item.TryGetValue("body",out body);
+                            notes=body as string??"";
+                        }
+                        return version==null?(en?"No newer release found.":"Новых версий не найдено."):
+                            "Winquora "+version+Environment.NewLine+notes.Substring(0,Math.Min(8000,notes.Length));
                     }
                 }
             } catch(WebException e){
