@@ -262,3 +262,28 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Complete candidate build and packaging passed 1,032 explicit PASS lines, including 219 cleanup checks, 19 service failure-policy checks and volume TRIM parsing/identity checks. Four local unprivileged symlink cases remain explicit hosted tests. The installer reports alpha.22.
 - All 17 RU/EN UI pages and 12 read-only diagnostic sections passed. The owner's normal-user read-only probe reported three EventLog failure actions and an available non-crash flag. The first ready local volume reported its device TRIM indicator enabled after exact identity verification. No native failure actions, TRIM requests or settings changes were made on the workstation.
 - Public cleanup and SCM/filesystem acceptance harnesses compiled locally. The next native hosted gate exercises exact ordered synthetic recovery policy and truthful native device TRIM observations. No owner mutation paths ran.
+
+### Alpha.21 repeated hosted regression and compatibility
+
+- [Stress 51480412466](https://github.com/nezq001/WindowsSetupManager/actions/runs/51480412466) passed 20 iterations. Downloaded logs each contain 985 explicit PASS lines (19,700 total) and zero skips. The native standard-user session archive integrity and exclusion/volume acceptance passed.
+- [Compatibility matrix 51480417667](https://github.com/nezq001/WindowsSetupManager/actions/runs/51480417667) passed on Windows Server 2022 and 2025, with both checksum artifacts downloaded. The client-only System Restore creation was independently required by the release gate.
+
+### Published alpha.22 and native Windows 11 client acceptance
+
+- [CI 51480616364](https://github.com/nezq001/WindowsSetupManager/actions/runs/51480616364) passed both the primary x64 build and separate Windows 11 client restore-point gate. Native SCM fixture confirmed the exact ordered restart/no-action policy, delay, reset period and independent flag. The hosted volume device reported TRIM enabled after exact identity verification.
+- [Released alpha.22](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.22) downloaded and both SHA-256 entries verified.
+- Setup 6e227861e18fc27c7a1d35fab02ee26e505629dab3dcc0511434b1fd4b5b248a.
+- Portable afd1a218df4606183e9e023e2a79597e4f55b021d202e579d1d1d5a662a265a4.
+- [Windows 11 ARM64 client/native maintenance 51480616466](https://github.com/nezq001/WindowsSetupManager/actions/runs/51480616466) passed the x64 emulation maintenance suite, 17-page UI and diagnostics, actual isolated SCM policy/trigger and rollback, standard-user cleanup/session archive checks, VHD restoration and read-only filesystem check. The client volume also reported its TRIM indicator enabled. This is additional client VM/emulation coverage, with native x64 hardware and driver binding acceptance still separate.
+- [Alpha.22 repeated regression 51481533949](https://github.com/nezq001/WindowsSetupManager/actions/runs/51481533949) and [compatibility 51481538746](https://github.com/nezq001/WindowsSetupManager/actions/runs/51481538746) started from released source.
+
+### Alpha.22 sustained regression and compatibility
+
+- [Stress 51481533949](https://github.com/nezq001/WindowsSetupManager/actions/runs/51481533949) passed 20 iterations. All downloaded logs contain 1,031 explicit PASS lines per iteration (20,620 total), zero skips; guarded normal-user cleanup and replacement-volume acceptance passed.
+- [Windows Server 2022/2025 matrix 51481538746](https://github.com/nezq001/WindowsSetupManager/actions/runs/51481538746) passed both jobs including native service recovery policy, TRIM metadata, startup/cleanup/volume recovery and portable/installer checks as applicable. Both checksum artifacts downloaded.
+
+## 0.1.0-alpha.23 — local candidate verification
+
+- Full versioned build and packaging passed 1,103 explicit PASS lines. Includes 35 Startup Folder isolated checks (actual private native rename/restore, exact ACL and timestamp/identity, in-place junction race and destination conflict), hardened existing Run journals, 21 native extent parser/identity checks, new recovery overview verified-vs-orphan fixtures and all prior suites. Four local symlink privilege skips remain explicit. Setup reports alpha.23, with portable application hash matching the build artifact.
+- All 17 bilingual pages and 12 read-only diagnostic sections passed. UI fixtures cover literal search/sorts and hidden checked candidate counts, filtered-category selection, exact final selection, Startup Folder mutation gating and exact accessible paths, cancellation and existing Run panel preservation. The owner's current-user Startup folder read returned zero entries, available and complete; no folder or journal mutations were executed. The owner's first ready volume returned one disk extent on one disk number, observed through the exact native identity.
+- Actual hosted standard-user fixture sources compile without local execution. The next native acceptance runs Startup Folder disable and conflict-aware restore in separate processes under the disposable profile, in addition to earlier public cleanup/session/volume and SCM tests. All three hash-pinned alpha.11, .15 and .20 cleanup upgrade binaries compile against the expanded Run journal compatibility fixture.

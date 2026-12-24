@@ -84,6 +84,7 @@ public partial class Shell : Window {
             if(storageTrimCancellation!=null)storageTrimCancellation.Cancel();
             if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();
             if(restorePointCancellation!=null)restorePointCancellation.Cancel();
+            if(startupFolderCancellation!=null)startupFolderCancellation.Cancel();
             if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();
             if(cleanupDestinationCancellation!=null)cleanupDestinationCancellation.Cancel();
             if(cleanupExclusionsCancellation!=null)cleanupExclusionsCancellation.Cancel();
@@ -158,6 +159,7 @@ public partial class Shell : Window {
         if(statusText==null||progress==null)return;
         bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
             (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
+            (startupFolderRead!=null&&!startupFolderRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
             (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(cleanupBatchRead!=null&&!cleanupBatchRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
             fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||busy;

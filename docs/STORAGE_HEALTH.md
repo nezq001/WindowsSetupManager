@@ -28,6 +28,15 @@ The report distinguishes a device-reported enabled or disabled value from an una
 - [IOCTL_STORAGE_QUERY_PROPERTY](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-ioctl_storage_query_property)
 - [fsutil behavior](https://learn.microsoft.com/windows-server/administration/windows-commands/fsutil-behavior)
 
+## Volume disk layout
+
+Choose **Disk layout** for a ready local volume to display the current Windows-reported disk extents. The report shows the exact observed mounted-volume identity, disk numbers, 64-bit starting offsets and extent lengths. A volume may span more than one disk. The reported disk numbers describe the current Windows storage layout; relating old events or hardware counters to those numbers requires separate identity evidence.
+
+The engine uses the fixed read-only `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` query on the same exact GUID device handle as the TRIM metadata observation. It validates the native returned array and its maximum of 256 extent records, including offset/length ranges, then rechecks the mounted identity. A driver response requiring additional output space, an invalid descriptor or an unavailable or cancelled query remains visible. Partial extent arrays are not reported as complete.
+
+- [IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_volume_get_volume_disk_extents)
+- [DISK_EXTENT](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-disk_extent)
+
 Microsoft's documented Windows interfaces
 
 - [MSFT_PhysicalDisk](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk)

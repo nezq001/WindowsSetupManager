@@ -54,11 +54,18 @@ class ReadOnlyProbe {
             (restorePoints.CanPrepare&&(!restorePoints.ClientWindows||!restorePoints.Administrator||restorePoints.Status!=RestorePointInventoryStatus.Complete)))return 13;
         Console.WriteLine("system restore inventory: {0} points, status={1}, client={2}, administrator={3}",restorePoints.Points.Length,
             restorePoints.Status,restorePoints.ClientWindows,restorePoints.Administrator);
+        var startupFolder=StartupFolderManager.List(System.Threading.CancellationToken.None);
+        if(startupFolder.Entries==null||(!startupFolder.IsAvailable&&startupFolder.Entries.Any(e=>e.CanDisable||e.CanRestore)))return 17;
+        Console.WriteLine("startup folder: {0} entries, available={1}, limited={2}",startupFolder.Entries.Length,startupFolder.IsAvailable,startupFolder.IsLimited);
         var trimVolume=StorageVolumeInventory.Read(System.Threading.CancellationToken.None).FirstOrDefault(VolumeTrimDiagnostics.Eligible);
         if(trimVolume!=null){
             var trim=VolumeTrimDiagnostics.Read(trimVolume,System.Threading.CancellationToken.None);
             if((trim.Status==VolumeTrimStatus.Reported)!=trim.TrimEnabled.HasValue)return 15;
             Console.WriteLine("device TRIM: status={0}, indicator={1}, native error={2}",trim.Status,trim.TrimEnabled.HasValue?trim.TrimEnabled.Value.ToString():"unavailable",trim.NativeError);
+            var layout=VolumeExtentDiagnostics.Read(trimVolume,System.Threading.CancellationToken.None);
+            if(layout.Extents==null||layout.Extents.Length>256||
+                (layout.Status==VolumeExtentStatus.Reported)!=(layout.Extents.Length>0))return 16;
+            Console.WriteLine("volume disk extents: status={0}, extents={1}, disk numbers={2}",layout.Status,layout.Extents.Length,layout.Extents.Select(e=>e.DiskNumber).Distinct().Count());
         }
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}

@@ -32,6 +32,11 @@ internal static class FileSystemLab
         Check(trim.VolumeId==preview.VolumeId&&(trim.Status==VolumeTrimStatus.Reported||trim.Status==VolumeTrimStatus.Unavailable)&&
             (trim.Status==VolumeTrimStatus.Reported)==trim.TrimEnabled.HasValue,"native read-only TRIM query binds the exact hosted volume and returns truthful availability");
         Console.WriteLine("Native device TRIM status: "+trim.Status+"; indicator: "+(trim.TrimEnabled.HasValue?trim.TrimEnabled.Value.ToString():"unavailable")+"; code: "+trim.NativeError);
+        var layout=VolumeExtentDiagnostics.Read(volume,CancellationToken.None);
+        Check(layout.VolumeId==preview.VolumeId&&(layout.Status==VolumeExtentStatus.Reported||layout.Status==VolumeExtentStatus.Unavailable||
+            layout.Status==VolumeExtentStatus.MoreData)&&(layout.Status==VolumeExtentStatus.Reported)==(layout.Extents.Length>0),
+            "native disk extent observation binds exact hosted volume and reports complete or unavailable layout");
+        Console.WriteLine("Native volume disk extents: "+layout.Status+"; extents: "+layout.Extents.Length+"; disk numbers: "+layout.Extents.Select(e=>e.DiskNumber).Distinct().Count());
         var result=FileSystemCheck.Run(preview,CancellationToken.None);
         Console.WriteLine("Native process outcome: "+result.Outcome+"; raw exit code: "+
             (result.ExitCode.HasValue?result.ExitCode.Value.ToString():"unavailable")+

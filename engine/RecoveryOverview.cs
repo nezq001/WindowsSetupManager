@@ -53,6 +53,7 @@ namespace Wsm
         internal Func<string> ProfileHistory;
         internal Func<DriverJournalRecord[]> Drivers;
         internal Func<StartupEntry[]> Startup;
+        internal Func<CancellationToken,StartupFolderSnapshot> StartupFolder;
         internal Func<CancellationToken,ServiceEntry[]> Services;
         internal Func<StorageCleanupHistoryItem[]> Storage;
     }
@@ -92,7 +93,7 @@ namespace Wsm
         {
             return Read(new RecoveryOverviewProviders{
                 ProfileKeys=ProfileEngine.UndoableKeys,ProfileHistory=()=>ProfileEngine.History(true),
-                Drivers=DriverJournal.Records,Startup=StartupManager.List,Services=ServiceManager.List,
+                Drivers=DriverJournal.Records,Startup=StartupManager.List,StartupFolder=StartupFolderManager.List,Services=ServiceManager.List,
                 Storage=()=>StorageCleanup.History(cancellation)
             },cancellation);
         }
@@ -101,7 +102,7 @@ namespace Wsm
             var sections=new List<RecoveryOverviewSection>();
             sections.Add(ReadProfiles(source,cancellation));
             sections.Add(ReadSection(RecoveryModule.Drivers,()=>Drivers(source.Drivers(),cancellation),cancellation));
-            sections.Add(ReadSection(RecoveryModule.Startup,()=>Startup(source.Startup(),cancellation),cancellation));
+            sections.Add(ReadStartupSources(source,cancellation));
             sections.Add(ReadSection(RecoveryModule.Services,()=>Services(source.Services(cancellation),cancellation),cancellation));
             sections.Add(ReadSection(RecoveryModule.StorageCleanup,()=>Storage(source.Storage(),cancellation),cancellation));
             cancellation.ThrowIfCancellationRequested();
@@ -164,6 +165,34 @@ namespace Wsm
             return new RecoveryOverviewSection{Module=RecoveryModule.Profiles,CheckedUtc=DateTime.UtcNow,Items=items.ToArray(),
                 Issues=issues.ToArray(),Note=SectionNote(RecoveryModule.Profiles)};
         }
+
+        private static RecoveryOverviewSection ReadStartupSources(RecoveryOverviewProviders source,CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var items=new List<RecoveryOverviewItem>();
+            var issues=new List<RecoveryText>();
+            try { items.AddRange(Startup(source.Startup(),cancellation)); }
+            catch(Exception error){
+                cancellation.ThrowIfCancellationRequested();
+                issues.Add(Failure(error,T("Журнал регистраций Run","Run registration journal")));
+            }
+            if(source.StartupFolder!=null){
+                try{
+                    var folder=source.StartupFolder(cancellation);
+                    if(folder==null||folder.Entries==null)throw new InvalidDataException("Startup folder recovery records unavailable.");
+                    items.AddRange(StartupFolder(folder,cancellation));
+                    if(!folder.IsAvailable||folder.IsLimited||folder.Entries.Any(entry=>entry!=null&&entry.State==StartupFolderState.Unavailable&&
+                        !entry.JournalVerified&&!String.IsNullOrEmpty(entry.BackupPath)))
+                        issues.Add(T("Сведения папки автозагрузки недоступны или неполны.","Startup folder recovery observation is unavailable or partial."));
+                }catch(Exception error){
+                    cancellation.ThrowIfCancellationRequested();
+                    issues.Add(Failure(error,T("Журнал папки автозагрузки","Startup folder journal")));
+                }
+            }
+            cancellation.ThrowIfCancellationRequested();
+            return new RecoveryOverviewSection{Module=RecoveryModule.Startup,CheckedUtc=DateTime.UtcNow,Items=items.ToArray(),
+                Issues=issues.ToArray(),Note=SectionNote(RecoveryModule.Startup)};
+        }
         private static RecoveryText Failure(Exception error,RecoveryText source)
         {
             var failure=error.GetBaseException();
@@ -185,8 +214,8 @@ namespace Wsm
                     return T("Откат проверяет устройство и исходный пакет повторно. Изменения требуют установленного защищённого помощника; может потребоваться перезагрузка.",
                         "Driver rollback rechecks the device and original package. Changes require the installed protected helper; a restart may be needed.");
                 case RecoveryModule.Startup:
-                    return T("Отображаются резервные копии регистрации запуска текущего пользователя. Откройте модуль автозагрузки для точной проверки записи.",
-                        "Shows saved startup registrations for the current user. Open Startup for an exact registration review.");
+                    return T("Отображаются журналы регистраций Run и папки автозагрузки текущего пользователя. Откройте модуль автозагрузки для точной проверки записи.",
+                        "Shows current-user Run registration and Startup folder journals. Open Startup to review the exact item.");
                 case RecoveryModule.Services:
                     return T("Резервные копии служб проверяются перед откатом. Для изменений требуются права администратора; службы могут изменять состояние самостоятельно.",
                         "Service backups are rechecked before rollback. Changes require administrator access; services can change state independently.");
@@ -307,6 +336,58 @@ namespace Wsm
                 result.Add(Item(state,true,Id(entry.BackupId.Value.ToString("D")),
                     T(Display(entry.Name,"Регистрация автозагрузки"),Display(entry.Name,"Startup registration")),
                     T("Регистрация автозагрузки","Startup registration"),observation,detail));
+            }
+            return result.ToArray();
+        }
+
+        private static RecoveryOverviewItem[] StartupFolder(StartupFolderSnapshot folder,CancellationToken cancellation)
+        {
+            var result=new List<RecoveryOverviewItem>();
+            var verifiedIds=new HashSet<string>(folder.Entries.Where(entry=>entry!=null&&entry.JournalVerified)
+                .Select(entry=>Id(entry.BackupId)).Where(id=>id!=null),StringComparer.OrdinalIgnoreCase);
+            var orphanIds=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var entry in folder.Entries){
+                cancellation.ThrowIfCancellationRequested();
+                if(entry==null)continue;
+                string id=Id(entry.BackupId);
+                if(id==null)continue;
+                if(!entry.JournalVerified){
+                    // Several orphan marker/holding files may share a GUID-like
+                    // filename. They are evidence, rather than verified records.
+                    if(entry.State==StartupFolderState.Unavailable&&!verifiedIds.Contains(id)&&orphanIds.Add(id))
+                        result.Add(Item(RecoveryStatus.Unavailable,false,id,T("Метаданные папки автозагрузки","Startup folder metadata"),
+                            T("Метаданные папки автозагрузки","Startup folder metadata"),T("Журнал не подтверждён","Journal unverified"),
+                            T("Откройте автозагрузку для проверки недоступных записей.","Open Startup to review unavailable entries.")));
+                    continue;
+                }
+                RecoveryStatus status;
+                RecoveryText observation;
+                switch(entry.State){
+                    case StartupFolderState.Disabled:
+                        status=entry.CanRestore?RecoveryStatus.RollbackReview:RecoveryStatus.Unavailable;
+                        observation=T("Ярлык перемещён в защищённое хранилище","Shortcut held in protected storage");break;
+                    case StartupFolderState.Prepared:
+                        status=RecoveryStatus.Unresolved;
+                        observation=T("Подготовленная запись отключения","Prepared disable record");break;
+                    case StartupFolderState.RestorePending:
+                        status=entry.CanRestore?RecoveryStatus.FinalizeReview:RecoveryStatus.Unresolved;
+                        observation=T("Восстановление требует проверки","Restoration requires review");break;
+                    case StartupFolderState.Restored:
+                        status=RecoveryStatus.Completed;
+                        observation=T("Ярлык восстановлен по журналу","Shortcut restored in journal");break;
+                    case StartupFolderState.Conflict:
+                        status=RecoveryStatus.Conflict;
+                        observation=T("Конфликт исходного или сохранённого ярлыка","Original or held shortcut conflicts");break;
+                    default:
+                        status=RecoveryStatus.Unavailable;
+                        observation=T("Сведения о ярлыке недоступны","Shortcut observation unavailable");break;
+                }
+                var item=Item(status,true,id,T(Display(entry.Name,"Ярлык папки автозагрузки"),Display(entry.Name,"Startup folder shortcut")),
+                    T("Ярлык папки автозагрузки","Startup folder shortcut"),observation,
+                    T("Откройте модуль «Автозагрузка» для проверки точного пути и состояния журнала.","Open Startup to review the exact path and journal state."));
+                item.RecordedUtc=entry.RecordedUtc;
+                item.LocalPaths=LocalPaths(entry.Path,entry.BackupPath);
+                result.Add(item);
             }
             return result.ToArray();
         }

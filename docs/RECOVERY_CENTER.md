@@ -22,7 +22,7 @@ The overview presents recovery availability for review. Profile candidates are b
 
 The **Save recovery status report** button opens a file selection dialog. The user selects a text file location and confirms saving. The default report contains localized observations, per-module status counts, safe transaction identifiers, timestamps and generic recovery guidance. UI-only startup registration names, driver and device display/instance identifiers, storage filenames, raw startup command lines and arguments, service paths and accounts, hashes, raw provider exception messages and raw profile history text are omitted.
 
-The optional **Include recorded local file paths** checkbox is unchecked initially. Selecting it includes drive-qualified recorded cleanup original/archive paths and driver backup paths in the report. UNC paths, alternate stream syntax and control characters are excluded. The overview does not inspect optional path contents for export, and the report is written only to the selected location.
+The optional **Include recorded local file paths** checkbox is unchecked initially. Selecting it includes drive-qualified recorded cleanup original/archive paths, driver backup paths and recorded Startup folder original/quarantine paths in the report. UNC paths, alternate stream syntax and control characters are excluded. The overview does not inspect optional path contents for export, and the report is written only to the selected location.
 
 ## Verification
 

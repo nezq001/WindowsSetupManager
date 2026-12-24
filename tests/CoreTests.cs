@@ -73,6 +73,7 @@ internal static class CoreTests
             GamingDiagnosticsTests.Run();
             DeveloperTests.Run();
             StartupManagerTests.Run();
+            StartupFolderTests.Run();
             OptionalAppTests.Run();
             ServiceManagerTests.Run();
             ServiceRuntimeTests.Run();
@@ -86,6 +87,7 @@ internal static class CoreTests
             StorageHealthTests.Run();
             StorageEventTests.Run();
             VolumeTrimDiagnosticsTests.Run();
+            VolumeExtentDiagnosticsTests.Run();
             LargeFileAnalyzerTests.Run();
             FileSystemCheckTests.Run();
             RecoveryOverviewTests.Run();

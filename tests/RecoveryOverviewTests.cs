@@ -29,6 +29,12 @@ internal static class RecoveryOverviewTests
         return new StartupEntry{Name=OriginalPath+" "+Secret,Command=StartupCommand,Kind="String",
             State=state,Supported=true,BackupId=backedUp?(Guid?)Guid.NewGuid():null};
     }
+    private static StartupFolderEntry FolderShortcut(StartupFolderState state,bool canRestore=true,bool recorded=true)
+    {
+        return new StartupFolderEntry{Name="Owner shortcut "+Secret,Path=OriginalPath,BackupPath=ArchivePath,
+            State=state,CanRestore=canRestore,BackupId=recorded?Guid.NewGuid().ToString("N"):null,JournalVerified=recorded,
+            RecordedUtc=recorded?(DateTime?)new DateTime(2026,1,3,4,5,6,DateTimeKind.Utc):null};
+    }
     private static ServiceSnapshot Configuration(string name,ServiceStartupMode mode)
     {
         return new ServiceSnapshot{Name=name,DisplayName=name,BinaryPath=OriginalPath,Account=Secret,
@@ -123,6 +129,37 @@ internal static class RecoveryOverviewTests
         Check(startups.Items.Length==3&&startups.Items.Count(i=>i.Status==RecoveryStatus.RollbackReview)==1&&
             startups.Items.Count(i=>i.Status==RecoveryStatus.FinalizeReview)==1&&startups.Items.Count(i=>i.Status==RecoveryStatus.Conflict)==1,
             "only backed-up startup registrations enter the recovery overview");
+        var folderDisabled=FolderShortcut(StartupFolderState.Disabled);
+        var folderProviders=Empty();folderProviders.Startup=()=>new[]{startup};
+        folderProviders.StartupFolder=token=>new StartupFolderSnapshot{IsAvailable=true,Entries=new[]{folderDisabled,
+            FolderShortcut(StartupFolderState.Prepared,false),FolderShortcut(StartupFolderState.RestorePending),
+            FolderShortcut(StartupFolderState.Restored,false),FolderShortcut(StartupFolderState.Conflict,false),
+            FolderShortcut(StartupFolderState.Unavailable,false,false),FolderShortcut(StartupFolderState.Registered,false,false)}};
+        var combined=RecoveryOverview.Read(folderProviders,CancellationToken.None);
+        var combinedStartup=Section(combined,RecoveryModule.Startup);
+        Check(combined.Sections.Length==5&&combinedStartup.Items.Length==6&&combinedStartup.Issues.Length==1&&
+            combinedStartup.Items.Count(i=>i.Status==RecoveryStatus.RollbackReview)==2&&combinedStartup.Items.Count(i=>i.Status==RecoveryStatus.Completed)==1&&
+            combinedStartup.Items.Any(i=>i.Status==RecoveryStatus.FinalizeReview)&&combinedStartup.Items.Any(i=>i.Status==RecoveryStatus.Conflict)&&
+            combinedStartup.Items.Any(i=>i.Status==RecoveryStatus.Unresolved),"independent shortcut journal states join the startup recovery section without counting unrecorded files");
+        Check(combinedStartup.Items.Single(i=>i.Identifier==Guid.Parse(folderDisabled.BackupId).ToString("D")).RecordedUtc==folderDisabled.RecordedUtc,
+            "startup folder journal creation timestamp preserved");
+        Check(!RecoveryOverview.Report(combined,true,false).Contains(Secret)&&!RecoveryOverview.Report(combined,true,false).Contains(OriginalPath)&&
+            RecoveryOverview.Report(combined,true,true).Contains(OriginalPath),"startup folder paths require explicit report inclusion");
+        folderProviders.StartupFolder=token=>{throw new IOException(Secret);};
+        var folderFailed=Section(RecoveryOverview.Read(folderProviders,CancellationToken.None),RecoveryModule.Startup);
+        Check(folderFailed.Issues.Length==1&&folderFailed.Items.Length==1,"unavailable Startup folder journal retains independent Run backup");
+        folderProviders.Startup=()=>{throw new IOException(Secret);};
+        folderProviders.StartupFolder=token=>new StartupFolderSnapshot{IsAvailable=true,Entries=new[]{folderDisabled}};
+        var runFailed=Section(RecoveryOverview.Read(folderProviders,CancellationToken.None),RecoveryModule.Startup);
+        Check(runFailed.Issues.Length==1&&runFailed.Items.Length==1,"unavailable Run journal retains independent Startup folder backup");
+        var orphanId=Guid.NewGuid().ToString("N");
+        folderProviders=Empty();folderProviders.StartupFolder=token=>new StartupFolderSnapshot{IsAvailable=true,Entries=new[]{
+            new StartupFolderEntry{BackupId=orphanId,BackupPath=ArchivePath+".held",State=StartupFolderState.Unavailable},
+            new StartupFolderEntry{BackupId=orphanId,BackupPath=ArchivePath+".intent",State=StartupFolderState.Unavailable}}};
+        var orphanFolder=Section(RecoveryOverview.Read(folderProviders,CancellationToken.None),RecoveryModule.Startup);
+        Check(orphanFolder.Issues.Length==1&&orphanFolder.Items.Length==1&&!orphanFolder.Items[0].Recorded&&
+            orphanFolder.Items[0].Status==RecoveryStatus.Unavailable&&orphanFolder.Items[0].LocalPaths.Length==0,
+            "GUID-like orphan metadata grouped as one unverified observation, not a recorded transaction or export path");
         var services=Section(snapshot,RecoveryModule.Services);
         Check(services.Items.Length==7&&services.Items.Count(i=>i.Status==RecoveryStatus.RollbackReview)==2&&
             services.Items.Count(i=>i.Status==RecoveryStatus.FinalizeReview)==1&&services.Items.Count(i=>i.Status==RecoveryStatus.Conflict)==1&&

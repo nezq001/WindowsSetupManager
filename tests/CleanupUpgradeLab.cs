@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Security.Principal;
+using Microsoft.Win32;
 using Wsm;
 
 internal static class CleanupUpgradeLab
@@ -11,6 +12,9 @@ internal static class CleanupUpgradeLab
     {
         if(!ok)throw new InvalidOperationException(detail);
     }
+
+    private const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunCommand=@"%SystemRoot%\System32\cmd.exe /c exit 0";
 
     public static int Main(string[] args)
     {
@@ -42,6 +46,14 @@ internal static class CleanupUpgradeLab
         var choice=plan.Candidates.Single(c=>String.Equals(c.Path,file,StringComparison.OrdinalIgnoreCase));
         var item=StorageCleanup.Apply(plan,new[]{choice},CancellationToken.None).Items.Single();
         Require(item.State=="Removed" && File.Exists(item.BackupPath) && !File.Exists(file),"Legacy archive creation failed.");
+        string registryName="Winquora CI legacy startup "+args[1];
+        using(var key=Registry.CurrentUser.CreateSubKey(RunKey)){
+            Require(key.GetValue(registryName,null,RegistryValueOptions.DoNotExpandEnvironmentNames)==null,"Legacy registry fixture collision.");
+            key.SetValue(registryName,RunCommand,RegistryValueKind.ExpandString);
+        }
+        var run=StartupManager.List().Single(entry=>entry.Name==registryName);
+        StartupManager.Disable(run,true);
+        Require(StartupManager.List().Single(entry=>entry.Name==registryName).BackupId.HasValue,"Legacy registry journal missing after disable.");
 #if LEGACY20
         File.WriteAllBytes(excludedFile,bytes);
         File.SetCreationTimeUtc(excludedFile,created);
@@ -84,6 +96,16 @@ internal static class CleanupUpgradeLab
             StorageCleanup.Preview(CancellationToken.None).Candidates.Any(c=>c.Path==file)&&File.ReadAllBytes(file).SequenceEqual(bytes)&&
             StorageCleanup.History().Single(c=>c.ItemId==item.ItemId).State=="Restored","Legacy history or restored file changed during new exclusion management.");
         Console.WriteLine("PASS alpha."+args[2]+" original private backup root supports candidate exclusion creation and removal.");
+        string registryName="Winquora CI legacy startup "+args[1];
+        var run=StartupManager.List().Single(entry=>entry.Name==registryName);
+        Require(run.BackupId.HasValue&&run.State=="Disabled"&&run.Kind=="ExpandString"&&run.Command==RunCommand,"Published Run journal could not be reopened exactly.");
+        StartupManager.Restore(run,true);
+        using(var key=Registry.CurrentUser.OpenSubKey(RunKey,true)){
+            Require(key.GetValueKind(registryName)==RegistryValueKind.ExpandString&&Object.Equals(key.GetValue(registryName,null,RegistryValueOptions.DoNotExpandEnvironmentNames),RunCommand)&&
+                !StartupManager.List().Single(entry=>entry.Name==registryName).BackupId.HasValue,"Published Run registration not restored exactly.");
+            key.DeleteValue(registryName,true);
+        }
+        Console.WriteLine("PASS alpha."+args[2]+" legacy Run registry journal restored exact unexpanded value and type.");
         Console.WriteLine("PASS alpha."+args[2]+" backup restored with exact bytes and timestamps. Raw archive hash "+
             (expectRawHash?"verified.":"unavailable in legacy journal."));
 #endif

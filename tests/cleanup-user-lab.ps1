@@ -99,6 +99,8 @@ try {
         Invoke-StandardUserFixture "$name $id restore $newRoot --hosted-vhd-fixture" 'separate-volume fixture finalized'
     } else {
         Invoke-StandardUserFixture "$name $id" 'disposable file fixture finalized'
+        Invoke-StandardUserFixture "$name $id startup-folder-prepare" 'Startup folder durable backup prepared for next process'
+        Invoke-StandardUserFixture "$name $id startup-folder-restore" 'Startup folder cross-process restoration finalized'
     }
 } finally {
     try {

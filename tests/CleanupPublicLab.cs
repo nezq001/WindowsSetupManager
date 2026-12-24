@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using Microsoft.Win32;
 using Wsm;
@@ -99,6 +100,68 @@ internal static class CleanupPublicLab
         }finally{
             using(var key=Registry.CurrentUser.OpenSubKey(run,true))if(key!=null)key.DeleteValue(name,false);
         }
+    }
+
+    private static int StartupFolderCrossProcessFixture(string profile,Guid id,string phase)
+    {
+        // Called only after the public lab's disposable standard-user identity/profile guard.
+        string root=Environment.GetFolderPath(Environment.SpecialFolder.Startup,Environment.SpecialFolderOption.Create);
+        if(String.IsNullOrEmpty(root)||!Path.GetFullPath(root).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Isolated current-user Startup folder required.");
+        string suffix=id.ToString("N"),name="winquora-startup-"+suffix+".url",source=Path.Combine(root,name),
+            sibling=Path.Combine(root,"winquora-startup-sibling-"+suffix+".lnk"),unsupported=Path.Combine(root,"winquora-startup-unsupported-"+suffix+".txt");
+        byte[] original=Encoding.UTF8.GetBytes("[InternetShortcut]\r\nURL=about:blank\r\n");
+        byte[] other=Encoding.UTF8.GetBytes("inert disposable sibling fixture");
+        var created=new DateTime(2025,1,2,3,4,5,DateTimeKind.Utc);var modified=created.AddDays(1);
+        Func<string,string> acl=path=>File.GetAccessControl(path,AccessControlSections.Access|AccessControlSections.Owner).GetSecurityDescriptorSddlForm(AccessControlSections.Access|AccessControlSections.Owner);
+        if(phase=="startup-folder-prepare"){
+            if(new[]{source,sibling,unsupported}.Any(File.Exists))throw new InvalidOperationException("Startup folder fixture name collision.");
+            var empty=StartupFolderManager.List();
+            Check(empty.IsAvailable&&StartupFolderManager.CanMutate&&String.Equals(empty.Root,root,StringComparison.OrdinalIgnoreCase)&&!Directory.Exists(empty.BackupDirectory),
+                "read-only Startup folder inventory leaves absent private journal untouched");
+            File.WriteAllBytes(source,original);File.WriteAllBytes(sibling,other);File.WriteAllText(unsupported,"inert unsupported fixture");
+            File.SetCreationTimeUtc(source,created);File.SetLastWriteTimeUtc(source,modified);
+            Check(acl(source)==acl(sibling),"disposable source and sibling have matching inherited original security");
+            var inventory=StartupFolderManager.List();
+            var item=inventory.Entries.Single(row=>row.Path==source&&row.State==StartupFolderState.Registered);
+            Check(item.CanDisable&&inventory.Entries.Any(row=>row.Path==sibling&&row.CanDisable)&&!inventory.Entries.Any(row=>row.Path==unsupported&&row.CanDisable),
+                "only direct supported ordinary startup shortcuts are eligible");
+            var disabled=StartupFolderManager.Disable(item);
+            Check(disabled.State==StartupFolderState.Disabled&&disabled.JournalVerified&&!File.Exists(source)&&File.Exists(disabled.BackupPath)&&
+                File.ReadAllBytes(disabled.BackupPath).SequenceEqual(original)&&File.ReadAllBytes(sibling).SequenceEqual(other)&&File.Exists(unsupported),
+                "exact selected shortcut moved to inert protected journal backup while sibling remains present");
+            Console.WriteLine("PASS hosted standard-user cleanup: Startup folder durable backup prepared for next process");
+            return 0;
+        }
+        if(phase!="startup-folder-restore")return 2;
+        try{
+            var fresh=StartupFolderManager.List();
+            var disabled=fresh.Entries.Single(row=>row.Path==source&&row.State==StartupFolderState.Disabled);
+            Check(disabled.CanRestore&&disabled.JournalVerified&&disabled.BackupId!=null&&File.Exists(disabled.BackupPath)&&!File.Exists(source)&&
+                File.ReadAllBytes(disabled.BackupPath).SequenceEqual(original),"fresh process reopens exact durable disabled startup shortcut");
+            byte[] conflicting=Encoding.UTF8.GetBytes("inert collision fixture");File.WriteAllBytes(source,conflicting);
+            bool refused=false;
+            try{refused=StartupFolderManager.Restore(disabled).State==StartupFolderState.Conflict;}
+            catch(InvalidOperationException){refused=true;}
+            catch(IOException){refused=true;}
+            Check(refused&&File.ReadAllBytes(source).SequenceEqual(conflicting)&&File.ReadAllBytes(disabled.BackupPath).SequenceEqual(original),
+                "startup shortcut restoration refuses same-name external conflict without replacing its bytes");
+            File.Delete(source);
+            disabled=StartupFolderManager.List().Entries.Single(row=>row.Path==source&&row.State==StartupFolderState.Disabled);
+            string held=disabled.BackupPath;
+            var restored=StartupFolderManager.Restore(disabled);
+            Check(restored.State==StartupFolderState.Restored&&restored.JournalVerified&&File.ReadAllBytes(source).SequenceEqual(original)&&!File.Exists(held)&&
+                File.GetCreationTimeUtc(source)==created&&File.GetLastWriteTimeUtc(source)==modified&&acl(source)==acl(sibling),
+                "fresh process restored original shortcut bytes, timestamps and security exactly without overwrite");
+            var final=StartupFolderManager.List();
+            Check(final.Entries.Any(row=>row.BackupId==disabled.BackupId&&row.State==StartupFolderState.Restored)&&
+                final.Entries.Any(row=>row.Path==source&&row.State==StartupFolderState.Registered&&row.CanDisable)&&File.ReadAllBytes(sibling).SequenceEqual(other),
+                "restored startup journal finalized and original reusable; sibling retained");
+        }finally{
+            foreach(var path in new[]{source,sibling,unsupported})if(File.Exists(path))File.Delete(path);
+        }
+        Console.WriteLine("PASS hosted standard-user cleanup: Startup folder cross-process restoration finalized");
+        return 0;
     }
 
     private static void VerifyRetainedFixture(StorageCleanupHistoryItem history,string originalPath)
@@ -390,7 +453,8 @@ internal static class CleanupPublicLab
     {
         if(args.Length==1&&args[0]=="--assert-elevated-guard")return ElevatedGuard();
         Guid id;
-        if((args.Length!=2&&(args.Length!=5||args[4]!="--hosted-vhd-fixture"))||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
+        bool startupPhase=args.Length==3&&(args[2]=="startup-folder-prepare"||args[2]=="startup-folder-restore");
+        if((args.Length!=2&&!startupPhase&&(args.Length!=5||args[4]!="--hosted-vhd-fixture"))||!args[0].StartsWith("wsmci",StringComparison.Ordinal)||
             !String.Equals(Environment.UserName,args[0],StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(args[1],"N",out id)||id==Guid.Empty)
             return 2;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -400,6 +464,7 @@ internal static class CleanupPublicLab
             !Path.GetFullPath(local).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("A fresh, isolated standard-user profile is required.");
         if(args.Length==5)return SeparateVolumeFixture(local,id,args[2],args[3]);
+        if(startupPhase)return StartupFolderCrossProcessFixture(profile,id,args[2]);
         if(Directory.Exists(StorageCleanup.BackupDirectory))throw new InvalidOperationException("Fresh fixture profile required.");
         Check(true,"normal-token permission gate and isolated profile");
         string fixture=Path.Combine(local,"Temp","winquora-cleanup-fixture-"+id.ToString("N"));

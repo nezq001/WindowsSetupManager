@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Microsoft.Win32;
 using Wsm;
@@ -7,6 +8,7 @@ internal static class StartupManagerTests
 {
     private static void Check(bool value,string name){if(!value)throw new InvalidOperationException(name);Console.WriteLine("PASS startup manager: "+name);}
     private static void Reject(Action action,string name){try{action();}catch(InvalidOperationException){Check(true,name);return;}throw new InvalidOperationException("Accepted: "+name);}
+    private static void RejectMalformed(Action action,string name){try{action();}catch(InvalidDataException){Check(true,name);return;}throw new InvalidOperationException("Accepted: "+name);}
     internal static void Run(){
         string old=StartupManager.TestPrefix,branch=@"Software\WSM-Startup-Tests\"+Guid.NewGuid().ToString("N");
         StartupManager.TestPrefix=branch+"\\";string run=StartupManager.TestPrefix+@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -26,6 +28,19 @@ internal static class StartupManagerTests
             var disabled=StartupManager.List().Single(e=>e.Name=="Fixture");
             Check(disabled.State=="Disabled"&&disabled.BackupId.HasValue&&disabled.Command==original,"durable backup after disable");
             using(var key=Registry.CurrentUser.OpenSubKey(run))Check(key.GetValue("Fixture")==null&&(string)key.GetValue("Sibling")=="example.exe","only selected entry removed");
+            string journal=StartupManager.TestPrefix+@"Software\WindowsSetupManager\StartupTransactions",id=disabled.BackupId.Value.ToString("N");
+            using(var key=Registry.CurrentUser.OpenSubKey(journal,true)){
+                string exact=(string)key.GetValue(id,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+                foreach(string malformed in new[]{exact.Substring(0,exact.Length-1)+",\"Command\":\"duplicate.exe\"}",
+                    exact.Substring(0,exact.Length-1)+",\"Unexpected\":true}",exact.Replace("\"Version\":1","\"Version\":\"1\"")}){
+                    key.SetValue(id,malformed,RegistryValueKind.String);key.Flush();
+                    RejectMalformed(()=>StartupManager.List(),"ambiguous or noncanonical startup backup refused");
+                    RejectMalformed(()=>StartupManager.Restore(disabled,true),"malformed backup cannot re-register a command");
+                    using(var current=Registry.CurrentUser.OpenSubKey(run))Check(current.GetValue("Fixture")==null&&
+                        (string)key.GetValue(id,null,RegistryValueOptions.DoNotExpandEnvironmentNames)==malformed,"malformed journal and absent source remain untouched");
+                }
+                key.SetValue(id,exact,RegistryValueKind.String);key.Flush();
+            }
             using(var key=Registry.CurrentUser.OpenSubKey(run,true))key.SetValue("Fixture","replacement.exe",RegistryValueKind.String);
             Check(StartupManager.List().Single(e=>e.Name=="Fixture").State=="Conflict","external conflict surfaced");
             Reject(()=>StartupManager.Restore(disabled,true),"restore refuses overwrite");

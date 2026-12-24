@@ -374,6 +374,10 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,trimLabel)&&b.IsEnabled&&
                 System.Windows.Automation.AutomationProperties.GetName(b).StartsWith(trimLabel+" ",StringComparison.Ordinal)),
                 "Ready local volume lacks accessible read-only TRIM descriptor entry point.");
+            string layoutLabel=english?"Disk layout":"Расположение на дисках";
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,layoutLabel)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b).StartsWith(layoutLabel+" ",StringComparison.Ordinal)),
+                "Ready local volume lacks accessible read-only disk layout entry point.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage events":"События накопителей")),"Missing read-only storage event diagnostics.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
@@ -573,6 +577,115 @@ namespace Wsm.Tests
                 "Cancelled archive review accepted late verification or retained its pending request.");
             Assert(keys.All(key=>option(key).IsEnabled)&&age().IsEnabled&&scan().IsEnabled,"Scan filters did not become available after cancelling review.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void StartupFolderSelection(bool english)
+        {
+            Call("Go","startup");Pump();var panel=Field<StackPanel>("body");
+            string refresh=english?"Read Startup folder":"Прочитать папку автозагрузки";
+            Assert(Field<Task<StartupFolderSnapshot>>("startupFolderRead")==null&&
+                Descendants<Button>(panel).Single(b=>Equals(b.Content,refresh)).IsEnabled,
+                "Startup folder inventory should only read on explicit request.");
+            var registered=HealthFixture<StartupFolderEntry>(new Dictionary<string,object>{
+                {"Name","fixture-one.lnk"},{"Path",@"C:\fixture\Startup\fixture-one.lnk"},{"State",StartupFolderState.Registered},{"CanDisable",true},
+                {"SizeBytes",2048L},{"LastWriteUtc",new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc)}});
+            var disabled=HealthFixture<StartupFolderEntry>(new Dictionary<string,object>{
+                {"Name","fixture-two.url"},{"Path",@"C:\fixture\Startup\fixture-two.url"},{"BackupPath",@"C:\fixture\Backups\1234567890abcdef1234567890abcdef.held"},
+                {"BackupId","1234567890abcdef1234567890abcdef"},{"JournalVerified",true},{"State",StartupFolderState.Disabled},{"CanRestore",true},
+                {"SizeBytes",124L},{"LastWriteUtc",new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc)}});
+            var conflict=HealthFixture<StartupFolderEntry>(new Dictionary<string,object>{
+                {"Name","fixture-conflict.lnk"},{"Path",@"C:\fixture\Startup\fixture-conflict.lnk"},{"State",StartupFolderState.Conflict},
+                {"CanRestore",true},{"CanDisable",true}});
+            var unavailable=HealthFixture<StartupFolderEntry>(new Dictionary<string,object>{
+                {"Name","fixture-unavailable.lnk"},{"Path",@"C:\fixture\Startup\fixture-unavailable.lnk"},{"State",StartupFolderState.Unavailable},
+                {"CanRestore",true},{"CanDisable",true}});
+            var snapshot=HealthFixture<StartupFolderSnapshot>(new Dictionary<string,object>{
+                {"Root",@"C:\fixture\Startup"},{"BackupDirectory",@"C:\fixture\Backups"},{"IsAvailable",true},
+                {"Entries",new[]{registered,disabled,conflict,unavailable}}});
+            typeof(Shell).GetField("startupFolderSnapshot",Private).SetValue(window,snapshot);
+            Call("Go","startup");Pump();panel=Field<StackPanel>("body");
+            string disable=english?"Disable shortcut…":"Отключить ярлык…";
+            string restore=english?"Restore shortcut…":"Восстановить ярлык…";
+            var disableButton=Descendants<Button>(panel).Single(b=>Equals(b.Content,disable));
+            var restoreButton=Descendants<Button>(panel).Single(b=>Equals(b.Content,restore));
+            Assert(disableButton.IsEnabled==StartupFolderManager.CanMutate&&restoreButton.IsEnabled==StartupFolderManager.CanMutate&&
+                System.Windows.Automation.AutomationProperties.GetName(disableButton).Contains(registered.Path)&&
+                System.Windows.Automation.AutomationProperties.GetName(restoreButton).Contains(disabled.Path),
+                "Startup Folder action gates permit conflicts or omit exact accessible path labels.");
+            Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(disabled.BackupPath))&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Current user registrations (Run)":"Записи текущего пользователя (Run)")),
+                "Startup Folder backup path or existing Run inventory missing.");
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_STARTUP_FOLDER"))){
+                var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Current-user Startup folder");
+                var viewport=Field<ScrollViewer>("scroll");
+                window.UpdateLayout();
+                viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
+                Pump();
+                CaptureHostedView("WINQUORA_CAPTURE_STARTUP_FOLDER","Startup folder fixture");
+                viewport.ScrollToTop();
+            }
+            var pending=new TaskCompletionSource<StartupFolderSnapshot>();var source=new CancellationTokenSource();
+            typeof(Shell).GetField("startupFolderSnapshot",Private).SetValue(window,null);
+            typeof(Shell).GetField("startupFolderRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("startupFolderCancellation",Private).SetValue(window,source);
+            Call("Go","startup");Pump();panel=Field<StackPanel>("body");
+            Call("CompleteStartupFolderRead",pending.Task,source);
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel Startup folder read":"Отменить чтение папки"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(source.IsCancellationRequested,"Startup Folder cancellation did not signal the pending request.");
+            pending.SetResult(snapshot);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<Task<StartupFolderSnapshot>>("startupFolderRead")==null&&Field<StartupFolderSnapshot>("startupFolderSnapshot")==null&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Startup folder read cancelled.":"Чтение папки отменено.")),
+                "Cancelled Startup Folder inventory accepted stale results.");
+            typeof(Shell).GetField("startupFolderNote",Private).SetValue(window,null);
+        }
+
+        private static void CleanupCandidateFiltering(bool english)
+        {
+            var a=CleanupFixture("winquora-filter-alpha.tmp","Temp",4096);
+            var b=CleanupFixture("winquora-filter-beta.tmp","Temp",8192);
+            var c=CleanupFixture("winquora-filter-gamma.tmp","Temp",16384);
+            typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(a,DateTime.UtcNow.AddDays(-20),null);
+            typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(b,DateTime.UtcNow.AddDays(-40),null);
+            typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(c,DateTime.UtcNow.AddDays(-30),null);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{a,b,c}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,28672L,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-filter-backup"),null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");selected.Clear();
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Func<CheckBox[]> files=()=>Descendants<CheckBox>(panel).Where(x=>System.Windows.Automation.AutomationProperties.GetName(x).Contains("winquora-filter-")).ToArray();
+            Func<string,CheckBox> file=path=>files().Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==path);
+            var query=Descendants<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Search file name or path":"Поиск по имени или пути"));
+            var sort=Descendants<ComboBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Sort files":"Сортировка файлов"));
+            var only=Descendants<CheckBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Selected files only":"Только выбранные файлы"));
+            Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{c.Path,b.Path,a.Path})&&
+                files().All(x=>x.IsChecked==false),"Default largest-first sort or empty selection is incorrect.");
+            file(a.Path).IsChecked=true;
+            query.Text="beta";Pump();
+            Assert(Object.ReferenceEquals(query,Descendants<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==(english?"Search file name or path":"Поиск по имени или пути")))&&
+                files().Length==1&&file(b.Path).IsChecked==false&&selected.SetEquals(new[]{a}),
+                "Filtering rebuilt the input, auto-selected matching paths or discarded hidden selection.");
+            Descendants<Button>(panel).Single(x=>Equals(x.Content,english?"Select all matching files":"Выбрать все по фильтру")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(selected.SetEquals(new[]{a,b})&&Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Selected outside filter: 1":"Выбрано вне фильтра: 1")),
+                "Filtered bulk selection did not preserve hidden files or selected an unfiltered row.");
+            var confirmed=(StorageCleanupCandidate[])typeof(Shell).GetMethod("CleanupReviewSelection",Private).Invoke(window,new object[]{preview});
+            Assert(new HashSet<StorageCleanupCandidate>(confirmed).SetEquals(new[]{a,b}),"Final reviewed selection omitted hidden approved paths.");
+            only.IsChecked=true;Pump();
+            Descendants<Button>(panel).Single(x=>Equals(x.Content,english?"Clear matching files":"Снять выбор по фильтру")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(selected.SetEquals(new[]{a})&&files().Length==0,"Clear matching files removed hidden selection.");
+            query.Text="";Pump();
+            Assert(files().Length==1&&file(a.Path).IsChecked==true,"Selected-only filtering failed to reveal hidden approved file.");
+            only.IsChecked=false;Pump();
+            sort.SelectedItem=sort.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,"Date"));Pump();
+            Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{a.Path,c.Path,b.Path}),
+                "Modified-date sort did not order newest first.");
+            sort.SelectedItem=sort.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,"Path"));Pump();
+            Assert(files().Select(x=>System.Windows.Automation.AutomationProperties.GetName(x)).SequenceEqual(new[]{a.Path,b.Path,c.Path}),
+                "Path sort did not preserve candidate identities.");
+            sort.SelectedItem=sort.Items.OfType<ComboBoxItem>().Single(x=>Equals(x.Tag,"Size"));Pump();
+            selected.Clear();
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
         }
 
         private static void CleanupScanBreakdown(bool english)
@@ -1178,6 +1291,8 @@ namespace Wsm.Tests
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
                     CleanupMinimumAgeSelection(english);
+                    CleanupCandidateFiltering(english);
+                    StartupFolderSelection(english);
                     CleanupScanBreakdown(english);
                     CleanupExclusionsSelection(english);
                     RestorePointSelection(english);

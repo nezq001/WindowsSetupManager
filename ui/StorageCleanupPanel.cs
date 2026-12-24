@@ -40,6 +40,9 @@ namespace Wsm
         private string cleanupBackupVerificationFailure;
         private string cleanupScanNote;
         private DateTime cleanupScannedAt;
+        private string cleanupCandidateQuery = "";
+        private string cleanupCandidateSort = "Size";
+        private bool cleanupCandidateSelectedOnly;
         private StorageCleanupExclusionSnapshot cleanupExclusions;
         private Task<StorageCleanupExclusionSnapshot> cleanupExclusionsRead;
         private CancellationTokenSource cleanupExclusionsCancellation;
@@ -545,8 +548,7 @@ namespace Wsm
         private void ConfirmExcludeCleanupPath()
         {
             var preview = cleanupPreview;
-            if (!CleanupExclusionsAvailable() || !CleanupExclusionControlsIdle() || !StorageCleanup.CanMutate ||
-                preview == null || preview.ExclusionRevision != cleanupExclusions.Revision || cleanupSelected.Count != 1) return;
+            if (preview == null || !CleanupPreviewSelectionAllowed(preview) || !StorageCleanup.CanMutate || cleanupSelected.Count != 1) return;
             var item = preview.Candidates.SingleOrDefault(cleanupSelected.Contains);
             if (item == null) return;
             string title = T("Исключить точный путь?", "Exclude exact path?");
@@ -614,6 +616,8 @@ namespace Wsm
             cleanupPreview = null;
             cleanupSelected.Clear();
             cleanupScanNote = null;
+            cleanupCandidateQuery = "";
+            cleanupCandidateSelectedOnly = false;
             cleanupLatestProgress = null;
             Render();
             try
@@ -895,6 +899,8 @@ namespace Wsm
             var selectedText = Txt("", 15, Accent, true);
             selectedText.Margin = new Thickness(0, 10, 0, 7);
             summary.Children.Add(selectedText);
+            var filterSummary = Txt("", 13, Muted, false);
+            summary.Children.Add(filterSummary);
             var workspaceText = Txt("", 13, Muted, false);
             summary.Children.Add(workspaceText);
             var sourceWorkspaceText = Txt("", 13, Muted, false);
@@ -911,6 +917,10 @@ namespace Wsm
             {
                 selectedText.Text = String.Format(T("Выбрано: {0} · {1}", "Selected: {0} · {1}"), cleanupSelected.Count,
                     CleanupSize(cleanupSelected.Sum(item => item.SizeBytes)));
+                var visible = CleanupVisibleCandidates(candidates);
+                filterSummary.Text = String.Format(T("По фильтру: {0} из {1} · Выбрано вне фильтра: {2}",
+                    "Matching: {0} of {1} · Selected outside filter: {2}"),
+                    visible.Length, candidates.Length, cleanupSelected.Count - visible.Count(cleanupSelected.Contains));
                 long required = StorageCleanup.EstimateWorkspaceBytes(cleanupSelected);
                 workspaceText.Text = T("Оценка необходимого места для наибольшей временной копии и резерва: ",
                     "Estimated space required for largest temporary backup and reserve: ") + CleanupSize(required);
@@ -924,21 +934,79 @@ namespace Wsm
                 }
                 spaceWarning.Text = warning;
                 spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                review.IsEnabled = cleanupSelected.Count > 0 && preview.MinimumAgeDays == cleanupMinimumAgeDays &&
-                    !CleanupArchiveWorkRunning() && cleanupDestinationRead == null &&
-                    CleanupExclusionsAvailable() && preview.ExclusionRevision == cleanupExclusions.Revision &&
-                    !cleanupDestinationUnavailable && StorageCleanup.CanMutate;
-                exclude.IsEnabled = cleanupSelected.Count == 1 && CleanupExclusionsAvailable() && CleanupExclusionControlsIdle() &&
-                    preview.ExclusionRevision == cleanupExclusions.Revision && StorageCleanup.CanMutate;
+                review.IsEnabled = cleanupSelected.Count > 0 && CleanupPreviewSelectionAllowed(preview) && StorageCleanup.CanMutate;
+                exclude.IsEnabled = cleanupSelected.Count == 1 && CleanupPreviewSelectionAllowed(preview) && StorageCleanup.CanMutate;
             };
+            var redrawCategories = new System.Collections.Generic.List<Action>();
+            RenderCleanupCandidateFilters(summary, delegate
+            {
+                foreach (var redraw in redrawCategories) redraw();
+                update();
+            });
             body.Children.Add(Surface(summary));
 
             foreach (var group in candidates.GroupBy(item => item.Category).OrderBy(g => g.Key))
             {
-                var rows = group.OrderByDescending(item => item.SizeBytes).ThenBy(item => item.Path).ToArray();
-                RenderCleanupCategory(group.Key, rows, update);
+                redrawCategories.Add(RenderCleanupCategory(group.Key, group.ToArray(), update));
             }
             update();
+        }
+
+        private bool CleanupCandidateFilterActive()
+        {
+            return !String.IsNullOrEmpty(cleanupCandidateQuery) || cleanupCandidateSelectedOnly;
+        }
+
+        private StorageCleanupCandidate[] CleanupVisibleCandidates(IEnumerable<StorageCleanupCandidate> rows)
+        {
+            var matches = rows.Where(item => (!cleanupCandidateSelectedOnly || cleanupSelected.Contains(item)) &&
+                (String.IsNullOrEmpty(cleanupCandidateQuery) || item.Path.IndexOf(cleanupCandidateQuery, StringComparison.OrdinalIgnoreCase) >= 0));
+            if (cleanupCandidateSort == "Date") return matches.OrderByDescending(item => item.LastWriteUtc).ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (cleanupCandidateSort == "Path") return matches.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            return matches.OrderByDescending(item => item.SizeBytes).ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        private void RenderCleanupCandidateFilters(StackPanel panel, Action changed)
+        {
+            panel.Children.Add(Txt(T("Фильтр списка файлов", "File list filter"), 14, Fg, true));
+            var query = new TextBox { Text = cleanupCandidateQuery, Margin = new Thickness(0, 4, 0, 6), Padding = Pad(8, 5),
+                Background = Card, Foreground = Fg, BorderBrush = Line };
+            AutomationProperties.SetName(query, T("Поиск по имени или пути", "Search file name or path"));
+            panel.Children.Add(Txt(T("Поиск по имени или пути", "Search file name or path"), 12, Muted, false));
+            panel.Children.Add(query);
+            var tools = new WrapPanel();
+            panel.Children.Add(tools);
+            var sort = new ComboBox { MinWidth = 160, Margin = new Thickness(0, 0, 10, 4) };
+            AutomationProperties.SetName(sort, T("Сортировка файлов", "Sort files"));
+            foreach (var key in new[] { "Size", "Date", "Path" })
+            {
+                string label = key == "Size" ? T("Сначала крупные", "Largest first") :
+                    key == "Date" ? T("Сначала недавно изменённые", "Newest modified first") : T("По пути", "By path");
+                var item = new ComboBoxItem { Content = label, Tag = key };
+                sort.Items.Add(item);
+                if (key == cleanupCandidateSort) sort.SelectedItem = item;
+            }
+            tools.Children.Add(sort);
+            var selected = new CheckBox { Content = Txt(T("Только выбранные", "Selected only"), 13, Fg, false),
+                IsChecked = cleanupCandidateSelectedOnly, Margin = new Thickness(0, 5, 8, 4) };
+            AutomationProperties.SetName(selected, T("Только выбранные файлы", "Selected files only"));
+            tools.Children.Add(selected);
+            query.TextChanged += delegate { cleanupCandidateQuery = query.Text; changed(); };
+            sort.SelectionChanged += delegate
+            {
+                var item = sort.SelectedItem as ComboBoxItem;
+                if (item != null) { cleanupCandidateSort = (string)item.Tag; changed(); }
+            };
+            selected.Checked += delegate { cleanupCandidateSelectedOnly = true; changed(); };
+            selected.Unchecked += delegate { cleanupCandidateSelectedOnly = false; changed(); };
+        }
+
+        private bool CleanupPreviewSelectionAllowed(StorageCleanupPreview preview)
+        {
+            return preview == cleanupPreview && preview.MinimumAgeDays == cleanupMinimumAgeDays &&
+                cleanupScanCategories.SetEquals(preview.Categories) &&
+                cleanupScan == null && !CleanupArchiveWorkRunning() && cleanupDestinationRead == null &&
+                CleanupExclusionsAvailable() && preview.ExclusionRevision == cleanupExclusions.Revision && !cleanupDestinationUnavailable;
         }
 
         private void RenderCleanupCategorySummaries(StackPanel panel, StorageCleanupCategorySummary[] summaries)
@@ -981,10 +1049,11 @@ namespace Wsm
             }
         }
 
-        private void RenderCleanupCategory(string category, StorageCleanupCandidate[] rows, Action updateSummary)
+        private Action RenderCleanupCategory(string category, StorageCleanupCandidate[] rows, Action updateSummary)
         {
             const int pageSize = 12;
             int page = 0;
+            var preview = cleanupPreview;
             var panel = new StackPanel();
             panel.Children.Add(Txt(CleanupCategory(category), 17, Fg, true));
             panel.Children.Add(Txt(String.Format(T("{0} файлов · {1}", "{0} files · {1}"), rows.Length, CleanupSize(rows.Sum(item => item.SizeBytes))), 13, Muted, false));
@@ -996,16 +1065,20 @@ namespace Wsm
             panel.Children.Add(tools);
             var results = new StackPanel();
             Action redraw = null;
-            tools.Children.Add(Btn(T("Выбрать категорию", "Select category"), delegate
+            var select = Btn(T("Выбрать категорию", "Select category"), delegate
             {
-                cleanupSelected.UnionWith(rows);
+                if (!CleanupPreviewSelectionAllowed(preview)) return;
+                cleanupSelected.UnionWith(CleanupVisibleCandidates(rows));
                 redraw();
-            }, false));
-            tools.Children.Add(Btn(T("Снять выбор", "Clear category"), delegate
+            }, false);
+            tools.Children.Add(select);
+            var clear = Btn(T("Снять выбор", "Clear category"), delegate
             {
-                cleanupSelected.ExceptWith(rows);
+                if (!CleanupPreviewSelectionAllowed(preview)) return;
+                cleanupSelected.ExceptWith(CleanupVisibleCandidates(rows));
                 redraw();
-            }, false));
+            }, false);
+            tools.Children.Add(clear);
             var previous = Btn("‹", delegate { page--; redraw(); }, false);
             var next = Btn("›", delegate { page++; redraw(); }, false);
             AutomationProperties.SetName(previous, T("Предыдущие файлы", "Previous files"));
@@ -1023,8 +1096,17 @@ namespace Wsm
             };
             redraw = delegate
             {
+                var visible = CleanupVisibleCandidates(rows);
+                page = Math.Min(page, Math.Max(0, (visible.Length - 1) / pageSize));
                 results.Children.Clear();
-                foreach (var candidate in rows.Skip(page * pageSize).Take(pageSize))
+                bool allowed = CleanupPreviewSelectionAllowed(preview);
+                select.Content = CleanupCandidateFilterActive() ? T("Выбрать все по фильтру", "Select all matching files") : T("Выбрать категорию", "Select category");
+                clear.Content = CleanupCandidateFilterActive() ? T("Снять выбор по фильтру", "Clear matching files") : T("Снять выбор", "Clear category");
+                AutomationProperties.SetName(select, (string)select.Content);
+                AutomationProperties.SetName(clear, (string)clear.Content);
+                select.IsEnabled = allowed && visible.Any(item => !cleanupSelected.Contains(item));
+                clear.IsEnabled = allowed && visible.Any(cleanupSelected.Contains);
+                foreach (var candidate in visible.Skip(page * pageSize).Take(pageSize))
                 {
                     var item = candidate;
                     var label = new StackPanel();
@@ -1032,20 +1114,28 @@ namespace Wsm
                     label.Children.Add(Txt(CleanupSize(item.SizeBytes) + "  ·  " +
                         String.Format(T("Изменён: {0:g} ({1} дн. назад)", "Modified: {0:g} ({1} days ago)"),
                             item.LastWriteUtc.ToLocalTime(), (int)(DateTime.UtcNow - item.LastWriteUtc).TotalDays), 12, Muted, false));
-                    var box = new CheckBox { Content = label, IsChecked = cleanupSelected.Contains(item), Foreground = Fg,
+                    var box = new CheckBox { Content = label, IsChecked = cleanupSelected.Contains(item), IsEnabled = allowed, Foreground = Fg,
                         Margin = new Thickness(0, 3, 0, 5), VerticalContentAlignment = VerticalAlignment.Center };
                     AutomationProperties.SetName(box, item.Path);
-                    box.Checked += delegate { cleanupSelected.Add(item); update(); };
-                    box.Unchecked += delegate { cleanupSelected.Remove(item); update(); };
+                    box.Checked += delegate { if (CleanupPreviewSelectionAllowed(preview)) { cleanupSelected.Add(item); update(); select.IsEnabled = visible.Any(x => !cleanupSelected.Contains(x)); clear.IsEnabled = true; } };
+                    box.Unchecked += delegate
+                    {
+                        if (!CleanupPreviewSelectionAllowed(preview)) return;
+                        cleanupSelected.Remove(item);
+                        if (cleanupCandidateSelectedOnly) redraw();
+                        else { update(); select.IsEnabled = true; clear.IsEnabled = visible.Any(cleanupSelected.Contains); }
+                    };
                     results.Children.Add(box);
                 }
-                pager.Text = (page * pageSize + 1) + "–" + Math.Min((page + 1) * pageSize, rows.Length) + " / " + rows.Length;
+                if (visible.Length == 0) results.Children.Add(Txt(T("Нет файлов по текущему фильтру.", "No files match the current filter."), 13, Muted, false));
+                pager.Text = (visible.Length == 0 ? "0" : (page * pageSize + 1) + "–" + Math.Min((page + 1) * pageSize, visible.Length)) + " / " + visible.Length;
                 previous.IsEnabled = page > 0;
-                next.IsEnabled = (page + 1) * pageSize < rows.Length;
+                next.IsEnabled = (page + 1) * pageSize < visible.Length;
                 update();
             };
             redraw();
             body.Children.Add(Surface(panel));
+            return delegate { page = 0; redraw(); };
         }
 
         private string CleanupWorkspaceWarning(long available, long required)
@@ -1069,11 +1159,8 @@ namespace Wsm
         private void ConfirmCleanup()
         {
             var preview = cleanupPreview;
-            if (preview == null || preview.MinimumAgeDays != cleanupMinimumAgeDays || cleanupSelected.Count == 0 ||
-                CleanupArchiveWorkRunning() || cleanupDestinationRead != null ||
-                !CleanupExclusionsAvailable() || preview.ExclusionRevision != cleanupExclusions.Revision ||
-                cleanupDestinationUnavailable || !StorageCleanup.CanMutate) return;
-            var selected = preview.Candidates.Where(cleanupSelected.Contains).ToArray();
+            if (preview == null || !CleanupPreviewSelectionAllowed(preview) || cleanupSelected.Count == 0 || !StorageCleanup.CanMutate) return;
+            var selected = CleanupReviewSelection(preview);
             var detail = new StringBuilder();
             detail.AppendLine(String.Format(T("Файлов: {0} · Объём: {1}", "Files: {0} · Size: {1}"), selected.Length,
                 CleanupSize(selected.Sum(item => item.SizeBytes))));
@@ -1119,6 +1206,11 @@ namespace Wsm
             cleanupExclusions = null;
             cleanupExclusionsNote = null;
             RunCleanupJob(title, token => FormatCleanupResult(StorageCleanup.Apply(preview, selected, token)));
+        }
+
+        private StorageCleanupCandidate[] CleanupReviewSelection(StorageCleanupPreview preview)
+        {
+            return preview.Candidates.Where(cleanupSelected.Contains).ToArray();
         }
 
         private void RunCleanupJob(string title,Func<CancellationToken,string> operation, bool exclusionChange = false)

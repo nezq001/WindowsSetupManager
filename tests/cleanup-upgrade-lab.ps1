@@ -67,6 +67,9 @@ try {
             if ($dir.Name -eq 'candidate' -and !$output.Contains("PASS alpha.$Release original private backup root supports candidate exclusion creation and removal.")) {
                 throw 'Upgraded private exclusion store verification marker missing'
             }
+            if ($dir.Name -eq 'candidate' -and !$output.Contains("PASS alpha.$Release legacy Run registry journal restored exact unexpanded value and type.")) {
+                throw 'Upgraded Run registry journal verification marker missing'
+            }
             if ($dir.Name -eq 'candidate' -and $Release -eq '20' -and !$output.Contains('PASS alpha.20 published exclusion record reopened and removed by the candidate.')) {
                 throw 'Published exclusion record compatibility marker missing'
             }

@@ -16,6 +16,7 @@ namespace Wsm
             tools.Children.Add(Btn(T("Другие источники автозагрузки","Other startup sources"),delegate{
                 bool english=en;RunRead("startup-sources",T("Полная инвентаризация автозагрузки","Startup inventory"),()=>SystemEngine.Read("startup",english));
             },false));
+            RenderStartupFolderPanel();
             var info=new StackPanel();
             info.Children.Add(Txt(T("Записи текущего пользователя (Run)","Current user registrations (Run)"),17,Fg,true));
             info.Children.Add(Txt(T("Выберите конкретную запись. Winquora сохранит её команду и тип перед отключением. Действие влияет на следующий вход в Windows. Оценка влияния на скорость загрузки и состояние переключателя Windows здесь недоступны.",

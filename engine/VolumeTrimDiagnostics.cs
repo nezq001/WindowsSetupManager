@@ -59,9 +59,7 @@ namespace Wsm
                 cancellation.ThrowIfCancellationRequested();
                 var before = identity(root);
                 cancellation.ThrowIfCancellationRequested();
-                if (before == null || before.Root != root || before.VolumeId == Guid.Empty || before.Kind != selected.Kind ||
-                    before.CapacityBytes != selected.TotalBytes.Value || !String.Equals(before.FileSystem, selected.Format, StringComparison.OrdinalIgnoreCase) ||
-                    !FileSystemCheck.DirectMappingMatches(before.DeviceMapping, before.DeviceMapping))
+                if (!MatchesSelected(before, selected, root))
                 { result.Status = VolumeTrimStatus.IdentityChanged; return result; }
                 result.VolumeId = before.VolumeId;
                 result.FileSystem = before.FileSystem;
@@ -90,6 +88,12 @@ namespace Wsm
             return result;
         }
 
+        internal static bool MatchesSelected(FileSystemCheckSnapshot before, StorageVolumeInfo selected, string root)
+        {
+            return before != null && before.Root == root && before.VolumeId != Guid.Empty && before.Kind == selected.Kind &&
+                before.CapacityBytes == selected.TotalBytes.Value && String.Equals(before.FileSystem, selected.Format, StringComparison.OrdinalIgnoreCase) &&
+                FileSystemCheck.DirectMappingMatches(before.DeviceMapping, before.DeviceMapping);
+        }
         internal static bool? ParseDescriptor(byte[] buffer, int returned)
         {
             // DEVICE_TRIM_DESCRIPTOR contains two DWORDs and one BOOLEAN.
@@ -115,6 +119,16 @@ namespace Wsm
 
         private static TrimDescriptorRead ReadNative(Guid volumeId)
         {
+            return QueryNative(volumeId, QueryProperty);
+        }
+
+        internal static TrimDescriptorRead QueryNative(Guid volumeId, uint controlCode)
+        {
+            byte[] input;
+            int capacity;
+            if (controlCode == QueryProperty) { input = NativeQueryBytes(); capacity = OutputCapacity; }
+            else if (controlCode == VolumeExtentDiagnostics.QueryExtents) { input = null; capacity = VolumeExtentDiagnostics.OutputCapacity; }
+            else throw new ArgumentException("Unsupported read-only volume query.");
             // Desired access zero: metadata only. No volume lock, write access or TRIM request.
             uint previous;
             if (!SetThreadErrorMode(GetThreadErrorMode() | 1u | 0x8000u, out previous))
@@ -124,10 +138,9 @@ namespace Wsm
                 using (var handle = CreateFileW(NativeVolumePath(volumeId), 0, 1 | 2 | 4, IntPtr.Zero, 3, 0, IntPtr.Zero))
                 {
                     if (handle.IsInvalid) return new TrimDescriptorRead { Error = Marshal.GetLastWin32Error() };
-                    var input = NativeQueryBytes();
-                    var output = new byte[OutputCapacity];
+                    var output = new byte[capacity];
                     int returned;
-                    if (!DeviceIoControl(handle, QueryProperty, input, input.Length, output, output.Length, out returned, IntPtr.Zero))
+                    if (!DeviceIoControl(handle, controlCode, input, input == null ? 0 : input.Length, output, output.Length, out returned, IntPtr.Zero))
                         return new TrimDescriptorRead { Error = Marshal.GetLastWin32Error() };
                     return new TrimDescriptorRead { Buffer = output, Returned = returned };
                 }

@@ -35,6 +35,8 @@ The minimum age selector offers 14 days (default), 30 days or 90 days. Both crea
 
 The preview provides observed per-category counts of examined entries, eligible file candidates and their logical sizes, excluded paths encountered, files below the minimum age, unsupported/unsafe entries or ineligible file sizes, verification failures and traversed directories. Traversal failures are separate observations. Missing category roots, scan limits and selected categories that were not reached are identified. These measurements describe the enumerated scope. Skipped paths are omitted from the breakdown, and reserved exclusion counts describe encountered paths rather than potential savings.
 
+The candidate preview contains a local filename/path search, largest/newest/path sorting and a selected-files-only view. These controls filter the displayed candidates without changing their recorded identity or silently adding a selection. A category selection action under filtering applies to matching candidates, and the selection summary identifies checked files outside the current view. The final confirmation still lists every selected exact path.
+
 ## Persistent exact-path exclusions
 
 Select a single reviewed candidate and choose **Exclude selected path**. The confirmation shows the exact path. The exclusion is stored in a protected current-user metadata record and applies to later scans even if an application regenerates the file. Exact paths are compared case-insensitively for conservative protection on Windows. This can also protect case-only aliases in a case-sensitive directory. Other files in the same folder remain eligible according to the current category and age criteria.

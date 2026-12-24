@@ -1,7 +1,6 @@
 # Next actions
 
-1. Publish alpha.22 after the complete x64 build and mandatory native Windows 11 System Restore acceptance. Verify both assets, inspect native service recovery policy and device TRIM fixture outcomes, and repeat client maintenance and stress as appropriate.
-2. Confirm alpha.21 repeated hosted regression and Windows Server 2022/2025 compatibility matrix. Preserve exact logs and checksum results.
-3. Continue original maintenance/recovery features, prioritize safe reversible operations and measured diagnostic transparency. Test all system mutations exclusively on disposable hosted Windows environments.
-4. Establish publisher signing and trusted manifest before automated application update installation.
-5. Execute a separate Windows 11 Home/Pro x64 hardware and driver binding/reboot/rollback acceptance matrix when isolated compatible equipment is available.
+1. Publish alpha.23 after complete x64 native acceptance, mandatory native Windows 11 System Restore, actual standard-user Startup Folder disable/restore in independent processes, and package hash gate. Download and verify both artifacts and inspect the hosted startup screenshot.
+2. Confirm cross-release old Run journal and alpha.20 exclusion compatibility in the expanded upgrade matrix; run native Windows 11 client maintenance and repeated regression against the published source.
+3. Integrate the alpha.24 staged bounded read-only Task Scheduler startup inventory and bilingual panel, with explicit search and local status. Continue original maintenance diagnostics using only guarded disposable-native tests.
+4. Keep publisher signing and Windows 11 x64 physical hardware/driver binding matrix outstanding until appropriate isolated resources exist.
