@@ -1,0 +1,37 @@
+name: Published Winluma 1.2.0 update discovery on native Windows 11 x64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify published downloads and launch the native client
+        env:
+          WINLUMA_DISCOVERY: 'true'
+          WINLUMA_TEST_SOURCE: 'true'
+        run: |
+          set -euo pipefail
+          release=https://github.com/nezq001/Winluma/releases/download
+          mkdir -p "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          for asset in Winluma-Setup-x64.exe Winluma-Portable-x64.zip SHA256SUMS.txt; do
+            curl -fsSL --proto '=https' --retry 3 "$release/v1.2.0/$asset" -o "$asset"
+          done
+          echo 'b44645c81fdd4ba8ea34a1cb3aad6c70583a25e7f5b9b7b9d615910b9a59f01c  Winluma-Setup-x64.exe' | sha256sum -c -
+          echo '71508339d756804a086c6880eacf53e5523bc37e2f2de91acbf5328c4470a208  Winluma-Portable-x64.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          cd "$GITHUB_WORKSPACE"
+          bash tests/driver-vm/run.sh prepare
+          bash tests/driver-vm/run.sh accept
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: discovery-win11-x64
+          path: ${{ runner.temp }}/winluma-driver-vm-evidence/
+          retention-days: 14

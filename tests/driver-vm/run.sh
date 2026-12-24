@@ -71,6 +71,9 @@ prepare() {
   fi
   cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
   sed 's/\r\?$/\r/' tests/driver-vm/winluma-lab-bootstrap.cmd >"$work/media/winluma-lab-bootstrap.cmd"
+  if [[ "${WINLUMA_DISCOVERY:-}" == true ]]; then
+    cp tests/driver-vm/discovery.ps1 "$work/media/"
+  fi
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINLUMA_LAB -o "$work/lab.iso" "$work/media"
 }
 
@@ -88,6 +91,11 @@ esac
 qemu-img create -q -f qcow2 "$work/windows.qcow2" 70G
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$work/vars.fd"
 swtpm socket --tpm2 --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" --daemon
+network=(user,id=lab0,restrict=on)
+if [[ -f "$work/media/discovery.ps1" ]]; then
+  # Only the release discovery guest needs outbound HTTPS. No host forwarding.
+  network=(user,id=lab0,ipv6=off)
+fi
 sudo -n qemu-system-x86_64 \
   -enable-kvm -machine q35,smm=on -cpu host -smp 4 -m 8192 \
   -global driver=cfi.pflash01,property=secure,value=on \
@@ -100,7 +108,7 @@ sudo -n qemu-system-x86_64 \
   -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/windows.iso" \
   -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/lab.iso" \
   -boot order=c,once=d -display none \
-  -netdev user,id=lab0,restrict=on -device virtio-net-pci,netdev=lab0,disable-legacy=on,mac=52:54:00:7a:01:01 \
+  -netdev "${network[@]}" -device virtio-net-pci,netdev=lab0,disable-legacy=on,mac=52:54:00:7a:01:01 \
   -netdev user,id=lab1,restrict=on -device virtio-net-pci,netdev=lab1,disable-legacy=on,mac=52:54:00:7a:01:02 \
   -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$out/guest.log" \
   >"$out/qemu.log" 2>&1 &
@@ -184,6 +192,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
+if [[ -f "$work/media/discovery.ps1" ]]; then expected=DISCOVERY-120; fi
 if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
