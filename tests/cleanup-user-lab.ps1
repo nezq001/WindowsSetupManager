@@ -90,7 +90,7 @@ try {
     if ($SeparateVolume) {
         . (Join-Path $PSScriptRoot 'cleanup-volume-fixture.ps1')
         $volumeFixture = New-CleanupFixtureVolume $folder $id $account.SID
-        Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root) --hosted-vhd-fixture" 'separate-volume journal binds archive to native volume identity'
+        Invoke-StandardUserFixture "$name $id prepare $($volumeFixture.Root) --hosted-vhd-fixture" 'separate-volume journal binds distinct original and archive native volume identities'
         Dismount-CleanupFixtureVolume $volumeFixture
         Invoke-StandardUserFixture "$name $id offline $($volumeFixture.Root) --hosted-vhd-fixture" 'public restoration does not fall back to another archive location'
         $replacementId = [Guid]::NewGuid().ToString('N')
