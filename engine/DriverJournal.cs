@@ -335,10 +335,9 @@ namespace Wsm
                 "Present","ConfigManagerErrorCode");
             if (pnp==null || Object.Equals(pnp[0],false)) return new ObservedDriver { Present=false };
             if (!Object.Equals(pnp[0],true)) throw new InvalidOperationException("Device presence is unknown.");
-            var signed=Values("SELECT InfName FROM Win32_PnPSignedDriver"+match,"InfName");
             var active=DriverNative.GetActive(instance);
-            if (signed==null || !String.Equals(signed[0] as string,active.Inf,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("WMI and SetupAPI have not confirmed the same active INF.");
+            if (!String.Equals(DriverNative.LiveInf(instance),active.Inf,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Configuration Manager and SetupAPI disagree on the active INF.");
             uint? code=pnp[1]==null?(uint?)null:Convert.ToUInt32(pnp[1],CultureInfo.InvariantCulture);
             if (active.ProblemCode<0 || (code.HasValue && code.Value!=(uint)active.ProblemCode)) code=null;
             return new ObservedDriver { Present=true, Inf=active.Inf, Hash=active.Hash, Section=active.Section,

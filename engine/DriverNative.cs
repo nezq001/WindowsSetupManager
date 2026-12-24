@@ -82,6 +82,26 @@ namespace Wsm
         [DllImport("setupapi.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
         private static extern bool SetupDiGetDevicePropertyW(IntPtr set, ref Device device, ref Property key, out uint type, byte[] buffer, int size, out int needed, uint flags);
         [DllImport("cfgmgr32.dll")] private static extern uint CM_Get_DevNode_Status(out uint status, out uint problem, uint devInst, uint flags);
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+        private static extern uint CM_Locate_DevNodeW(out uint node,string instance,uint flags);
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+        private static extern uint CM_Get_DevNode_PropertyW(uint node,ref Property key,out uint type,byte[] data,ref uint size,uint flags);
+
+        // Query the live devnode independently of the SetupAPI enumeration. The WMI
+        // signed-driver inventory may still report the previous package after a bind.
+        internal static string LiveInf(string instance) {
+            uint node,type;
+            var key=new Property {Set=DriverProperties,Id=5};
+            var data=new byte[1024];
+            uint size=(uint)data.Length;
+            if(String.IsNullOrWhiteSpace(instance) || CM_Locate_DevNodeW(out node,instance,0)!=0 ||
+                CM_Get_DevNode_PropertyW(node,ref key,out type,data,ref size,0)!=0 ||
+                type!=18 || size<4 || size>data.Length || size%2!=0 || data[size-1]!=0 || data[size-2]!=0)
+                throw new InvalidDataException("Configuration Manager could not verify the active INF.");
+            string inf=Encoding.Unicode.GetString(data,0,(int)size-2);
+            if(!BaseInf(inf)) throw new InvalidDataException("Invalid active INF name.");
+            return inf;
+        }
         [DllImport("setupapi.dll", SetLastError=true)] private static extern bool SetupDiBuildDriverInfoList(IntPtr set, ref Device device, int type);
         [DllImport("setupapi.dll")] private static extern bool SetupDiDestroyDriverInfoList(IntPtr set, ref Device device, int type);
         [DllImport("setupapi.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
