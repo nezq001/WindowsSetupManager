@@ -36,7 +36,7 @@ prepare() {
     test -s "$work/media/$bundle/netkvm.cat"
     rm "$work/$bundle.iso"
   done
-  cp tests/driver-vm/{Autounattend.xml,guest.ps1} tests/driver-lab-evidence.ps1 "$work/media/"
+  cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
   sed 's/\r\?$/\r/' tests/driver-vm/winquora-lab-bootstrap.cmd >"$work/media/winquora-lab-bootstrap.cmd"
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
 }

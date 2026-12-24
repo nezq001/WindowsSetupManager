@@ -64,14 +64,12 @@ function Confirm-Catalog([string]$Directory) {
 }
 
 function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [string[]]$ExpectedText) {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    if (!('LabDialog' -as [type])) {
+        Add-Type -Path (Join-Path $root 'LabDialog.cs')
+    }
     $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
-    $pidCondition = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
-    $textCondition = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
     $confirmed = $false
-    $deadline = [datetime]::UtcNow.AddMinutes(5)
+    $deadline = [datetime]::UtcNow.AddMinutes(3)
     while ([datetime]::UtcNow -lt $deadline) {
         $process.Refresh()
         if ($process.HasExited) {
@@ -81,40 +79,27 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
             Write-Lab "BROKER $Verb exit=$($process.ExitCode)"
             return
         }
-        foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll(
-            [Windows.Automation.TreeScope]::Children, $pidCondition)) {
-            if ($window.Current.Name -notlike 'Winquora*Driver Center') { continue }
-            $visible = foreach ($control in $window.FindAll([Windows.Automation.TreeScope]::Descendants,
-                [Windows.Automation.Condition]::TrueCondition)) {
-                $control.Current.Name
-                $pattern = $null
-                if ($control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
-                    $pattern.Current.Value
-                }
-                if ($control.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-                    $pattern.DocumentRange.GetText(32768)
-                }
-            }
-            $description = $visible -join [Environment]::NewLine
-            $buttons = @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $textCondition) |
-                Where-Object { $_.Current.Name -ceq $Button })
+        $window = $process.MainWindowHandle
+        if ($window -ne [IntPtr]::Zero -and $process.MainWindowTitle -like 'Winquora*Driver Center') {
+            $controls = [LabDialog]::Children($window,$process.Id)
+            $description = $controls.Text -join [Environment]::NewLine
+            $buttons = @($controls | Where-Object { $_.IsButton -and $_.Text.Replace('&','') -ceq $Button })
             if ($buttons.Count -eq 1 -and !$confirmed) {
                 foreach ($value in $ExpectedText) {
-                    if ($description.IndexOf($value, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
-                        throw "$Verb dialog did not show expected selection $value."
+                    if ($description.IndexOf($value,[StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                        throw "$Verb missing expected selection $value."
                     }
                 }
-                $null = $buttons[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                [LabDialog]::Click($window,$buttons[0].Handle,$process.Id)
+                Write-Lab "CONFIRMED $Verb $Button"
                 $confirmed = $true
-            } else {
-                $dialogButtons = @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $textCondition) |
-                    ForEach-Object { $_.Current.Name })
-                if ($dialogButtons -contains 'OK') { throw "$Verb reported: $description" }
+            } elseif ($controls.Text -contains 'OK') {
+                throw "$Verb reported: $description"
             }
         }
         Start-Sleep -Seconds 1
     }
-    throw "$Verb exceeded its confirmation or completion deadline."
+    throw "$Verb deadline. Confirmed=$confirmed. $description"
 }
 
 function Test-OfflineLaunch([string]$Executable) {
@@ -153,7 +138,7 @@ try {
             return
         }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
-        foreach ($file in @('guest.ps1','driver-lab-evidence.ps1','Winquora-Setup.exe','portable.zip','old','new')) {
+        foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winquora-Setup.exe','portable.zip','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
         $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
