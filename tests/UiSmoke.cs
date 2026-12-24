@@ -371,6 +371,7 @@ namespace Wsm.Tests
                 Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Read-only check requires administrator access.":"Проверка без исправлений требует прав администратора.")),"Missing filesystem-check permission explanation.");
             }
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage events":"События накопителей")),"Missing read-only storage event diagnostics.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
             Assert(categoryButtons.Length==3,"Missing category selection controls.");
             foreach(var button in categoryButtons)button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -497,6 +498,8 @@ namespace Wsm.Tests
             Func<StackPanel> panel=()=>Field<StackPanel>("body");
             Func<string,CheckBox> option=key=>Descendants<CheckBox>(panel()).Single(box=>Equals(box.Tag,key));
             Func<Button> scan=()=>Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы"));
+            Func<ComboBox> age=()=>Descendants<ComboBox>(panel()).Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)==
+                (english?"Minimum file age":"Минимальный возраст файлов"));
             Assert(keys.All(key=>option(key).IsChecked==true&&System.Windows.Automation.AutomationProperties.GetName(option(key)).StartsWith(
                 english?"Scan category: ":"Сканировать категорию: "))&&Field<CancellationTokenSource>("cleanupScan")==null,
                 "Cleanup categories are missing accessible default choices or started an automatic scan.");
@@ -526,7 +529,7 @@ namespace Wsm.Tests
             typeof(Shell).GetField("cleanupDestinationCancellation",Private).SetValue(window,destinationCancel);
             Call("Go","storage");Pump();Call("Go","storage");Pump();
             Assert(Object.ReferenceEquals(Field<Task<StorageCleanupDestination[]>>("cleanupDestinationRead"),pendingDestination.Task)&&
-                keys.All(key=>!option(key).IsEnabled)&&!scan().IsEnabled,"Pending volume discovery was duplicated or left scan categories active.");
+                keys.All(key=>!option(key).IsEnabled)&&!age().IsEnabled&&!scan().IsEnabled,"Pending volume discovery was duplicated or left scan filters active.");
             Call("CompleteCleanupDestinationRead",pendingDestination.Task,destinationCancel,Field<int>("revision"));
             Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel volume discovery":"Отменить поиск томов"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -552,7 +555,7 @@ namespace Wsm.Tests
             typeof(Shell).GetField("cleanupReleaseReviewCancellation",Private).SetValue(window,reviewCancel);
             Call("Go","storage");Pump();Call("Go","storage");Pump();
             Assert(Object.ReferenceEquals(Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead"),pendingReview.Task)&&
-                keys.All(key=>!option(key).IsEnabled)&&!scan().IsEnabled,"Pending backup review was duplicated or left scan categories active.");
+                keys.All(key=>!option(key).IsEnabled)&&!age().IsEnabled&&!scan().IsEnabled,"Pending backup review was duplicated or left scan filters active.");
             Call("CompleteCleanupBackupReview",pendingReview.Task,reviewCancel,Field<int>("revision"));
             Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel backup verification":"Отменить проверку архива"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -564,8 +567,63 @@ namespace Wsm.Tests
                 Field<string>("cleanupReleaseReviewPath")==null&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
                 (english?"Backup verification cancelled.":"Проверка архива отменена.")),
                 "Cancelled archive review accepted late verification or retained its pending request.");
-            Assert(keys.All(key=>option(key).IsEnabled)&&scan().IsEnabled,"Scan categories did not become available after cancelling review.");
+            Assert(keys.All(key=>option(key).IsEnabled)&&age().IsEnabled&&scan().IsEnabled,"Scan filters did not become available after cancelling review.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void CleanupMinimumAgeSelection(bool english)
+        {
+            Assert(Field<int>("cleanupMinimumAgeDays")==14,"The default cleanup minimum age must remain 14 days.");
+            var file=CleanupFixture("winquora-age-fixture.tmp","Temp",4096);
+            typeof(StorageCleanupCandidate).GetProperty("LastWriteUtc").SetValue(file,DateTime.UtcNow.AddDays(-45),null);
+            var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{file}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,file.SizeBytes,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-age-backup"),null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            selected.Add(file);
+            Call("Go","storage");Pump();
+            Func<StackPanel> panel=()=>Field<StackPanel>("body");
+            Func<ComboBox> age=()=>Descendants<ComboBox>(panel()).Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)==
+                (english?"Minimum file age":"Минимальный возраст файлов"));
+            Action<int> choose=days=>{var control=age();control.SelectedItem=control.Items.OfType<ComboBoxItem>().Single(i=>Equals(i.Tag,days));Pump();};
+            Assert(age().IsEnabled&&age().Items.OfType<ComboBoxItem>().Select(i=>(int)i.Tag).SequenceEqual(new[]{14,30,90})&&
+                Equals(((ComboBoxItem)age().SelectedItem).Tag,14)&&
+                age().Items.OfType<ComboBoxItem>().All(i=>!String.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(i)))&&
+                Field<CancellationTokenSource>("cleanupScan")==null,"Minimum age selector lacks accessible exact choices/default or started a scan.");
+            Assert(Descendants<TextBlock>(panel()).Any(t=>t.Text==(english?"Minimum age in this scan: 14 days":"Минимальный возраст в этом сканировании: 14 дней")),
+                "The preview does not show its bound default age.");
+            choose(30);
+            Assert(Field<int>("cleanupMinimumAgeDays")==30&&Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0&&
+                Field<CancellationTokenSource>("cleanupScan")==null&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Minimum file age changed. Scan files again.":"Минимальный возраст изменён. Выполните новое сканирование.")),
+                "Changing minimum age did not invalidate the prior preview and file selection.");
+            Call("Go","storage");Pump();
+            Assert(Equals(((ComboBoxItem)age().SelectedItem).Tag,30),"Selected minimum age was lost on rendering.");
+            Call("ChangeCleanupMinimumAge",7,false);
+            Assert(Field<int>("cleanupMinimumAgeDays")==30,"Unsupported weaker age was accepted by the UI.");
+            var older=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
+                new object[]{new[]{file},new[]{"Temp"},30},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(older,file.SizeBytes,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(older,preview.BackupDirectory,null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,older);
+            selected.Add(file);
+            Call("Go","storage");Pump();
+            Assert(Descendants<TextBlock>(panel()).Any(t=>t.Text==(english?"Minimum age in this scan: 30 days":"Минимальный возраст в этом сканировании: 30 дней")),
+                "A stricter preview does not show its immutable age snapshot.");
+            choose(90);
+            Assert(Field<int>("cleanupMinimumAgeDays")==90&&Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0,
+                "Changing the threshold to 90 days retained a stale preview.");
+            // A stale injected preview must show its actual scope and cannot enable review.
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,older);
+            selected.Add(file);
+            Call("Go","storage");Pump();
+            Assert(Descendants<TextBlock>(panel()).Any(t=>t.Text==(english?"Minimum age in this scan: 30 days":"Минимальный возраст в этом сканировании: 30 дней"))&&
+                !Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Review and clean…":"Просмотр и очистка…")).IsEnabled,
+                "A stale age-bound preview was relabelled or allowed cleanup review.");
+            choose(14);
+            Assert(Field<int>("cleanupMinimumAgeDays")==14&&Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0&&
+                Field<CancellationTokenSource>("cleanupScan")==null,"Returning to the default age retained a stale preview or launched a scan.");
         }
 
         private static void CleanupBackupVerification(bool english)
@@ -789,6 +847,8 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,dependencyLabel)&&b.IsEnabled&&
                 System.Windows.Automation.AutomationProperties.GetName(b)==dependencyLabel),
                 "Protected services retain the accessible read-only dependency view from the observed inventory.");
+            Assert(!Descendants<Button>(details).Any(b=>Equals(b.Content,english?"Review recovery readiness":"Проверить готовность восстановления")),
+                "Protected service received a review for an unsupported journal scope.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(list.Items.OfType<ListBoxItem>().All(i=>((ServiceEntry)i.Tag).Supported),"Manageable-only service filter included protected services.");
             allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -805,17 +865,21 @@ namespace Wsm.Tests
             var detail=new StackPanel();
             Func<string,bool> button=label=>Descendants<Button>(detail).Any(b=>Equals(b.Content,label));
             string start=english?"Start service":"Запустить службу",stop=english?"Stop service":"Остановить службу",restore=english?"Restore original runtime state":"Восстановить исходное состояние службы";
+            string review=english?"Review recovery readiness":"Проверить готовность восстановления";
             Call("ShowServiceDetail",detail,entry,true);
-            Assert(button(start)&&!button(stop)&&!button(restore),"A supported stopped service should offer only the runtime start action.");
+            Assert(button(start)&&!button(stop)&&!button(restore)&&!button(review),"A supported stopped service without a journal should offer only the runtime start action.");
             entry.State="Running";entry.RuntimeObservation=running;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(stop)&&!button(start),"A supported running service should offer only the runtime stop action.");
             entry.RuntimeBackup=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=config,Original=stopped,
                 Target=ServiceRuntimeState.Running,VerifiedTarget=running};
             detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(restore)&&!button(start)&&!button(stop)&&!button(english?"Automatic":"Автоматически"),"Pending runtime recovery must block unrelated service changes.");
+            Assert(Descendants<Button>(detail).Any(b=>Equals(b.Content,review)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b)==review),"Recorded service recovery offers an accessible read-only readiness review.");
             entry.RuntimeBackup.Version=2;entry.RuntimeBackup.RestorePending=true;
             detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(!button(restore)&&!button(start)&&!button(stop),"An unconfirmed inverse runtime request must not offer another service control.");
+            Assert(button(review),"An unconfirmed inverse runtime request retains the read-only review.");
             entry.State="Stopped";entry.RuntimeObservation=stopped;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(restore)&&!button(start)&&!button(stop),"Observed original runtime state permits journal finalization only.");
             entry.State="Running";entry.RuntimeObservation=running;
@@ -828,6 +892,7 @@ namespace Wsm.Tests
                 Mode=ServiceStartupMode.Automatic};
             entry.Configuration=automatic;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(!button(startupRestore)&&!button(start)&&!button(stop),"Legacy unverified startup target cannot offer automatic reverse control.");
+            Assert(button(review),"Legacy unverified startup target retains the read-only review.");
             entry.Backup.Version=2;entry.Backup.VerifiedTarget=true;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(startupRestore),"Verified startup target offers an explicit rollback review.");
             entry.Backup.RestorePending=true;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
@@ -835,7 +900,9 @@ namespace Wsm.Tests
             entry.Configuration=config;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(startupRestore),"Observed original startup configuration permits journal finalization.");
             entry.Backup=null;entry.Dependents=new[]{"FixtureDependent"};detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
-            Assert(!button(start)&&!button(stop),"Dependent services should suppress runtime changes.");
+            Assert(!button(start)&&!button(stop)&&!button(review),"Dependent services suppress runtime changes while no journal is recorded.");
+            entry.Supported=false;entry.Error="Fixture journal unavailable";detail.Children.Clear();Call("ShowServiceDetail",detail,entry,false);
+            Assert(button(review)&&!button(start)&&!button(stop),"A supported catalog name with an unreadable journal retains read-only review under normal rights.");
         }
 
         [STAThread]
@@ -900,6 +967,7 @@ namespace Wsm.Tests
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
+                    CleanupMinimumAgeSelection(english);
                     CleanupBackupVerification(english);
                     StorageHealthSelection(english);
                     ServiceInventory(english);

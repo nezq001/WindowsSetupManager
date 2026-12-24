@@ -175,3 +175,22 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Complete versioned build emitted 817 explicit PASS lines, including 138 storage cleanup checks, 242 service journal/control checks and exact UTC timestamp mapping in Recovery Center. The installer reports 0.1.0-alpha.18 and the portable app entry matches the build artifact hash. The two unprivileged local symlink fixture skips remain hosted acceptance cases.
 - All 17 bilingual UI pages and 12 diagnostic reports passed. UI fixtures verify the ordinary read-only archive action, raw versus payload-only results, unavailable and corrupted states, and cancellation that discards a late result without showing mutation confirmation.
 - Expanded guarded hosted labs compiled and parsed locally. They will exercise actual public archive verification without changing journal/source/archive data, same-length gzip-header tampering and raw hash refusal, actual external volume verification, and independent service apply and restore processes observing durable journal timestamps. No native mutation path ran on the owner's computer.
+
+### Published alpha.18
+
+- [CI run 51472807204](https://github.com/nezq001/WindowsSetupManager/actions/runs/51472807204) passed the full build/release gate. Native hosted archive verification, gzip-header integrity refusal, external-volume verification and independent service apply/restore processes passed along with all prior guarded tests.
+- [Published prerelease v0.1.0-alpha.18](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.18) downloaded and verified against its published manifest.
+- Setup 5d4e2946bb259972586627b5248d22917f3ce758b2e753307b351a6f0627ecea.
+- Portable 3c58af61756d9a451db74ed8a3c75f5aa0ca4178896767817dd4b07295d88a4a.
+- [Repeated hosted regression 51473486595](https://github.com/nezq001/WindowsSetupManager/actions/runs/51473486595) and [compatibility matrix 51473491416](https://github.com/nezq001/WindowsSetupManager/actions/runs/51473491416) started against the published source.
+
+### Alpha.18 repeated hosted regression and compatibility
+
+- [Stress run 51473486595](https://github.com/nezq001/WindowsSetupManager/actions/runs/51473486595) completed 20 consecutive suites. Downloaded logs confirm 816 explicit PASS lines per suite, 16,320 total, and zero skipped fixtures. The actual separate-volume replacement and remount lab and the standard-user fixture-only outbound block passed.
+- [Compatibility matrix 51473491416](https://github.com/nezq001/WindowsSetupManager/actions/runs/51473491416) passed on both Windows Server 2022 and 2025 hosted runners including independent service journal apply/restore processes and protected archive verification. Both runner checksum artifacts were downloaded. Windows 11 consumer hardware acceptance remains separate.
+
+## 0.1.0-alpha.19 — local candidate verification
+
+- Full versioned `build.ps1 -Test -Package` passed with 871 explicit PASS lines, including 150 storage cleanup, 18 storage-event diagnostic and 24 service recovery readiness checks. Two symbolic-link fixtures require hosted privilege and are skipped locally. Installer version is 0.1.0-alpha.19; the portable application entry matches the build executable SHA-256.
+- All 17 bilingual pages and 12 read-only diagnostic sections passed. UI fixtures exercise 14/30/90-day choices, stale-preview invalidation and final age binding, storage-event control availability and recovery readiness availability for valid, pending, legacy and unreadable journal states. The read-only owner-PC storage event probe reviewed and matched seven entries within its window with completed status; event contents were kept local.
+- The guarded hosted SCM fixture additions compiled locally and check the fresh readiness review during actual native startup/runtime recovery, including journal immutability and unchanged current mode/state/process identity. Actual service control, separate-volume backup and filesystem checks remain hosted-only.

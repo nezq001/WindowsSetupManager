@@ -29,8 +29,12 @@ namespace Wsm
     {
         private readonly StorageCleanupCandidate[] candidates;
         private readonly string[] categories;
+        private readonly int minimumAgeDays;
+        private readonly DateTime ageCutoffUtc;
         public StorageCleanupCandidate[] Candidates { get { return (StorageCleanupCandidate[])candidates.Clone(); } }
         public string[] Categories { get { return (string[])categories.Clone(); } }
+        public int MinimumAgeDays { get { return minimumAgeDays; } }
+        internal DateTime AgeCutoffUtc { get { return ageCutoffUtc; } }
         public int SkippedCount { get; internal set; }
         public int ExaminedCount { get; internal set; }
         public bool IsLimited { get; internal set; }
@@ -42,9 +46,15 @@ namespace Wsm
         internal string Scope;
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows) : this(rows, StorageCleanup.AllCategories()) { }
         internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories)
+            : this(rows, selectedCategories, StorageCleanup.DefaultMinimumAgeDays) { }
+        internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories, int ageDays)
+            : this(rows, selectedCategories, ageDays, StorageCleanup.CutoffForMinimumAge(ageDays)) { }
+        internal StorageCleanupPreview(StorageCleanupCandidate[] rows, string[] selectedCategories, int ageDays, DateTime reviewedCutoffUtc)
         {
             candidates = (StorageCleanupCandidate[])rows.Clone();
             categories = (string[])selectedCategories.Clone();
+            minimumAgeDays = ageDays;
+            ageCutoffUtc = reviewedCutoffUtc;
         }
     }
     public sealed class StorageCleanupDestination
@@ -178,7 +188,8 @@ namespace Wsm
     }
     public static class StorageCleanup
     {
-        private const int AgeDays = 14, MaxFiles = 2000, MaxVisited = 20000;
+        public const int DefaultMinimumAgeDays = 14;
+        private const int MaxFiles = 2000, MaxVisited = 20000;
         private const long MaxFileBytes = 128L * 1024 * 1024, MaxBytes = 1024L * 1024 * 1024;
         private const long WorkspaceReserve = 32L * 1024 * 1024, WorkspaceFixedOverhead = 1024L * 1024;
         public const long ExternalJournalWorkspaceBytes = 4L * 1024 * 1024;
@@ -212,6 +223,9 @@ namespace Wsm
         public static StorageCleanupPreview Preview(CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
             StorageCleanupDestination destination, IEnumerable<string> categories)
         { return Preview(LocalDirectory, cancel, progress, destination, LocalAccess, categories); }
+        public static StorageCleanupPreview Preview(CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            StorageCleanupDestination destination, IEnumerable<string> categories, int minimumAgeDays)
+        { return Preview(LocalDirectory, cancel, progress, destination, LocalAccess, categories, minimumAgeDays); }
         public static StorageCleanupDestination[] BackupDestinations() { return BackupDestinations(LocalDirectory, LocalAccess); }
         public static StorageCleanupDestination[] BackupDestinations(CancellationToken cancel)
         { return BackupDestinations(LocalDirectory, LocalAccess, cancel); }
@@ -232,6 +246,30 @@ namespace Wsm
         { return VerifyBackup(LocalDirectory, reviewed, LocalAccess, cancel); }
 
         internal static string[] AllCategories() { return new[] { "Temp", "Shader", "Thumbnail" }; }
+        private static void ValidateMinimumAge(int minimumAgeDays)
+        {
+            if (minimumAgeDays != 14 && minimumAgeDays != 30 && minimumAgeDays != 90)
+                throw new ArgumentOutOfRangeException("minimumAgeDays", "Select a minimum age of 14, 30 or 90 days.");
+        }
+        internal static DateTime CutoffForMinimumAge(int minimumAgeDays)
+        {
+            ValidateMinimumAge(minimumAgeDays);
+            return DateTime.UtcNow.AddDays(-minimumAgeDays);
+        }
+        private static bool MeetsAge(CleanupFileIdentity identity, DateTime cutoffUtc)
+        {
+            long cutoff = cutoffUtc.ToFileTimeUtc();
+            return identity.Created >= 0 && identity.Modified >= 0 && identity.Created <= cutoff && identity.Modified <= cutoff;
+        }
+        private static void RequireReviewedMinimumAge(CleanupFileIdentity identity, StorageCleanupPreview preview)
+        {
+            // Enforce both the original preview cutoff and current time. A
+            // later clock change or a substituted cutoff cannot loosen scope.
+            DateTime currentCutoff = DateTime.UtcNow.AddDays(-preview.MinimumAgeDays);
+            DateTime cutoff = preview.AgeCutoffUtc < currentCutoff ? preview.AgeCutoffUtc : currentCutoff;
+            if (!MeetsAge(identity, cutoff))
+                throw new IOException("File no longer meets the reviewed minimum age.");
+        }
         private static string[] ValidateCategories(IEnumerable<string> categories)
         {
             if (categories == null) throw new ArgumentNullException("categories");
@@ -253,19 +291,26 @@ namespace Wsm
             IEnumerable<string> categories)
         { return Preview(scope, cancel, progress, null, LocalAccess, categories); }
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            IEnumerable<string> categories, int minimumAgeDays)
+        { return Preview(scope, cancel, progress, null, LocalAccess, categories, minimumAgeDays); }
+        internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
             StorageCleanupDestination destination, CleanupDestinationAccess access)
         { return Preview(scope, cancel, progress, destination, access, AllCategories()); }
         internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
             StorageCleanupDestination destination, CleanupDestinationAccess access, IEnumerable<string> categories)
+        { return Preview(scope, cancel, progress, destination, access, categories, DefaultMinimumAgeDays); }
+        internal static StorageCleanupPreview Preview(string scope, CancellationToken cancel, IProgress<StorageCleanupScanProgress> progress,
+            StorageCleanupDestination destination, CleanupDestinationAccess access, IEnumerable<string> categories, int minimumAgeDays)
         {
             cancel.ThrowIfCancellationRequested();
             var selectedCategories = ValidateCategories(categories);
+            ValidateMinimumAge(minimumAgeDays);
             if (destination != null) ValidateDestination(scope, destination, access, cancel);
             var rows = new List<StorageCleanupCandidate>();
             int visited = 0, skipped = 0;
             long total = 0;
             bool limited = false;
-            DateTime cutoff = DateTime.UtcNow.AddDays(-AgeDays);
+            DateTime cutoff = DateTime.UtcNow.AddDays(-minimumAgeDays);
             var clock = Stopwatch.StartNew();
             long lastReport = 0;
             int intermediateReports = 0;
@@ -321,7 +366,7 @@ namespace Wsm
                                 {
                                     CleanupFileIdentity identity = Inspect(handle, path);
                                     DateTime stamp = DateTime.FromFileTimeUtc(identity.Modified);
-                                    if (stamp > cutoff || DateTime.FromFileTimeUtc(identity.Created) > cutoff ||
+                                    if (!MeetsAge(identity, cutoff) ||
                                         identity.Size <= 0 || identity.Size > MaxFileBytes || identity.Size > MaxBytes - total)
                                     { skipped++; continue; }
                                     using (var stream = new FileStream(handle, FileAccess.Read))
@@ -350,7 +395,7 @@ namespace Wsm
             cancel.ThrowIfCancellationRequested();
             report(lastCategory, true, true);
             cancel.ThrowIfCancellationRequested();
-            return new StorageCleanupPreview(rows.ToArray(), selectedCategories) { Scope = scope, Destination = destination,
+            return new StorageCleanupPreview(rows.ToArray(), selectedCategories, minimumAgeDays, cutoff) { Scope = scope, Destination = destination,
                 BackupDirectory = destination == null ? BackupRoot(scope) : destination.BackupDirectory,
                 IsLimited = limited, SkippedCount = skipped, TotalBytes = total, ExaminedCount = visited, FreeBytes = free,
                 BackupFreeBytes = backupFree };
@@ -550,10 +595,15 @@ namespace Wsm
         {
             if (preview == null || selected == null || !String.Equals(scope, preview.Scope, StringComparison.Ordinal))
                 throw new InvalidOperationException("A current cleanup preview is required.");
+            ValidateMinimumAge(preview.MinimumAgeDays);
+            if (preview.AgeCutoffUtc.Kind != DateTimeKind.Utc || preview.AgeCutoffUtc < DateTime.FromFileTimeUtc(0))
+                throw new InvalidOperationException("Invalid cleanup preview age cutoff.");
             var approved = new HashSet<StorageCleanupCandidate>(preview.Candidates);
             var categories = new HashSet<string>(preview.Categories, StringComparer.Ordinal);
             var selection = selected.Distinct().ToArray();
-            if (selection.Any(x => x == null || !approved.Contains(x) || !categories.Contains(x.Category)))
+            if (selection.Any(x => x == null || !approved.Contains(x) || !categories.Contains(x.Category) ||
+                x.Identity == null || x.LastWriteUtc.Kind != DateTimeKind.Utc ||
+                x.LastWriteUtc != DateTime.FromFileTimeUtc(x.Identity.Modified)))
                 throw new InvalidOperationException("Unknown preview selection.");
             var destination = preview.Destination;
             FileSystemCheckSnapshot volume = null;
@@ -598,7 +648,7 @@ namespace Wsm
                             if (volume != null) { item.ArchiveVolumeId = volume.VolumeId; item.ArchiveVolumeSerial = volume.SerialNumber; }
                             SetArchiveLocation(scope, item, volume, access);
                             if (!localSpace) item.Message = "Insufficient or unavailable local journal workspace.";
-                            else RemoveOne(scope, item, cancel, availableSpace);
+                            else RemoveOne(scope, item, preview, cancel, availableSpace);
                             items.Add(item);
                         }
                     }
@@ -616,7 +666,8 @@ namespace Wsm
             }
             return result;
         }
-        private static void RemoveOne(string scope, StorageCleanupHistoryItem item, CancellationToken cancel, Func<string, long> availableSpace)
+        private static void RemoveOne(string scope, StorageCleanupHistoryItem item, StorageCleanupPreview preview,
+            CancellationToken cancel, Func<string, long> availableSpace)
         {
             bool ready = false;
             string stage = "source allowlist", discardFailure = null;
@@ -630,7 +681,10 @@ namespace Wsm
                     using (SafeFileHandle handle = OpenOrdinary(item.Path, Read | Delete, 0))
                     {
                         stage = "source identity verification";
-                        if (!item.Identity.Matches(Inspect(handle, item.Path))) throw new IOException("File changed after preview.");
+                        var currentIdentity = Inspect(handle, item.Path);
+                        if (!item.Identity.Matches(currentIdentity)) throw new IOException("File changed after preview.");
+                        stage = "reviewed minimum age verification";
+                        RequireReviewedMinimumAge(currentIdentity, preview);
                         stage = "source read stream";
                         using (var source = new FileStream(handle, FileAccess.Read))
                         {
@@ -728,8 +782,11 @@ namespace Wsm
                                             item.ArchivePresent = true;
                                             cancel.ThrowIfCancellationRequested();
                                             stage = "final source identity and permissions verification";
-                                            if (!item.Identity.Matches(Inspect(handle, item.Path)) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
+                                            var finalIdentity = Inspect(handle, item.Path);
+                                            if (!item.Identity.Matches(finalIdentity) || SourceSecurity(source) != item.Identity.SecurityDescriptor)
                                                 throw new IOException("File changed after backup.");
+                                            stage = "final reviewed minimum age verification";
+                                            RequireReviewedMinimumAge(finalIdentity, preview);
                                             stage = "final backup volume verification";
                                             EnsureCurrentArchiveVolume(item);
                                             stage = "final archive native file verification";

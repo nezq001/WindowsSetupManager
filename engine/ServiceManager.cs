@@ -165,7 +165,7 @@ namespace Wsm
         {
             return ticks.HasValue&&ValidCreationTicks(ticks)?(DateTime?)new DateTime(ticks.Value,DateTimeKind.Utc):null;
         }
-        private static void ValidateBackup(ServiceBackup backup,string name)
+        internal static void ValidateBackup(ServiceBackup backup,string name)
         {
             Guid id;
             if(backup==null || (backup.Version!=1&&backup.Version!=2) || (backup.Version==1&&(backup.VerifiedTarget||backup.RestorePending)) ||
@@ -305,7 +305,7 @@ namespace Wsm
             }
         }
 
-        private static void CheckCurrent(IServiceConfiguration service,ServiceSnapshot expected,ServiceStartupMode target,bool requireReversibleDisable=false)
+        internal static void CheckCurrent(IServiceConfiguration service,ServiceSnapshot expected,ServiceStartupMode target,bool requireReversibleDisable=false)
         {
             if(!expected.Matches(service.Read()))throw new InvalidOperationException("Service configuration changed. Refresh and review the backup.");
             if(target==ServiceStartupMode.Disabled||(requireReversibleDisable&&expected.Mode==ServiceStartupMode.Disabled)){
@@ -358,7 +358,7 @@ namespace Wsm
             }
         }
 
-        private sealed class RegistryServiceBackups : IServiceBackupStore
+        internal sealed class RegistryServiceBackups : IServiceBackupStore
         {
             private const string JournalPath=@"SOFTWARE\WindowsSetupManager\ServiceTransactions";
             private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=8};}

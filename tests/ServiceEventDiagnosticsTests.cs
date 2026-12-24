@@ -10,7 +10,7 @@ internal static class ServiceEventDiagnosticsTests
     private const string Name="FixtureService", Display="Fixture Service";
     private static readonly DateTime Now=new DateTime(2026,1,12,12,0,0,DateTimeKind.Utc);
 
-    private sealed class Record : IServiceEventRecord
+    private sealed class Record : ILocalEventRecord
     {
         internal string Provider=ServiceEventDiagnostics.ProviderName,Log=ServiceEventDiagnostics.LogName;
         internal byte? Severity=2;
@@ -37,7 +37,7 @@ internal static class ServiceEventDiagnosticsTests
         }
         public void Dispose(){Disposed=true;}
     }
-    private sealed class Reader : IServiceEventReader
+    private sealed class Reader : ILocalEventReader
     {
         private readonly Queue<Record> records;
         internal int Reads,VerifyCalls;
@@ -45,7 +45,7 @@ internal static class ServiceEventDiagnosticsTests
         internal Action<int,TimeSpan> BeforeRead;
         internal readonly List<TimeSpan> Timeouts=new List<TimeSpan>();
         internal Reader(params Record[] entries){records=new Queue<Record>(entries);}
-        public IServiceEventRecord Read(TimeSpan timeout,CancellationToken cancellation)
+        public ILocalEventRecord Read(TimeSpan timeout,CancellationToken cancellation)
         {
             Reads++;Timeouts.Add(timeout);
             if(BeforeRead!=null)BeforeRead(Reads,timeout);

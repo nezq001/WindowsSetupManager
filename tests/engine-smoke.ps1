@@ -35,6 +35,11 @@ class ReadOnlyProbe {
             serviceEvents.Matches.Any(e=>(e.Level!=2&&e.Level!=3)||e.TimeUtc<serviceEvents.WindowStartUtc||e.TimeUtc>serviceEvents.WindowEndUtc))return 10;
         Console.WriteLine("service events: {0} reviewed, {1} selected, status={2}, partial={3}",serviceEvents.Reviewed,
             serviceEvents.Matches.Length,serviceEvents.Status,serviceEvents.IsPartial);
+        var storageEvents=StorageEventDiagnostics.Read(System.Threading.CancellationToken.None);
+        if(storageEvents.Events==null||storageEvents.Reviewed>200||storageEvents.Events.Length>storageEvents.Reviewed||
+            storageEvents.Events.Any(e=>e.Level<1||e.Level>3||e.TimeUtc<storageEvents.WindowStartUtc||e.TimeUtc>storageEvents.WindowEndUtc))return 11;
+        Console.WriteLine("storage events: {0} reviewed, {1} matched, status={2}, partial={3}",storageEvents.Reviewed,
+            storageEvents.Events.Length,storageEvents.Status,storageEvents.IsPartial);
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}
         try { SystemEngine.ManagePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}

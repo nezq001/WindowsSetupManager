@@ -22,6 +22,9 @@ namespace Wsm
         private static readonly string[] CleanupScanCategoryOrder = { "Temp", "Shader", "Thumbnail" };
         private readonly HashSet<string> cleanupScanCategories = new HashSet<string>(CleanupScanCategoryOrder, StringComparer.Ordinal);
         private string cleanupScanCategoryFocus;
+        private static readonly int[] CleanupMinimumAgeChoices = { StorageCleanup.DefaultMinimumAgeDays, 30, 90 };
+        private int cleanupMinimumAgeDays = StorageCleanup.DefaultMinimumAgeDays;
+        private bool cleanupScanAgeFocus;
         private CancellationTokenSource cleanupScan;
         private StorageCleanupScanProgress cleanupLatestProgress;
         private TextBlock cleanupScanProgressText;
@@ -84,8 +87,8 @@ namespace Wsm
             var card = new StackPanel();
             card.Children.Add(Txt(T("Очистка с резервной копией", "Cleanup with backup"), 18, Fg, true));
             card.Children.Add(Txt(T(
-                "Выберите категории для проверки файлов текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
-                "Choose categories to scan the current user's files at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
+                "Выберите категории и минимальный возраст файлов текущего пользователя. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
+                "Choose categories and a minimum age for the current user's files. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
             card.Children.Add(Txt(T(@"Для эскизов проверяются только файлы thumbcache_*.db непосредственно в %LOCALAPPDATA%\Microsoft\Windows\Explorer. Заблокированные файлы пропускаются, Проводник продолжает работу.",
                 @"Thumbnail cleanup checks only thumbcache_*.db files directly in %LOCALAPPDATA%\Microsoft\Windows\Explorer. Locked files are skipped and Explorer keeps running."), 13, Muted, false));
             var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") +
@@ -103,11 +106,12 @@ namespace Wsm
             card.Children.Add(Txt(T("Перед созданием каждой копии проверяется свободное место на томе резервных копий. При недостатке места или невозможности его проверить файл пропускается.",
                 "Available space on the backup volume is checked before creating each backup. Files are skipped when space is insufficient or cannot be verified."), 13, Muted, false));
             RenderCleanupScanCategories(card);
+            RenderCleanupMinimumAge(card);
             var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             card.Children.Add(tools);
             var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
             scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
-                !cleanupDestinationUnavailable && cleanupScanCategories.Count > 0;
+                !cleanupDestinationUnavailable && cleanupScanCategories.Count > 0 && CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays);
             tools.Children.Add(scan);
             if (cleanupScan != null)
             {
@@ -228,11 +232,62 @@ namespace Wsm
             Render();
         }
 
+        private string CleanupAgeLabel(int days)
+        {
+            return String.Format(T("{0} дней", "{0} days"), days);
+        }
+
+        private void RenderCleanupMinimumAge(StackPanel card)
+        {
+            var heading = Txt(T("Минимальный возраст файлов", "Minimum file age"), 14, Fg, true);
+            heading.Margin = new Thickness(0, 8, 0, 4);
+            card.Children.Add(heading);
+            var selector = new ComboBox { IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null,
+                HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 190, MinHeight = 30 };
+            AutomationProperties.SetName(selector, T("Минимальный возраст файлов", "Minimum file age"));
+            foreach (int days in CleanupMinimumAgeChoices)
+            {
+                string label = CleanupAgeLabel(days) + (days == StorageCleanup.DefaultMinimumAgeDays ? T(" (по умолчанию)", " (default)") : String.Empty);
+                var option = new ComboBoxItem { Content = label, Tag = days };
+                AutomationProperties.SetName(option, label);
+                selector.Items.Add(option);
+                if (days == cleanupMinimumAgeDays) selector.SelectedItem = option;
+            }
+            selector.SelectionChanged += delegate
+            {
+                var option = selector.SelectedItem as ComboBoxItem;
+                if (option != null) ChangeCleanupMinimumAge((int)option.Tag, selector.IsKeyboardFocusWithin);
+            };
+            if (cleanupScanAgeFocus)
+            {
+                cleanupScanAgeFocus = false;
+                int token = revision;
+                selector.Loaded += delegate { if (!closed && token == revision) selector.Focus(); };
+            }
+            card.Children.Add(selector);
+            card.Children.Add(Txt(T("Возраст проверяется по дате создания и дате последнего изменения файла.",
+                "Both file creation and last modification must meet the selected age threshold."), 12, Muted, false));
+        }
+
+        private void ChangeCleanupMinimumAge(int days, bool restoreFocus)
+        {
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
+                !CleanupMinimumAgeChoices.Contains(days) || cleanupMinimumAgeDays == days) return;
+            cleanupMinimumAgeDays = days;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Минимальный возраст изменён. Выполните новое сканирование.",
+                "Minimum file age changed. Scan files again.");
+            cleanupScanAgeFocus = restoreFocus;
+            Render();
+        }
+
         private async void StartCleanupScan()
         {
             if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || cleanupDestinationUnavailable ||
-                cleanupScanCategories.Count == 0) return;
+                cleanupScanCategories.Count == 0 || !CleanupMinimumAgeChoices.Contains(cleanupMinimumAgeDays)) return;
             string[] categories = CleanupScanCategoryOrder.Where(cleanupScanCategories.Contains).ToArray();
+            int minimumAgeDays = cleanupMinimumAgeDays;
             var source = new CancellationTokenSource();
             cleanupScan = source;
             EventHandler cancelOnClose = delegate { source.Cancel(); };
@@ -252,7 +307,7 @@ namespace Wsm
                         cleanupScanProgressText.Text = CleanupProgressText(state);
                 });
                 var destination = cleanupDestination;
-                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination, categories));
+                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination, categories, minimumAgeDays));
                 source.Token.ThrowIfCancellationRequested();
                 cleanupPreview = preview;
                 cleanupScannedAt = DateTime.Now;
@@ -491,6 +546,11 @@ namespace Wsm
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
             summary.Children.Add(Txt(T("Категории проверки: ", "Scan scope categories: ") +
                 String.Join(", ", preview.Categories.Select(CleanupCategory)), 12, Muted, false));
+            summary.Children.Add(Txt(T("Минимальный возраст в этом сканировании: ", "Minimum age in this scan: ") +
+                CleanupAgeLabel(preview.MinimumAgeDays), 12, Muted, false));
+            if (preview.MinimumAgeDays != cleanupMinimumAgeDays)
+                summary.Children.Add(Txt(T("Выбран другой минимальный возраст. Выполните новое сканирование.",
+                    "A different minimum age is selected. Scan files again."), 13, Accent, true));
             summary.Children.Add(Txt(T("Папка резервных копий: ", "Backup folder: ") + preview.BackupDirectory, 12, Muted, false));
             if (separateVolume) summary.Children.Add(Txt(T("Доступно на исходном томе при сканировании: ", "Available on source volume at scan: ") +
                 CleanupSize(preview.FreeBytes), 13, Muted, false));
@@ -529,7 +589,8 @@ namespace Wsm
                 }
                 spaceWarning.Text = warning;
                 spaceWarning.Visibility = spaceWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                review.IsEnabled = cleanupSelected.Count > 0 && cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
+                review.IsEnabled = cleanupSelected.Count > 0 && preview.MinimumAgeDays == cleanupMinimumAgeDays &&
+                    cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
                     !cleanupDestinationUnavailable && StorageCleanup.CanMutate;
             };
             body.Children.Add(Surface(summary));
@@ -630,12 +691,16 @@ namespace Wsm
         private void ConfirmCleanup()
         {
             var preview = cleanupPreview;
-            if (preview == null || cleanupSelected.Count == 0 || cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
+            if (preview == null || preview.MinimumAgeDays != cleanupMinimumAgeDays || cleanupSelected.Count == 0 ||
+                cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
                 cleanupDestinationUnavailable || !StorageCleanup.CanMutate) return;
             var selected = preview.Candidates.Where(cleanupSelected.Contains).ToArray();
             var detail = new StringBuilder();
             detail.AppendLine(String.Format(T("Файлов: {0} · Объём: {1}", "Files: {0} · Size: {1}"), selected.Length,
                 CleanupSize(selected.Sum(item => item.SizeBytes))));
+            detail.AppendLine(T("Минимальный возраст в этом сканировании: ", "Minimum age in this scan: ") + CleanupAgeLabel(preview.MinimumAgeDays));
+            detail.AppendLine(T("Возраст по дате создания и последнего изменения будет проверен повторно.",
+                "The creation and last-modification age will be checked again."));
             detail.AppendLine();
             detail.AppendLine(T("Перед удалением каждого файла будет сохранена резервная копия. Файлы с изменившимся состоянием или недоступной резервной копией будут пропущены.",
                 "Each file is backed up before removal. Changed files and files that cannot be backed up will be skipped."));

@@ -76,7 +76,9 @@ public partial class Shell : Window {
             if(serviceReadCancellation!=null)serviceReadCancellation.Cancel();
             if(serviceRuntimeCancellation!=null)serviceRuntimeCancellation.Cancel();
             if(serviceEventCancellation!=null)serviceEventCancellation.Cancel();
+            if(serviceRecoveryReviewCancellation!=null)serviceRecoveryReviewCancellation.Cancel();
             if(storageHealthCancellation!=null)storageHealthCancellation.Cancel();
+            if(storageEventCancellation!=null)storageEventCancellation.Cancel();
             if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();
             if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();
             if(cleanupDestinationCancellation!=null)cleanupDestinationCancellation.Cancel();
@@ -151,7 +153,7 @@ public partial class Shell : Window {
         bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
             (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||
-            (storageHealthRead!=null&&!storageHealthRead.IsCompleted)||fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||busy;
+            (storageHealthRead!=null&&!storageHealthRead.IsCompleted)||fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||storageEventCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;

@@ -65,23 +65,6 @@ namespace Wsm
         internal int ReviewLimit=2000,MatchLimit=100,PropertyLimit=128,MessageLimit=4096;
         internal TimeSpan Budget=TimeSpan.FromSeconds(15),PerRead=TimeSpan.FromSeconds(2);
     }
-    internal interface IServiceEventRecord : IDisposable
-    {
-        string ProviderName {get;}
-        string LogName {get;}
-        byte? Level {get;}
-        DateTime? TimeCreated {get;}
-        int Id {get;}
-        long? RecordId {get;}
-        object[] StructuredFields();
-        string FormatMessage();
-    }
-    internal interface IServiceEventReader : IDisposable
-    {
-        IServiceEventRecord Read(TimeSpan timeout,CancellationToken cancellation);
-        void VerifyComplete();
-    }
-
     public static class ServiceEventDiagnostics
     {
         internal const string LogName="System",ProviderName="Service Control Manager";
@@ -99,11 +82,11 @@ namespace Wsm
             var watch=Stopwatch.StartNew();
             var limits=new ServiceEventLimits();
             return ReadCore(serviceName,token=>ReadNames(token,()=>watch.Elapsed>=limits.Budget),
-                ()=>new WindowsServiceEventReader(),DateTime.UtcNow,()=>watch.Elapsed,limits,cancellation);
+                ()=>new WindowsLocalEventReader(LogName,QueryFilter),DateTime.UtcNow,()=>watch.Elapsed,limits,cancellation);
         }
 
         internal static ServiceEventDiagnosticsResult ReadCore(string serviceName,Func<CancellationToken,ServiceEventName[]> names,
-            Func<IServiceEventReader> readerFactory,DateTime utcNow,Func<TimeSpan> elapsed,ServiceEventLimits limits,
+            Func<ILocalEventReader> readerFactory,DateTime utcNow,Func<TimeSpan> elapsed,ServiceEventLimits limits,
             CancellationToken cancellation)
         {
             if(!ValidServiceName(serviceName))throw new ArgumentException("A valid selected service name is required.");
@@ -205,7 +188,7 @@ namespace Wsm
                 ServiceEventDisplayStatus.Ambiguous:ServiceEventDisplayStatus.Unique;
         }
 
-        private static ServiceEventDiagnostic MatchRecord(IServiceEventRecord record,ServiceEventDiagnosticsResult result,
+        private static ServiceEventDiagnostic MatchRecord(ILocalEventRecord record,ServiceEventDiagnosticsResult result,
             ServiceEventLimits limits,CancellationToken cancellation,Func<TimeSpan> elapsed)
         {
             byte level;
@@ -268,56 +251,6 @@ namespace Wsm
             string message=error.GetBaseException().Message;
             return String.IsNullOrEmpty(message)?error.GetType().Name:
                 message.Length>1024?message.Substring(0,1024):message;
-        }
-
-        private sealed class WindowsServiceEventReader : IServiceEventReader
-        {
-            private readonly EventLogReader reader;
-            internal WindowsServiceEventReader()
-            {
-                var query=new EventLogQuery(LogName,PathType.LogName,QueryFilter){
-                    ReverseDirection=true,TolerateQueryErrors=false,Session=EventLogSession.GlobalSession
-                };
-                reader=new EventLogReader(query){BatchSize=16};
-            }
-            public IServiceEventRecord Read(TimeSpan timeout,CancellationToken cancellation)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                using(cancellation.Register(CancelRead)){
-                    cancellation.ThrowIfCancellationRequested();
-                    var record=reader.ReadEvent(timeout);
-                    return record==null?null:new WindowsServiceEventRecord(record);
-                }
-            }
-            private void CancelRead()
-            {
-                try{reader.CancelReading();}
-                catch(Exception){} // Completion or disposal may have won the race.
-            }
-            public void VerifyComplete()
-            {
-                foreach(var status in reader.LogStatus)
-                    if(status.StatusCode!=0)throw new InvalidOperationException("Windows event log query status "+status.StatusCode.ToString(CultureInfo.InvariantCulture)+".");
-            }
-            public void Dispose(){reader.Dispose();}
-        }
-        private sealed class WindowsServiceEventRecord : IServiceEventRecord
-        {
-            private readonly EventRecord record;
-            internal WindowsServiceEventRecord(EventRecord record){this.record=record;}
-            public string ProviderName {get{return record.ProviderName;}}
-            public string LogName {get{return record.LogName;}}
-            public byte? Level {get{return record.Level;}}
-            public DateTime? TimeCreated {get{return record.TimeCreated;}}
-            public int Id {get{return record.Id;}}
-            public long? RecordId {get{return record.RecordId;}}
-            public object[] StructuredFields()
-            {
-                var properties=record.Properties;
-                return properties==null?null:properties.Take(MaxProperties+1).Select(item=>item==null?null:item.Value).ToArray();
-            }
-            public string FormatMessage(){return record.FormatDescription();}
-            public void Dispose(){record.Dispose();}
         }
 
         private static string T(bool en,string ru,string english){return en?english:ru;}

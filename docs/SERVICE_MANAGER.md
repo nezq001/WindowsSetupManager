@@ -80,3 +80,9 @@ The event scan uses a cooperative 15-second read budget and up to two seconds pe
 The selected service offers a read-only dependency view based on the complete inventory observation already displayed by the service manager. The report includes the inventory completion time, direct and transitive prerequisites and dependents, their canonical service names, known states and startup modes. Load-order groups, missing rows, duplicate identities, shared links and observed cycles have distinct entries.
 
 Each direction examines up to six dependency levels, 100 resolved nodes and 250 references. Limits and unavailable links remain visible. The graph summarizes independently observed SCM results, and service changes continue to require fresh configuration, state and dependency checks before execution.
+
+## Review recovery readiness
+
+For a supported service with a recorded or unavailable recovery entry, **Review recovery readiness** opens an explicit, cancellable local read-only review. The two journals are loaded independently and their identities and schema are validated. The report reads the current startup configuration and runtime observation using SCM query access and checks the relevant inverse prerequisites. Startup and runtime records can each show original-state finalization conditions, verified reverse conditions, conflict, an unverified target, pending control, dependency blockage, interlock or unavailable data.
+
+The report includes the journal identifier and creation time where available, recorded and observed startup/runtime state, outstanding reverse intent and names of changed configuration fields. A changed verified running process identity is visible. Final journal observations detect concurrent record changes. Current administrator status is descriptive; executing recovery requires administrator access, separate confirmation, and a fresh operation-level preflight. The review never submits an SCM change or writes journal markers.

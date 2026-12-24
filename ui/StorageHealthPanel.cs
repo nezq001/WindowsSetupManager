@@ -24,6 +24,9 @@ namespace Wsm
             DockPanel.SetDock(tools, Dock.Right);
             heading.Children.Add(tools);
             heading.Children.Add(Txt(T("Состояние физических дисков", "Physical disk health"), 18, Fg, true));
+            var events = Btn(T("События накопителей", "Storage events"), ShowStorageEvents, false);
+            events.IsEnabled = storageEventCancellation == null;
+            tools.Children.Add(events);
             card.Children.Add(heading);
             var check = Btn(storageHealthSnapshot == null ? T("Проверить физические диски", "Check physical disks") :
                 T("Обновить данные дисков", "Refresh physical disks"), StartStorageHealthRead, false);

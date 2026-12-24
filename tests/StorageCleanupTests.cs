@@ -21,9 +21,12 @@ internal static class StorageCleanupTests
         Console.WriteLine("PASS storage cleanup: " + label);
     }
     private static void Age(string path)
+    { SetAge(path, 30, 30); }
+    private static void SetAge(string path, int createdDays, int modifiedDays)
     {
-        File.SetCreationTimeUtc(path, DateTime.UtcNow.AddDays(-30));
-        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-30));
+        DateTime now = DateTime.UtcNow;
+        File.SetCreationTimeUtc(path, now.AddDays(-createdDays));
+        File.SetLastWriteTimeUtc(path, now.AddDays(-modifiedDays));
     }
     private static void RejectRelease(Action action, string label)
     {
@@ -224,6 +227,101 @@ internal static class StorageCleanupTests
         Check(retained.State == "Restored" && retained.CanVerifyBackup &&
             StorageCleanup.VerifyBackup(scope, retained, CancellationToken.None).ArchiveVerified &&
             File.ReadAllBytes(source).SequenceEqual(expected), "retained finalized backup remains independently verifiable");
+    }
+    private static void TestMinimumAge(string scope, string backupDirectory)
+    {
+        string prefix = Path.Combine(scope, "Temp", "age-fixture-" + Guid.NewGuid().ToString("N"));
+        string recent = prefix + "-recent.bin", boundary = prefix + "-boundary.bin", twenty = prefix + "-20.bin",
+            thirtyFive = prefix + "-35.bin", veryOld = prefix + "-95.bin",
+            newCreation = prefix + "-new-creation.bin", newWrite = prefix + "-new-write.bin";
+        var expected = new string('a', 16384);
+        foreach (string path in new[] { recent, boundary, twenty, thirtyFive, veryOld, newCreation, newWrite })
+            File.WriteAllText(path, expected);
+        SetAge(recent, 13, 13);
+        SetAge(boundary, 14, 14);
+        SetAge(twenty, 20, 20);
+        SetAge(thirtyFive, 35, 35);
+        SetAge(veryOld, 95, 95);
+        SetAge(newCreation, 8, 100);
+        SetAge(newWrite, 100, 8);
+        var legacy = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
+        var fourteen = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" }, 14);
+        var thirty = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" }, 30);
+        var ninety = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" }, 90);
+        Func<StorageCleanupPreview, string[]> ageRows = preview => preview.Candidates.Where(c =>
+            c.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Select(c => c.Path).OrderBy(p => p).ToArray();
+        Check(legacy.MinimumAgeDays == 14 && fourteen.MinimumAgeDays == 14 && thirty.MinimumAgeDays == 30 &&
+            ninety.MinimumAgeDays == 90 && !typeof(StorageCleanupPreview).GetProperty("MinimumAgeDays").CanWrite &&
+            ageRows(legacy).SequenceEqual(ageRows(fourteen)), "legacy 14-day default and immutable selected minimum age");
+        Check(ageRows(fourteen).SequenceEqual(new[] { boundary, twenty, thirtyFive, veryOld }.OrderBy(p => p)) &&
+            ageRows(thirty).SequenceEqual(new[] { thirtyFive, veryOld }.OrderBy(p => p)) &&
+            ageRows(ninety).SequenceEqual(new[] { veryOld }),
+            "14, 30 and 90 day previews enforce both creation and last-write age");
+        int rejected = 0;
+        foreach (int age in new[] { -1, 0, 13, 15, 60, 91, Int32.MaxValue })
+        {
+            try { StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" }, age); }
+            catch (ArgumentOutOfRangeException) { rejected++; }
+        }
+        Check(rejected == 7, "unsupported minimum age values refused before scan");
+        var before = Directory.GetFiles(backupDirectory).OrderBy(p => p).Select(path =>
+            new { Path = path, Bytes = File.ReadAllBytes(path) }).ToArray();
+        var young = fourteen.Candidates.Single(c => c.Path == twenty);
+        var forgedCutoff = new StorageCleanupPreview(new[] { young }, new[] { "Temp" }, 90, DateTime.UtcNow.AddDays(1))
+            { Scope = scope, BackupDirectory = backupDirectory };
+        var rejectedCutoff = StorageCleanup.Apply(scope, forgedCutoff, forgedCutoff.Candidates, CancellationToken.None).Items.Single();
+        Check(rejectedCutoff.State == "Skipped" && rejectedCutoff.Message.Contains("minimum age") && File.Exists(twenty),
+            "forged broad cutoff cannot admit a native file younger than selected age");
+        var forgedAge = new StorageCleanupPreview(new[] { young }, new[] { "Temp" }, 14, ninety.AgeCutoffUtc)
+            { Scope = scope, BackupDirectory = backupDirectory };
+        var rejectedAge = StorageCleanup.Apply(scope, forgedAge, forgedAge.Candidates, CancellationToken.None).Items.Single();
+        Check(rejectedAge.State == "Skipped" && rejectedAge.Message.Contains("minimum age") && File.Exists(twenty),
+            "lowered preview age cannot override original stricter cutoff");
+        var invalid = new StorageCleanupPreview(new[] { young }, new[] { "Temp" }, 1, DateTime.UtcNow)
+            { Scope = scope, BackupDirectory = backupDirectory };
+        try
+        {
+            StorageCleanup.Apply(scope, invalid, invalid.Candidates, CancellationToken.None);
+            throw new InvalidOperationException("Invalid preview minimum age accepted.");
+        }
+        catch (ArgumentOutOfRangeException) { Check(true, "tampered unsupported preview age refused at Apply"); }
+        var nonUtc = new StorageCleanupPreview(new[] { young }, new[] { "Temp" }, 14, DateTime.Now)
+            { Scope = scope, BackupDirectory = backupDirectory };
+        try
+        {
+            StorageCleanup.Apply(scope, nonUtc, nonUtc.Candidates, CancellationToken.None);
+            throw new InvalidOperationException("Non-UTC preview cutoff accepted.");
+        }
+        catch (InvalidOperationException error)
+        { Check(error.Message == "Invalid cleanup preview age cutoff.", "tampered non-UTC preview cutoff refused"); }
+        DateTime displayed = young.LastWriteUtc;
+        try
+        {
+            young.LastWriteUtc = DateTime.UtcNow.AddDays(-100);
+            StorageCleanup.Apply(scope, fourteen, new[] { young }, CancellationToken.None);
+            throw new InvalidOperationException("Tampered displayed timestamp accepted.");
+        }
+        catch (InvalidOperationException error)
+        { Check(error.Message == "Unknown preview selection.", "displayed age cannot differ from reviewed native identity"); }
+        finally { young.LastWriteUtc = displayed; }
+        File.SetLastWriteTimeUtc(veryOld, DateTime.UtcNow.AddDays(-1));
+        var stale = StorageCleanup.Apply(scope, ninety, ninety.Candidates.Where(c => c.Path == veryOld), CancellationToken.None).Items.Single();
+        Check(stale.State == "Skipped" && stale.Message.Contains("File changed after preview") && File.ReadAllText(veryOld) == expected,
+            "newer native timestamp invalidates previously eligible 90-day preview");
+        Check(Directory.GetFiles(backupDirectory).OrderBy(p => p).SequenceEqual(before.Select(p => p.Path)) &&
+            before.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)) &&
+            File.ReadAllText(twenty) == expected && File.ReadAllText(veryOld) == expected,
+            "invalid, tampered and stale age selections produce no backup or source-content writes");
+        SetAge(veryOld, 95, 95);
+        var refreshed = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" }, 90);
+        var removed = StorageCleanup.Apply(scope, refreshed, refreshed.Candidates.Where(c => c.Path == veryOld),
+            CancellationToken.None).Items.Single();
+        Check(removed.State == "Removed" && !File.Exists(veryOld) && File.Exists(twenty) && File.Exists(thirtyFive),
+            "fresh 90-day selection removes only eligible reviewed file");
+        var history = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(StorageCleanup.Restore(scope, history).State == "Restored" && File.ReadAllText(veryOld) == expected &&
+            File.GetLastWriteTimeUtc(veryOld).ToFileTimeUtc() == history.Identity.Modified,
+            "90-day cleanup retains exact rollback behavior");
     }
     private static void TestHistoryCancellation(string scope, string backupDirectory)
     {
@@ -987,6 +1085,7 @@ internal static class StorageCleanupTests
                 NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
             TestHistoryCancellation(scope, historyRoot);
             TestArchiveVerification(scope, historyRoot);
+            TestMinimumAge(scope, historyRoot);
             TestExternalDestination(scope, historyRoot);
             using (var cancel = new CancellationTokenSource())
             {

@@ -28,6 +28,24 @@ internal static class ServiceLab
         throw new InvalidOperationException("Accepted: "+message);
     }
 
+    private static void CheckRecoveryReview(ServiceEntry before,string name,string marker,string binary,
+        ServiceRecoveryReviewStatus startup,ServiceRecoveryReviewStatus runtime)
+    {
+        var review=ServiceRecoveryReview.Read(name,System.Threading.CancellationToken.None);
+        Check(!review.Cancelled&&review.Startup.Status==startup&&review.Runtime.Status==runtime,
+            "native read-only recovery review: "+startup+" / "+runtime);
+        var after=Fixture(name,marker,binary);
+        Check(before.Configuration.Mode==after.Configuration.Mode&&before.State==after.State&&
+            before.BackupStatus==after.BackupStatus&&before.RuntimeBackupStatus==after.RuntimeBackupStatus&&
+            (before.Backup==null?after.Backup==null:after.Backup!=null&&before.Backup.Id==after.Backup.Id&&
+                before.Backup.CreatedUtcTicks==after.Backup.CreatedUtcTicks&&before.Backup.RestorePending==after.Backup.RestorePending&&
+                before.Backup.VerifiedTarget==after.Backup.VerifiedTarget)&&
+            (before.RuntimeBackup==null?after.RuntimeBackup==null:after.RuntimeBackup!=null&&before.RuntimeBackup.Id==after.RuntimeBackup.Id&&
+                before.RuntimeBackup.CreatedUtcTicks==after.RuntimeBackup.CreatedUtcTicks&&before.RuntimeBackup.RestorePending==after.RuntimeBackup.RestorePending)&&
+            before.RuntimeObservation.ProcessId==after.RuntimeObservation.ProcessId&&
+            before.RuntimeObservation.ProcessCreationFileTime==after.RuntimeObservation.ProcessCreationFileTime,
+            "recovery review preserves fixture mode, runtime observation and recovery record metadata");
+    }
     private static int CrossProcessPhase(string name,string marker,string binary,string phase)
     {
         var entry=Fixture(name,marker,binary);
@@ -86,9 +104,11 @@ internal static class ServiceLab
             Check(changed.Backup.CreatedUtcTicks.HasValue&&changed.Backup.CreatedUtc.HasValue&&
                 changed.Backup.CreatedUtc.Value.Kind==DateTimeKind.Utc&&changed.Backup.CreatedUtc.Value.Ticks==changed.Backup.CreatedUtcTicks.Value,
                 "startup journal retains exact UTC creation ticks");
+            CheckRecoveryReview(changed,name,marker,binary,ServiceRecoveryReviewStatus.ReverseReviewable,ServiceRecoveryReviewStatus.NoRecord);
             ServiceManager.Restore(changed.Backup,changed.Configuration,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var restored=Fixture(name,marker,binary);
             Check(restored.Configuration.Mode==ServiceStartupMode.Manual&&restored.Backup==null,"original startup type restored and journal finalized");
+            CheckRecoveryReview(restored,name,marker,binary,ServiceRecoveryReviewStatus.NoRecord,ServiceRecoveryReviewStatus.NoRecord);
             Check(restored.Configuration.BinaryPath==initial.Configuration.BinaryPath&&restored.Configuration.Account==initial.Configuration.Account&&
                 restored.Configuration.Dependencies.SequenceEqual(initial.Configuration.Dependencies)&&restored.Configuration.Delayed==initial.Configuration.Delayed,
                 "service identity and other startup configuration preserved");
@@ -112,6 +132,7 @@ internal static class ServiceLab
                 "runtime journal retains exact UTC creation ticks");
             Reject(()=>ServiceManager.Apply(started.Configuration,ServiceStartupMode.Automatic,true),"runtime backup blocks native startup-mode changes");
             Check(Fixture(name,marker,binary).Configuration.Mode==ServiceStartupMode.Manual,"runtime interlock preserves startup mode");
+            CheckRecoveryReview(started,name,marker,binary,ServiceRecoveryReviewStatus.NoRecord,ServiceRecoveryReviewStatus.ReverseReviewable);
             ServiceRuntimeManager.Restore(started.RuntimeBackup,started.Configuration,started.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var afterStartUndo=Fixture(name,marker,binary);
             Check(afterStartUndo.State=="Stopped"&&afterStartUndo.RuntimeBackup==null,"native ControlService STOP rolls back a start");
@@ -130,6 +151,7 @@ internal static class ServiceLab
             var stopped=Fixture(name,marker,binary);
             Check(stopped.State=="Stopped"&&stopped.RuntimeBackup!=null&&stopped.RuntimeBackupStatus=="Changed"&&
                 stopped.RuntimeBackup.Original.State==ServiceRuntimeState.Running,"native ControlService STOP and durable original running state");
+            CheckRecoveryReview(stopped,name,marker,binary,ServiceRecoveryReviewStatus.NoRecord,ServiceRecoveryReviewStatus.ReverseReviewable);
             ServiceRuntimeManager.Restore(stopped.RuntimeBackup,stopped.Configuration,stopped.RuntimeObservation,ServiceRestoreIntent.ReverseVerifiedTarget,true);
             var afterStopUndo=Fixture(name,marker,binary);
             Check(afterStopUndo.State=="Running"&&afterStopUndo.RuntimeBackup==null&&afterStopUndo.Backup==null&&

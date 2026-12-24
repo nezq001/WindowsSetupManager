@@ -147,7 +147,7 @@ namespace Wsm
             return status!=null && Stable(status.State) &&
                 (status.State==ServiceRuntimeState.Stopped || (status.CanStop && status.HasRunningIdentity));
         }
-        private static void ValidateBackup(ServiceRuntimeBackup backup,string name)
+        internal static void ValidateBackup(ServiceRuntimeBackup backup,string name)
         {
             Guid id;
             if(backup==null || (backup.Version!=1&&backup.Version!=2) ||

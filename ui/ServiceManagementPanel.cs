@@ -219,6 +219,7 @@ namespace Wsm
             }
             AddServiceDependencyDetails(panel,entry);
             AddServiceEventDiagnostics(panel,entry);
+            AddServiceRecoveryReview(panel,entry);
             if(entry.Backup!=null){
                 var backup=entry.Backup;
                 string state=entry.BackupStatus;

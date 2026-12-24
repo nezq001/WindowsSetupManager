@@ -31,6 +31,8 @@ Archives remain available after cleanup and restoration unless the user explicit
 
 Choose the current-user temporary files, DirectX shader cache and Explorer thumbnail cache categories before scanning. All three are initially selected. Changing the category selection clears the previous preview and checked files. The next scan records the selected categories and offers only their verified candidates. At least one category is required.
 
+The minimum age selector offers 14 days (default), 30 days or 90 days. Both creation and last-write times must meet the selected minimum. Choosing a different age clears the previous preview and file selection. The scan records the exact selected age and UTC cutoff. Apply verifies the original native file identity and both timestamps against the reviewed cutoff and current eligibility before archiving and again before removal; an altered, stale or overly broad preview is refused.
+
 The alternate-volume chooser and the read-only archive review can be canceled. Canceling volume discovery keeps the previous destination and preview. Canceling archive verification discards the result before showing the release confirmation. Cleanup can also stop while waiting for the transaction lock, leaving the original data and journal unchanged for a request that has yet to acquire the lock.
 
 ## Verify a retained backup
