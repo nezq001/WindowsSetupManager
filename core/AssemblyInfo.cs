@@ -3,5 +3,5 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTitle("Winquora (Preview)")]
 [assembly: AssemblyProduct("Winquora (Preview)")]
 [assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("0.1.0-alpha.27")]
+[assembly: AssemblyInformationalVersion("0.1.0-alpha.28")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

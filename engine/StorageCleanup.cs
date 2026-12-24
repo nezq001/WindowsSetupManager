@@ -24,6 +24,7 @@ namespace Wsm
         public DateTime LastWriteUtc { get; internal set; }
         internal CleanupFileIdentity Identity;
         internal string Hash;
+        internal Guid SourceVolumeId;
     }
     public sealed class StorageCleanupCategorySummary
     {
@@ -155,6 +156,7 @@ namespace Wsm
         public long BackupFreeBytesAfter { get; set; }
         public Guid? ArchiveVolumeId { get; set; }
         public uint? ArchiveVolumeSerial { get; set; }
+        public Guid? SourceVolumeId { get; set; }
         public bool ArchiveVolumeUnavailable { get; set; }
         public string Hash { get; set; }
         public string BackupHash { get; set; }
@@ -353,6 +355,7 @@ namespace Wsm
             var excludedPaths = ExcludedPaths(exclusions);
             if (destination != null) ValidateDestination(scope, destination, access, cancel);
             var rows = new List<StorageCleanupCandidate>();
+            var sourceVolumes = new Dictionary<string, FileSystemCheckSnapshot>(StringComparer.OrdinalIgnoreCase);
             int visited = 0;
             var summaries = selectedCategories.Select(category => new StorageCleanupCategorySummary { Category = category }).ToArray();
             long total = 0;
@@ -434,6 +437,14 @@ namespace Wsm
                                     if (!MeetsAge(identity, cutoff)) { summary.TooNewCount++; continue; }
                                     if (identity.Size <= 0 || identity.Size > MaxFileBytes || identity.Size > MaxBytes - total)
                                     { summary.IneligibleSizeCount++; continue; }
+                                    string drive = Path.GetPathRoot(path);
+                                    FileSystemCheckSnapshot sourceVolume;
+                                    if (!sourceVolumes.TryGetValue(drive, out sourceVolume))
+                                    {
+                                        sourceVolume = ReadCleanupSourceVolume(path);
+                                        sourceVolumes.Add(drive, sourceVolume);
+                                    }
+                                    VerifyVolumeHandle(handle, sourceVolume, path);
                                     using (var stream = new FileStream(handle, FileAccess.Read))
                                     {
                                         identity.SecurityDescriptor = SourceSecurity(stream);
@@ -441,7 +452,7 @@ namespace Wsm
                                         string hash = HashStream(stream, identity.Size, cancel);
                                         if (!identity.Matches(Inspect(handle, path))) throw new IOException("File changed during verification.");
                                         candidate = new StorageCleanupCandidate { Path = path, Category = category, SizeBytes = identity.Size,
-                                            LastWriteUtc = stamp, Identity = identity, Hash = hash };
+                                            LastWriteUtc = stamp, Identity = identity, Hash = hash, SourceVolumeId = sourceVolume.VolumeId };
                                     }
                                 }
                                 rows.Add(candidate);
@@ -673,7 +684,7 @@ namespace Wsm
             var categories = new HashSet<string>(preview.Categories, StringComparer.Ordinal);
             var selection = selected.Distinct().ToArray();
             if (selection.Any(x => x == null || !approved.Contains(x) || !categories.Contains(x.Category) ||
-                x.Identity == null || x.LastWriteUtc.Kind != DateTimeKind.Utc ||
+                x.Identity == null || x.SourceVolumeId == Guid.Empty || x.LastWriteUtc.Kind != DateTimeKind.Utc ||
                 x.LastWriteUtc != DateTime.FromFileTimeUtc(x.Identity.Modified)))
                 throw new InvalidOperationException("Unknown preview selection.");
             var destination = preview.Destination;
@@ -721,7 +732,7 @@ namespace Wsm
                             if (cancel.IsCancellationRequested) break;
                             var item = new StorageCleanupHistoryItem { SessionId = result.SessionId, ItemId = Guid.NewGuid().ToString("N"),
                                 Path = candidate.Path, Category = candidate.Category, SizeBytes = candidate.SizeBytes, CreatedUtc = DateTime.UtcNow,
-                                Identity = candidate.Identity, Hash = candidate.Hash, State = "Skipped" };
+                                Identity = candidate.Identity, Hash = candidate.Hash, SourceVolumeId = candidate.SourceVolumeId, State = "Skipped" };
                             if (volume != null) { item.ArchiveVolumeId = volume.VolumeId; item.ArchiveVolumeSerial = volume.SerialNumber; }
                             SetArchiveLocation(scope, item, volume, access);
                             bool continueBatch = true;
@@ -766,6 +777,7 @@ namespace Wsm
                         stage = "source identity verification";
                         var currentIdentity = Inspect(handle, item.Path);
                         if (!item.Identity.Matches(currentIdentity)) throw new IOException("File changed after preview.");
+                        VerifyVolumeHandle(handle, RequireJournalSourceVolume(item), item.Path);
                         stage = "reviewed minimum age verification";
                         RequireReviewedMinimumAge(currentIdentity, preview);
                         stage = "source read stream";
@@ -890,6 +902,8 @@ namespace Wsm
                                                 throw new IOException("Cleanup exclusions changed or became unavailable. Original and verified backup retained.");
                                             }
                                             cancel.ThrowIfCancellationRequested();
+                                            stage = "final original volume verification";
+                                            VerifyVolumeHandle(handle, RequireJournalSourceVolume(item), item.Path);
                                             stage = "source native removal";
                                             MarkDelete(handle);
                                             // Hold both verified backup and durable journal open until the source handle closes.
@@ -1203,7 +1217,7 @@ namespace Wsm
                     using (var archiveGuard = OpenArchiveGuard(item))
                     using (var archiveHandle = OpenOrdinary(item.NativeBackupPath, Read, ShareRead))
                     using (var archive = new FileStream(archiveHandle, FileAccess.Read))
-                    using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
+                    using (var parents = new CleanupRestoreDirectory(Path.GetDirectoryName(item.Path), RequireJournalSourceVolume(item)))
                     {
                         string archiveHash;
                         var verifiedArchive = VerifyArchive(item, archiveHandle, archive, out archiveHash);
@@ -1212,11 +1226,12 @@ namespace Wsm
                             if (requested.State == "RestorePending" || item.State == "RestorePending")
                                 throw new IOException("The previously observed restored file is absent. Refresh the recovery history.");
                             string temporary = Path.Combine(Path.GetDirectoryName(item.Path), ".wsm-restore-" + Guid.NewGuid().ToString("N"));
-                            using (SafeFileHandle handle = OpenNative(temporary, Read | Write | Delete, 0, CreateNew, OpenReparse))
+                            using (SafeFileHandle handle = parents.CreateTemporary(temporary))
                             using (var output = new FileStream(handle, FileAccess.ReadWrite))
                             {
                                 try
                                 {
+                                    parents.VerifyFile(handle, temporary);
                                     if (SourceSecurity(output) != item.Identity.SecurityDescriptor)
                                         throw new IOException("Original security permissions no longer match the parent directory.");
                                     archive.Position = 0;
@@ -1233,10 +1248,15 @@ namespace Wsm
                                     if (HashStream(archive, item.BackupBytes, CancellationToken.None) != archiveHash)
                                         throw new IOException("Backup archive content changed during restoration.");
                                     VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
-                                    SetOriginalMetadata(handle, item.Identity);
                                     EnsureCurrentArchiveVolume(item);
-                                    Rename(handle, item.Path);
-                                    VerifyPath(handle, item.Path);
+                                    parents.Publish(handle, temporary, item.Path);
+                                    // Set the recorded times after rename because NTFS can tunnel
+                                    // an earlier creation time when the original name is reused.
+                                    SetOriginalMetadata(handle, item.Identity);
+                                    output.Flush(true);
+                                    parents.VerifyFile(handle, item.Path);
+                                    if (SourceSecurity(output) != item.Identity.SecurityDescriptor)
+                                        throw new IOException("Restored security permissions changed during publication.");
                                 }
                                 catch (Exception primary)
                                 {
@@ -1252,9 +1272,11 @@ namespace Wsm
                         using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
                         using (var original = new FileStream(originalHandle, FileAccess.Read))
                         {
+                            parents.VerifyFile(originalHandle, item.Path);
                             VerifyRestoredOriginal(item, originalHandle, original);
                             VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
                             EnsureCurrentArchiveVolume(item);
+                            parents.VerifyFile(originalHandle, item.Path);
                             WriteMarker(scope, item, "restored");
                         }
                         Reconcile(scope, item);
@@ -1322,6 +1344,7 @@ namespace Wsm
                 using (var archive = OpenArchive(item))
                     if (archive.Length != item.BackupBytes) throw new IOException("Backup size changed.");
                 item.CanVerifyBackup = true;
+                if (!ObserveJournalSourceVolume(item)) return;
                 string parent = Path.GetDirectoryName(item.Path);
                 try { File.GetAttributes(parent); }
                 catch (FileNotFoundException)
@@ -1399,7 +1422,7 @@ namespace Wsm
         private static bool ReviewedJournalIdentityMatches(StorageCleanupHistoryItem item, StorageCleanupHistoryItem reviewed)
         {
             return item.SessionId == reviewed.SessionId && item.Path == reviewed.Path &&
-                item.Category == reviewed.Category &&
+                item.Category == reviewed.Category && item.SourceVolumeId == reviewed.SourceVolumeId &&
                 item.ArchiveVolumeId == reviewed.ArchiveVolumeId && item.ArchiveVolumeSerial == reviewed.ArchiveVolumeSerial &&
                 item.Hash == reviewed.Hash && item.BackupHash == reviewed.BackupHash && item.SizeBytes == reviewed.SizeBytes &&
                 item.BackupBytes == reviewed.BackupBytes && item.Identity.Matches(reviewed.Identity) &&
@@ -1511,6 +1534,7 @@ namespace Wsm
                 {
                     var archiveIdentity = ArchiveIdentity(item, archiveHandle, archive);
                     item.CanVerifyBackup = true;
+                    if (!ObserveJournalSourceVolume(item)) return;
                     item.State = intentPathPresent ? "ReleasePending" : "Restored";
                     bool originalPresent;
                     try { originalPresent = PathPresent(item.Path); }
@@ -1667,6 +1691,7 @@ namespace Wsm
                                 PrivateFileSecurity(archive) != evidence.Archive.SecurityDescriptor ||
                                 !MarkerExists(scope, item, "restored") || finalReleaseMarker == MarkerObservation.Invalid || finalReleaseMarker == MarkerObservation.Valid)
                                 throw new IOException("The restored file or backup changed during release.");
+                            VerifyVolumeHandle(originalHandle, RequireJournalSourceVolume(item), item.Path);
                             MarkDelete(archiveHandle);
                             archive.Dispose();
                             if (ArchivePathPresent(item)) throw new IOException("Archive removal could not be confirmed.");
@@ -1702,6 +1727,7 @@ namespace Wsm
         }
         private static CleanupFileIdentity RestoredOriginalIdentity(StorageCleanupHistoryItem item, SafeFileHandle handle, FileStream stream)
         {
+            VerifyVolumeHandle(handle, RequireJournalSourceVolume(item), item.Path);
             var identity = Inspect(handle, item.Path);
             identity.SecurityDescriptor = SourceSecurity(stream);
             if (identity.Size != item.SizeBytes || identity.Created != item.Identity.Created ||
@@ -2190,7 +2216,7 @@ namespace Wsm
                 VerifyRecordDirectory(destination, directory, targetIdentity);
                 // A durable staging entry in the same verified private directory
                 // is promoted without replacing an existing final journal.
-                var handle = CreateRelativePrivateFile(destination, Path.GetFileName(temporary), explicitPermissions);
+                var handle = CreateRelativeFile(destination, Path.GetFileName(temporary), explicitPermissions);
                 FileStream file = null;
                 try
                 {
@@ -2247,12 +2273,12 @@ namespace Wsm
             out StartupIoStatusBlock status, IntPtr allocationSize, uint fileAttributes, uint shareAccess, uint disposition,
             uint options, IntPtr eaBuffer, uint eaLength);
 
-        private static SafeFileHandle CreateRelativePrivateFile(SafeFileHandle directory, string name, bool explicitPermissions)
+        private static SafeFileHandle CreateRelativeFile(SafeFileHandle directory, string name, bool explicitPermissions)
         {
             if (String.IsNullOrEmpty(name) || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name == "." || name == "..")
-                throw new IOException("Invalid direct record staging name.");
+                throw new IOException("Invalid direct staging filename.");
             int bytes = Encoding.Unicode.GetByteCount(name);
-            if (bytes > UInt16.MaxValue - 2) throw new IOException("Record staging name is too long.");
+            if (bytes > UInt16.MaxValue - 2) throw new IOException("Staging filename is too long.");
             IntPtr characters = Marshal.StringToHGlobalUni(name);
             IntPtr unicode = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(RecordUnicodeString)));
             GCHandle pinned = default(GCHandle);
@@ -2347,7 +2373,7 @@ namespace Wsm
             return record;
         }
 
-        // Exact layouts emitted by alpha.11, alpha.12–14, and alpha.15 onward.
+        // Exact layouts emitted by alpha.11, alpha.12–14, and alpha.15–27.
         // Reconstruct historical layout from typed values, including nested identity,
         // to reject duplicate keys, unknown fields, ambiguous types and changed casing.
         private static readonly string[][] LegacyJournalFields = {
@@ -2363,8 +2389,10 @@ namespace Wsm
             var item = serializer.Deserialize<StorageCleanupHistoryItem>(json);
             if (item == null) throw new IOException("Invalid cleanup journal.");
             string canonical = serializer.Serialize(item);
-            if (StrictJournalJson.Equivalent(json, canonical) && ValidHash(item.BackupHash)) return item;
+            if (item.SourceVolumeId.HasValue && StrictJournalJson.Equivalent(json, canonical) && ValidHash(item.BackupHash)) return item;
             var fields = serializer.Deserialize<Dictionary<string, object>>(canonical);
+            fields.Remove("SourceVolumeId");
+            if (ValidHash(item.BackupHash) && StrictJournalJson.Equivalent(json, serializer.Serialize(fields))) return item;
             foreach (var layout in LegacyJournalFields)
             {
                 string projected = "{" + String.Join(",", layout.Select(key => serializer.Serialize(key) + ":" + serializer.Serialize(fields[key]))) + "}";
@@ -2382,7 +2410,7 @@ namespace Wsm
                 item.Identity.Size != item.SizeBytes || !ValidHash(item.Hash) || (item.BackupHash != null && !ValidHash(item.BackupHash)) ||
                 item.BackupBytes <= 0 || item.State != "BackupReady" ||
                 item.ArchiveVolumeId.HasValue != item.ArchiveVolumeSerial.HasValue ||
-                item.ArchiveVolumeId == Guid.Empty)
+                item.ArchiveVolumeId == Guid.Empty || item.SourceVolumeId == Guid.Empty)
                 throw new IOException("Invalid cleanup journal.");
             EnsureAllowed(scope, item.Path, item.Category);
             var volume = item.ArchiveVolumeId.HasValue ? ResolveArchiveVolume(item.ArchiveVolumeId.Value,
@@ -2599,24 +2627,6 @@ namespace Wsm
             if (!SetFileInformationByHandle(handle, 0, ref basic, (uint)Marshal.SizeOf(typeof(BasicInfo))))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        private static void Rename(SafeFileHandle handle, string destination)
-        {
-            byte[] name = Encoding.Unicode.GetBytes(destination);
-            int rootOffset = IntPtr.Size == 8 ? 8 : 4, sizeOffset = rootOffset + IntPtr.Size, nameOffset = sizeOffset + 4;
-            int size = nameOffset + name.Length + sizeof(char);
-            IntPtr buffer = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.WriteInt32(buffer, 0, 0);
-                Marshal.WriteIntPtr(buffer, rootOffset, IntPtr.Zero);
-                Marshal.WriteInt32(buffer, sizeOffset, name.Length);
-                Marshal.Copy(name, 0, IntPtr.Add(buffer, nameOffset), name.Length);
-                Marshal.WriteInt16(buffer, nameOffset + name.Length, 0);
-                if (!SetFileInformationByHandle(handle, 3, buffer, (uint)size))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
-            finally { Marshal.FreeHGlobal(buffer); }
-        }
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeTime { public uint Low, High; public long Value { get { return ((long)High << 32) | Low; } } }
         [StructLayout(LayoutKind.Sequential)]
@@ -2659,8 +2669,6 @@ namespace Wsm
         private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int type, ref byte info, uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int type, ref BasicInfo info, uint size);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int type, IntPtr info, uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetFileTime(SafeFileHandle handle, ref long created, IntPtr accessed, ref long modified);
     }

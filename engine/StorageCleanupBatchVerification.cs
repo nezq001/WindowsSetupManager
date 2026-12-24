@@ -152,6 +152,7 @@ namespace Wsm
             return new StorageCleanupHistoryItem { SessionId = item.SessionId, ItemId = item.ItemId,
                 Path = item.Path, Category = item.Category, BackupPath = item.BackupPath,
                 ArchiveVolumeId = item.ArchiveVolumeId, ArchiveVolumeSerial = item.ArchiveVolumeSerial,
+                SourceVolumeId = item.SourceVolumeId,
                 Hash = item.Hash, BackupHash = item.BackupHash, SizeBytes = item.SizeBytes, BackupBytes = item.BackupBytes,
                 Identity = original == null ? null : new CleanupFileIdentity {
                     Volume = original.Volume, Index = original.Index, Size = original.Size, Created = original.Created,

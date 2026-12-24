@@ -566,6 +566,11 @@ namespace Wsm
                     state=RecoveryStatus.Unavailable;
                     observation=T("Архив недоступен","Archive unavailable");
                     detail=T("Проверьте состояние резервной копии в журнале очистки.","Review the backup in cleanup history.");
+                }else if(entry.State=="SourceVolumeUnavailable"){
+                    state=RecoveryStatus.Unavailable;
+                    observation=T("Исходный том недоступен","Original volume unavailable");
+                    detail=T("Подключите исходный том и обновите журнал. Резервная копия доступна для проверки.",
+                        "Reconnect the original volume and refresh the history. The retained archive can still be verified.");
                 }else if(entry.State=="MarkerUnavailable"||entry.State=="ParentUnavailable"){
                     state=RecoveryStatus.Unavailable;
                     observation=entry.State=="MarkerUnavailable"?T("Маркер операции недоступен","Operation marker unavailable"):

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('11','15','20','23','24')][string]$Release)
+param([Parameter(Mandatory)][ValidateSet('11','15','20','23','24','26')][string]$Release)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'GitHub-hosted runner required' }
 $hash = @{
@@ -7,6 +7,7 @@ $hash = @{
     '20' = 'f812d779c1e936a89ed8de362a6f861f8086156df0eee2b65035daf2465aaaa0'
     '23' = '8cb74ce20dea8c3da58aa71e999fd554983982b9d7bcd808cd0dc285631883e4'
     '24' = 'ae7cfba967b508cc78b44d7ee3abf0352ef541498e4ec45e9ecadc6352d35f58'
+    '26' = 'ecb3c41b0f2c76ccc6f8efb7dc756190ca10ccb875331f48757b9b182718409c'
 }
 $id = [Guid]::NewGuid().ToString('N')
 $name = 'wsmci' + $id.Substring(0,12)
@@ -26,7 +27,7 @@ foreach ($dir in @($old,$new)) {
     $flags = @()
     if ($dir.Name -eq 'legacy') { $flags += '/define:LEGACY' }
     if ($dir.Name -eq 'legacy' -and $Release -eq '20') { $flags += '/define:LEGACY20' }
-    if ($dir.Name -eq 'legacy' -and $Release -in @('23','24')) { $flags += '/define:LEGACY_STARTUP_FOLDER' }
+    if ($dir.Name -eq 'legacy' -and $Release -in @('23','24','26')) { $flags += '/define:LEGACY_STARTUP_FOLDER' }
     $app = Join-Path $dir.FullName 'WindowsSetupManager.exe'
     $runner = Join-Path $dir.FullName 'CleanupUpgradeLab.exe'
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @flags "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupUpgradeLab.cs')
@@ -78,10 +79,10 @@ try {
             if ($dir.Name -eq 'candidate' -and $Release -eq '20' -and !$output.Contains('PASS alpha.20 published exclusion record reopened and removed by the candidate.')) {
                 throw 'Published exclusion record compatibility marker missing'
             }
-            if ($dir.Name -eq 'candidate' -and $Release -in @('23','24') -and !$output.Contains("PASS alpha.$Release published Startup Folder records recovered with exact bytes, times and ACL.")) {
+            if ($dir.Name -eq 'candidate' -and $Release -in @('23','24','26') -and !$output.Contains("PASS alpha.$Release published Startup Folder records recovered with exact bytes, times and ACL.")) {
                 throw 'Published Startup Folder journal compatibility marker missing'
             }
-            if ($dir.Name -eq 'candidate' -and $Release -in @('23','24') -and !$output.Contains("PASS alpha.$Release published torn cleanup marker finalized without replacing original.")) {
+            if ($dir.Name -eq 'candidate' -and $Release -in @('23','24','26') -and !$output.Contains("PASS alpha.$Release published torn cleanup marker finalized without replacing original.")) {
                 throw 'Published cleanup marker finalization compatibility marker missing'
             }
         } finally { $process.Dispose() }

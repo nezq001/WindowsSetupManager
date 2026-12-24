@@ -81,8 +81,33 @@ internal static class StorageCleanupTests
         File.WriteAllBytes(source, Enumerable.Repeat((byte)0x73, 16384).ToArray());
         Age(source);
         var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
-        var removed = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(i => i.Path == source), CancellationToken.None).Items.Single();
-        Check(removed.State == "Removed", "missing-parent fixture backed up before deletion");
+        var candidate = preview.Candidates.Single(i => i.Path == source);
+        var nativeVolume = FileSystemCheck.ReadMountedVolumeIdentity(Path.GetPathRoot(source), false);
+        Check(candidate.SourceVolumeId == nativeVolume.VolumeId, "preview records the native original volume GUID");
+        candidate.SourceVolumeId = Guid.NewGuid();
+        var refusedSource = StorageCleanup.Apply(scope, preview, new[] { candidate }, CancellationToken.None).Items.Single();
+        Check(refusedSource.State == "Skipped" && File.Exists(source) && !File.Exists(refusedSource.BackupPath),
+            "cleanup refuses a different original volume GUID before archive preparation");
+        candidate.SourceVolumeId = nativeVolume.VolumeId;
+        var removed = StorageCleanup.Apply(scope, preview, new[] { candidate }, CancellationToken.None).Items.Single();
+        Check(removed.State == "Removed" && removed.SourceVolumeId == nativeVolume.VolumeId, "missing-parent fixture backed up before deletion with original volume evidence");
+        string journal = Path.Combine(backup, removed.ItemId + ".json");
+        string canonical = File.ReadAllText(journal);
+        var serializer = new JavaScriptSerializer();
+        var recordFields = serializer.Deserialize<Dictionary<string, object>>(canonical);
+        recordFields["SourceVolumeId"] = Guid.NewGuid().ToString();
+        File.WriteAllText(journal, serializer.Serialize(recordFields));
+        var wrongVolume = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(wrongVolume.State == "SourceVolumeUnavailable" && wrongVolume.CanVerifyBackup && !wrongVolume.CanRestore &&
+            StorageCleanup.VerifyBackup(scope, wrongVolume, CancellationToken.None).ArchiveVerified &&
+            StorageCleanup.Restore(scope, wrongVolume).State == "SourceVolumeUnavailable" && !File.Exists(source),
+            "different original volume blocks restoration while retained archive verification remains available");
+        recordFields.Remove("SourceVolumeId");
+        File.WriteAllText(journal, serializer.Serialize(recordFields));
+        var legacy = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
+        Check(!legacy.SourceVolumeId.HasValue && legacy.CanRestore && StorageCleanup.VerifyBackup(scope, legacy, CancellationToken.None).ArchiveVerified,
+            "canonical prior journal without a GUID continues to use the recorded original serial");
+        File.WriteAllText(journal, canonical);
         Directory.Delete(directory);
         var missing = StorageCleanup.History(scope).Single(i => i.ItemId == removed.ItemId);
         Check(missing.State == "ParentUnavailable" && !missing.CanRestore && missing.CanVerifyBackup &&
@@ -95,6 +120,58 @@ internal static class StorageCleanupTests
             "explicit restore works after ordinary original parent is recreated");
         File.Delete(source);
         Directory.Delete(directory);
+    }
+
+    private static void TestPinnedRestoreDirectory(string scope)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(scope, "restore-directory-fixture")).FullName;
+        string parent = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        string outside = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
+        string temporary = Path.Combine(parent, ".wsm-restore-fixture");
+        string original = Path.Combine(parent, "recovered.tmp");
+        string redirected = Path.Combine(outside, "recovered.tmp");
+        File.WriteAllText(redirected, "unrelated original");
+        using (var pinned = new StorageCleanup.CleanupRestoreDirectory(parent))
+        {
+            int junctionError = StartupFolderTests.SetJunction(parent, outside);
+            if (junctionError == 0)
+            {
+                bool refused = false;
+                try { using (var staged = pinned.CreateTemporary(temporary)) { } }
+                catch (IOException) { refused = true; }
+                catch (Win32Exception) { refused = true; }
+                finally { StartupFolderTests.ClearJunction(parent); }
+                Check(refused && !File.Exists(Path.Combine(outside, Path.GetFileName(temporary))) &&
+                    File.ReadAllText(redirected) == "unrelated original", "pinned restoration rejects an in-place parent junction without any writes outside");
+            }
+            else Console.WriteLine("SKIP storage cleanup: Windows blocked in-place restore junction fixture (" + junctionError + ")");
+
+            bool escaped = false;
+            try { using (var staged = pinned.CreateTemporary(Path.Combine(outside, ".escaped"))) { } }
+            catch (IOException) { escaped = true; }
+            Check(escaped && !File.Exists(Path.Combine(outside, ".escaped")), "restore staging accepts only direct children of the pinned parent");
+            using (var staged = pinned.CreateTemporary(temporary))
+            using (var output = new FileStream(staged, FileAccess.ReadWrite))
+            {
+                output.WriteByte(0x42);
+                output.Flush(true);
+                File.WriteAllText(original, "independent replacement");
+                bool refused = false;
+                try { pinned.Publish(staged, temporary, original); }
+                catch (Win32Exception) { refused = true; }
+                Check(refused && File.ReadAllText(original) == "independent replacement",
+                    "native relative restore publication preserves a destination created after staging");
+                File.Delete(original);
+                pinned.Publish(staged, temporary, original);
+            }
+        }
+        Check(!File.Exists(temporary) && File.ReadAllBytes(original).SequenceEqual(new byte[] { 0x42 }) &&
+            File.ReadAllText(redirected) == "unrelated original", "relative publication moves only the exact staged handle to the approved original name");
+        File.Delete(original);
+        File.Delete(redirected);
+        Directory.Delete(parent);
+        Directory.Delete(outside);
+        Directory.Delete(root);
     }
     private static void RejectRelease(Action action, string label)
     {
@@ -364,6 +441,7 @@ internal static class StorageCleanupTests
                 reviewed[1].ItemId = Guid.NewGuid().ToString("N");
                 reviewed[1].Path = missingPath;
                 reviewed[1].Identity.Size = 1;
+                reviewed[1].SourceVolumeId = Guid.NewGuid();
             }
         }));
         var expectedStates = new[] { StorageCleanupBatchVerificationState.RawAndPayloadVerified,
@@ -1891,6 +1969,7 @@ internal static class StorageCleanupTests
             TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);
             TestRecordPublicationAndMissingParent(scope, historyRoot);
+            TestPinnedRestoreDirectory(scope);
             using (var cancel = new CancellationTokenSource())
             {
                 cancel.Cancel();

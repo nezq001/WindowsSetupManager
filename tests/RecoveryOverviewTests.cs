@@ -209,6 +209,12 @@ internal static class RecoveryOverviewTests
         Check(externalSection.Items.Count(i=>i.Status==RecoveryStatus.Unavailable)==1&&
             externalSection.Items.Count(i=>i.Status==RecoveryStatus.Completed)==1,
             "offline archive volume suppresses recovery actions while durable release remains completed");
+        var sourceUnavailable=Empty();
+        sourceUnavailable.Storage=()=>new[]{Storage("SourceVolumeUnavailable",false,false,true)};
+        var sourceRow=Section(RecoveryOverview.Read(sourceUnavailable,CancellationToken.None),RecoveryModule.StorageCleanup).Items.Single();
+        Check(sourceRow.Status==RecoveryStatus.Unavailable&&sourceRow.Observation.English=="Original volume unavailable"&&
+            sourceRow.Detail.English.Contains("archive can still be verified"),
+            "original volume unavailability is distinct from an unavailable backup in Recovery Center");
 
         string report=RecoveryOverview.Report(snapshot,true,false);
         string russian=RecoveryOverview.Report(snapshot,false,false);

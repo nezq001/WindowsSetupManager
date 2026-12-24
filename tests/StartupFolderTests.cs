@@ -23,7 +23,7 @@ internal static class StartupFolderTests
     private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[] input, uint inputLength,
         IntPtr output, uint outputLength, out uint returned, IntPtr overlapped);
 
-    private static int SetJunction(string path, string destination)
+    internal static int SetJunction(string path, string destination)
     {
         byte[] substitute = Encoding.Unicode.GetBytes(@"\??\" + destination), print = Encoding.Unicode.GetBytes(destination);
         byte[] data = new byte[16 + substitute.Length + 2 + print.Length + 2];
@@ -41,7 +41,7 @@ internal static class StartupFolderTests
             return DeviceIoControl(handle, 0x000900A4, data, (uint)data.Length, IntPtr.Zero, 0, out returned, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
         }
     }
-    private static void ClearJunction(string path)
+    internal static void ClearJunction(string path)
     {
         byte[] data = new byte[8];
         Array.Copy(BitConverter.GetBytes(0xA0000003U), 0, data, 0, 4);

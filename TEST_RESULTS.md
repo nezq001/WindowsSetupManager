@@ -344,4 +344,13 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
   - Portable `ecb3c41b0f2c76ccc6f8efb7dc756190ca10ccb875331f48757b9b182718409c`.
 - [Windows 11 ARM64 client probe 51493081453](https://github.com/nezq001/WindowsSetupManager/actions/runs/51493081453) passed native standard-user maintenance, separate-volume disconnection/remount and native diagnostic-only DISM/SFC.
 - [Published upgrade 51493077017](https://github.com/nezq001/WindowsSetupManager/actions/runs/51493077017) passed seven jobs, including actual alpha.23 and .24 Startup Folder quarantine and old empty cleanup restore marker, previous cleanup and service versions.
-- Release-pinned [stress 51494704157](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494704157) and [Server matrix 51494708568](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494708568) dispatched.
+- Release-pinned [stress 51494704157](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494704157) passed 20 × 1,268 = 25,360 explicit checks, zero skips. Twenty iteration logs downloaded and counted. [Server matrix 51494708568](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494708568) passed Windows Server 2022 and 2025.
+
+### Alpha.27 native signature verification
+
+- Local packaged build passed 1,287 explicit checks, 17 bilingual pages and 12 read-only diagnostics. Windows executable signature tests used synthetic path and report fixtures locally. The native fixture compiled without running trust evaluation on the owner PC.
+- [x64 build 51495032748](https://github.com/nezq001/WindowsSetupManager/actions/runs/51495032748) and [Windows 11 ARM64 native maintenance 51495050783](https://github.com/nezq001/WindowsSetupManager/actions/runs/51495050783) separately observed a Microsoft embedded signature with WinVerifyTrust status 0, close status 0 and a selected publisher. Both distinguished the unsigned fixture with raw status 0x800B0100.
+
+### Alpha.28 local candidate
+
+- Local checks cover a real in-place junction refused by the pinned restore parent, late target collision protection and relative publication of the exact staged handle. Original volume GUID mismatch blocks cleanup and restoration while leaving archive integrity verification available. The tests cover the exact prior journal without a GUID, frozen batch verification identity and current original GUID evidence. Five local privilege-dependent cases remain explicit.

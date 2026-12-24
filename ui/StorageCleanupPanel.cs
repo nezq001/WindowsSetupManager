@@ -209,6 +209,7 @@ namespace Wsm
                 case "RestorePending": return T("Восстановление требует завершения", "Restore completion pending");
                 case "MarkerUnavailable": return T("Маркер операции недоступен", "Operation marker unavailable");
                 case "ParentUnavailable": return T("Исходная папка отсутствует", "Original folder missing");
+                case "SourceVolumeUnavailable": return T("Исходный том недоступен", "Original volume unavailable");
                 case "StagedRecord": return T("Незавершённая запись журнала", "Unpublished staging record");
                 case "Restored": return T("Восстановлен", "Restored");
                 case "RestoredOriginalMissing": return T("Восстановление записано, файл отсутствует", "Restore recorded, original missing");
@@ -230,6 +231,8 @@ namespace Wsm
                     "The original matches the recorded backup. Verify both files and explicitly finalize restoration.");
                 case "ParentUnavailable": return T("Исходная папка отсутствует. Резервную копию можно проверить. Воссоздайте исходную обычную папку с прежними наследуемыми разрешениями и обновите журнал.",
                     "The original parent directory is absent. Verify the retained backup. Recreate the original ordinary directory with its inherited permissions and refresh the history.");
+                case "SourceVolumeUnavailable": return T("Исходный том недоступен или его идентификатор изменился. Резервная копия сохранена и доступна для проверки.",
+                    "The original volume is unavailable or its identity changed. The retained archive can still be verified.");
                 case "MarkerUnavailable": return T("Маркер операции недоступен или противоречит текущему состоянию. Сохраните исходный файл и архив для проверки.",
                     "The operation marker is unavailable or inconsistent with the current state. Retain the source and archive for review.");
                 case "StagedRecord": return T("Незавершённая защищённая запись сохранена для ручной проверки.", "Unpublished private record retained for review.");

@@ -463,6 +463,15 @@ namespace Wsm.Tests
                 "Read-only backup verification should be accessible for retained available records regardless of elevation, excluding released or unavailable records.");
             Assert(Descendants<TextBlock>(historyPanel).Any(t=>t.Text.StartsWith(english?"Archive volume unavailable: ":"Том архива недоступен: ")&&
                 t.Text.Contains(volumeId.ToString("D"))),"Disconnected journal volume identity is missing.");
+            var unavailableOriginal=new StorageCleanupHistoryItem { State="SourceVolumeUnavailable",Path=first.Path,BackupPath=first.Path+".gz",
+                SourceVolumeId=volumeId,ArchivePresent=true };
+            typeof(StorageCleanupHistoryItem).GetProperty("CanVerifyBackup").SetValue(unavailableOriginal,true,null);
+            var unavailablePanel=new StackPanel();
+            Call("RenderCleanupHistorySession",unavailablePanel,new[]{unavailableOriginal});
+            Assert(Descendants<TextBlock>(unavailablePanel).Any(t=>t.Text.Contains(english?"Original volume unavailable":"Исходный том недоступен"))&&
+                Descendants<Button>(unavailablePanel).Any(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")&&b.IsEnabled)&&
+                !Descendants<Button>(unavailablePanel).Any(b=>Equals(b.Content,english?"Restore…":"Восстановить…")),
+                "An unavailable original volume should leave read-only archive verification available and hide restoration.");
             typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,null);
             Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage cleanup":"Очистка накопителей"))&&

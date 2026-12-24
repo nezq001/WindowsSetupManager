@@ -63,7 +63,7 @@ internal static class CleanupUpgradeLab
     public static int Main(string[] args)
     {
         Guid id;
-        if(args.Length!=3 || !new[]{"11","15","20","23","24"}.Contains(args[2]) || !Guid.TryParseExact(args[1],"N",out id) || id==Guid.Empty ||
+        if(args.Length!=3 || !new[]{"11","15","20","23","24","26"}.Contains(args[2]) || !Guid.TryParseExact(args[1],"N",out id) || id==Guid.Empty ||
             args[0]!="wsmci"+args[1].Substring(0,12) ||
             !String.Equals(Environment.UserName,args[0],StringComparison.OrdinalIgnoreCase))return 2;
         string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -133,7 +133,7 @@ internal static class CleanupUpgradeLab
         Require(StorageCleanup.Restore(item).State=="Restored" && File.ReadAllBytes(file).SequenceEqual(bytes) &&
             File.GetCreationTimeUtc(file)==created && File.GetLastWriteTimeUtc(file)==modified &&
             StorageCleanup.History().Single(c=>c.ItemId==item.ItemId).State=="Restored","Legacy restoration mismatch.");
-        if(args[2]=="23"||args[2]=="24"){
+        if(args[2]=="23"||args[2]=="24"||args[2]=="26"){
             var torn=StorageCleanup.History().Single(i=>i.Path==tornFile);
             Require(torn.State=="RestorePending"&&torn.CanRestore&&File.Exists(tornFile),"Published torn cleanup marker could not be reviewed.");
             Require(StorageCleanup.Restore(torn).State=="Restored"&&File.ReadAllBytes(tornFile).SequenceEqual(bytes)&&
@@ -174,7 +174,7 @@ internal static class CleanupUpgradeLab
             key.DeleteValue(registryName,true);
         }
         Console.WriteLine("PASS alpha."+args[2]+" legacy Run registry journal restored exact unexpanded value and type.");
-        if(args[2]=="23"||args[2]=="24")StartupFolderUpgrade(profile,args[1],args[2]);
+        if(args[2]=="23"||args[2]=="24"||args[2]=="26")StartupFolderUpgrade(profile,args[1],args[2]);
         Console.WriteLine("PASS alpha."+args[2]+" backup restored with exact bytes and timestamps. Raw archive hash "+
             (expectRawHash?"verified.":"unavailable in legacy journal."));
 #endif

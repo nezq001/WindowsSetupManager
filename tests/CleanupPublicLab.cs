@@ -424,8 +424,9 @@ internal static class CleanupPublicLab
                 "incompressible selected file removed only after archive on separate volume");
             var history=StorageCleanup.History().Single(i=>i.ItemId==removed.ItemId);
             Check(history.ArchiveVolumeId==destination.VolumeId&&history.ArchiveVolumeSerial==destination.SerialNumber&&
+                history.SourceVolumeId.HasValue&&history.SourceVolumeId.Value!=destination.VolumeId&&
                 !history.ArchiveVolumeUnavailable&&history.CanRestore&&history.BackupPath.StartsWith(destination.BackupDirectory+"\\",StringComparison.OrdinalIgnoreCase),
-                "separate-volume journal binds archive to native volume identity");
+                "separate-volume journal binds distinct original and archive native volume identities");
             VerifyRetainedFixture(history,file);
             // Retain exact synthetic backup bytes for a decoy on the unrelated replacement volume.
             File.Copy(history.BackupPath,decoyTemplate,false);
