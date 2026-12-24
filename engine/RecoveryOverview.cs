@@ -636,7 +636,7 @@ namespace Wsm
         {
             if(snapshot==null)throw new ArgumentNullException("snapshot");
             var report=new StringBuilder();
-            report.AppendLine(T("Winquora — состояние журналов восстановления","Winquora — recovery journal status").Get(en));
+            report.AppendLine(T("Winluma — состояние журналов восстановления","Winluma — recovery journal status").Get(en));
             report.AppendLine(T("Сформировано (UTC): ","Captured (UTC): ").Get(en)+snapshot.CapturedUtc.ToUniversalTime().ToString("u",CultureInfo.InvariantCulture));
             report.AppendLine(T("Наблюдения источников сделаны отдельно. Перед выполнением восстановления соответствующий модуль проверяет текущее состояние.",
                 "Module observations are taken separately. The corresponding module rechecks the current state before recovery.").Get(en));

@@ -40,11 +40,11 @@ namespace Wsm
             buttons.Children.Add(flags); buttons.Children.Add(scan); buttons.Children.Add(sfc);
             card.Children.Add(buttons);
             if (!administrator)
-                card.Children.Add(Txt(T("Для подробной диагностики запустите Winquora с правами администратора. Команды Windows выше доступны с отдельным запросом UAC.",
-                    "Run Winquora as administrator for detailed diagnostics. The Windows commands above remain available through their own UAC prompt."), 13, Accent, true));
+                card.Children.Add(Txt(T("Для подробной диагностики запустите Winluma с правами администратора. Команды Windows выше доступны с отдельным запросом UAC.",
+                    "Run Winluma as administrator for detailed diagnostics. The Windows commands above remain available through their own UAC prompt."), 13, Accent, true));
             if (idle && !SystemFileVerification.CanStart)
-                card.Children.Add(Txt(T("Завершение предыдущего процесса SFC не подтверждено. Проверьте его состояние в Windows и перезапустите Winquora после завершения.",
-                    "The previous SFC process did not confirm exit. Review its state in Windows and restart Winquora after it finishes."), 13, Accent, true));
+                card.Children.Add(Txt(T("Завершение предыдущего процесса SFC не подтверждено. Проверьте его состояние в Windows и перезапустите Winluma после завершения.",
+                    "The previous SFC process did not confirm exit. Review its state in Windows and restart Winluma after it finishes."), 13, Accent, true));
             if (!idle)
             {
                 maintenanceVerificationStatus = Txt("", 13, Accent, true);

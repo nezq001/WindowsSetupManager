@@ -45,7 +45,7 @@ function Invoke-ReleasePreflight {
     if($Version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$'){throw 'Expected a stable version or numbered alpha, beta or rc.'}
     foreach($pin in @($ManifestPin,$PublisherPin)){if($pin -notmatch '^[a-f0-9]{64}$'){throw 'Expected administrator-supplied SHA-256 certificate pin.'}}
     $root=(Resolve-Path -LiteralPath $Directory).ProviderPath
-    $names=@('WindowsSetupManager-Setup-x64.exe','WindowsSetupManager-Portable-x64.zip')
+    $names=@('Winluma-Setup-x64.exe','Winluma-Portable-x64.zip')
     $setup=Join-Path $root $names[0]
     Assert-Publisher $setup $PublisherPin
     if([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).ProductVersion.Trim() -cne $Version){throw 'Installer ProductVersion differs from requested version.'}
@@ -53,7 +53,7 @@ function Invoke-ReleasePreflight {
     $tmp=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.exe')
     try {
         $entries=@($zip.Entries | ForEach-Object {$_.FullName})
-        $expectedEntries=@('WindowsSetupManager.exe','README.md','README.en.md','branding/Winquora.png','branding/Winquora.ico','LICENSE',
+        $expectedEntries=@('WindowsSetupManager.exe','README.md','README.en.md','branding/Winluma.png','branding/Winluma.ico','LICENSE',
             'extractor/7za.exe','extractor/License.txt','extractor/readme.txt','extractor/LGPL-2.1.txt','extractor/SOURCE.txt','extractor/SOURCE.7z')
         $actualFiles=@($zip.Entries | Where-Object { $_.Name -ne '' } | ForEach-Object { $_.FullName.Replace('\','/') })
         if(($actualFiles.Count -ne $expectedEntries.Count) -or (@(Compare-Object -CaseSensitive $expectedEntries $actualFiles).Count -ne 0)){throw 'Unexpected portable contents.'}

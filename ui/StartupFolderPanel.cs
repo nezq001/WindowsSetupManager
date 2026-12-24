@@ -56,8 +56,8 @@ namespace Wsm
             else if (startupFolderSnapshot == null && startupFolderResult == null)
                 card.Children.Add(Txt(T("Прочитайте папку для просмотра записей и журнала восстановления.", "Read the folder to view entries and the recovery journal."), 13, Muted, false));
             if (!StartupFolderManager.CanMutate)
-                card.Children.Add(Txt(T("Для изменения записей перезапустите Winquora с обычными пользовательскими правами.",
-                    "To change entries, restart Winquora with standard user privileges."), 13, Accent, true));
+                card.Children.Add(Txt(T("Для изменения записей перезапустите Winluma с обычными пользовательскими правами.",
+                    "To change entries, restart Winluma with standard user privileges."), 13, Accent, true));
 
             if (startupFolderResult != null)
             {
@@ -186,8 +186,8 @@ namespace Wsm
                     T("Путь копии: ", "Backup path: ") + item.BackupPath) + Environment.NewLine + Environment.NewLine +
                 (restore ? T("Запись будет возвращена в исходное место, если проверка пройдёт. Существующий файл не перезаписывается.",
                     "The entry will be returned to its original location after verification. An existing file is never overwritten.") :
-                    T("Запись будет перемещена в защищённое хранилище Winquora с возможностью восстановления.",
-                        "The entry will be moved to Winquora's protected storage for later restoration.")) +
+                    T("Запись будет перемещена в защищённое хранилище Winluma с возможностью восстановления.",
+                        "The entry will be moved to Winluma's protected storage for later restoration.")) +
                 Environment.NewLine + T("Изменение влияет на следующий вход в Windows.", "This change affects the next Windows sign-in.");
             if (!restore && String.IsNullOrEmpty(item.BackupPath))
                 detail += Environment.NewLine + T("Имя файла в хранилище будет сгенерировано для этой операции.",

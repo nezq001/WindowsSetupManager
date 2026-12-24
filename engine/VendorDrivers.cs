@@ -118,7 +118,7 @@ namespace Wsm
                 bool catalog=d.Vendor=="Realtek" && Guid.TryParse(d.CatalogSource,out catalogId) && Eq(uri.AbsoluteUri,d.Download) &&
                     IsCatalogCab(uri) && Regex.IsMatch(d.Sha256??"",@"\A[0-9A-Fa-f]{64}\z");
                 if(!Official(uri,d.Vendor)&&!catalog)throw new InvalidDataException("Untrusted vendor URL.");
-                var q=(HttpWebRequest)WebRequest.Create(uri);q.AllowAutoRedirect=false;q.UserAgent="WindowsSetupManager/"+ReleaseEngine.Version;q.Timeout=limit<=4*1024*1024?10000:30000;q.ReadWriteTimeout=q.Timeout;
+                var q=(HttpWebRequest)WebRequest.Create(uri);q.AllowAutoRedirect=false;q.UserAgent="Winluma/"+ReleaseEngine.Version;q.Timeout=limit<=4*1024*1024?10000:30000;q.ReadWriteTimeout=q.Timeout;
                 q.Referer=d.Page;
                 using(var response=(HttpWebResponse)q.GetResponse()){
                     if((int)response.StatusCode>=300&&(int)response.StatusCode<400){
@@ -195,7 +195,7 @@ namespace Wsm
             // The public Search, Details and Download dialog pages used by the browser.
             var q=(HttpWebRequest)WebRequest.Create(new Uri(new Uri(MicrosoftCatalog),relative));
             q.AllowAutoRedirect=false;q.Timeout=6000;q.ReadWriteTimeout=6000;
-            q.UserAgent="WindowsSetupManager/"+ReleaseEngine.Version;
+            q.UserAgent="Winluma/"+ReleaseEngine.Version;
             if(post!=null){
                 byte[] bytes=Encoding.UTF8.GetBytes(post);
                 q.Method="POST";q.ContentType="application/x-www-form-urlencoded";q.ContentLength=bytes.Length;
@@ -364,7 +364,7 @@ namespace Wsm
             if(Eq(extension,".exe")){
 
                 string signer=VendorSignature.Publisher(file,d.Vendor);
-                return new VendorInspection(signer+Environment.NewLine+(en?"Publisher verified. Hardware ID and catalog compatibility of embedded INF remain unverified. WSM never executes this package.":"Издатель проверен. Совместимость Hardware ID и каталог вложенного INF ещё не подтверждены. WSM не запускает этот пакет."));
+                return new VendorInspection(signer+Environment.NewLine+(en?"Publisher verified. Hardware ID and catalog compatibility of embedded INF remain unverified. Winluma never executes this package.":"Издатель проверен. Совместимость Hardware ID и каталог вложенного INF ещё не подтверждены. Winluma не запускает этот пакет."));
             }
             if(!Eq(extension,".zip"))throw new InvalidDataException("ZIP or EXE required.");
             string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-vendor-"+Guid.NewGuid().ToString("N"))).FullName;

@@ -42,8 +42,8 @@ namespace Wsm
                     T("Ёмкость: ","Capacity: ")+CleanupSize(preview.CapacityBytes)+"\n"+
                     T("Идентификатор тома: ","Volume ID: ")+preview.VolumeId.ToString("D")+"\n\n"+
                     "chkdsk.exe "+preview.Root.Substring(0,2)+"\n\n"+
-                    T("Это запрос проверки состояния файловой системы без параметров исправления. Перед запуском Winquora повторно проверит идентификатор тома. Вывод Windows будет показан в отчёте. На активном томе возможны временные ошибки проверки. Предел ожидания — 5 минут с возможностью отмены.",
-                      "This is a filesystem status check without repair options. Winquora rechecks the volume identity before launch and displays the Windows output. On an active volume, changing filesystem data may affect the result. The check has a five-minute wait limit and can be canceled.");
+                    T("Это запрос проверки состояния файловой системы без параметров исправления. Перед запуском Winluma повторно проверит идентификатор тома. Вывод Windows будет показан в отчёте. На активном томе возможны временные ошибки проверки. Предел ожидания — 5 минут с возможностью отмены.",
+                      "This is a filesystem status check without repair options. Winluma rechecks the volume identity before launch and displays the Windows output. On an active volume, changing filesystem data may affect the result. The check has a five-minute wait limit and can be canceled.");
                 if(!PreviewConfirm(T("Проверить файловую систему?","Check file system?"),summary,
                     T("Запустить проверку без исправлений","Start read-only check")))return;
                 if(cancellation.IsCancellationRequested)return;

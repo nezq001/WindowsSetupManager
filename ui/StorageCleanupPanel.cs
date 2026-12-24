@@ -262,7 +262,7 @@ namespace Wsm
             backup.Margin = new Thickness(0, 8, 0, 4);
             card.Children.Add(backup);
             RenderCleanupDestinationControls(card);
-            if (!StorageCleanup.CanMutate) card.Children.Add(Txt(T("Для очистки и восстановления перезапустите Winquora с обычными пользовательскими правами.", "To clean or restore files, restart Winquora with standard user privileges."), 13, Accent, true));
+            if (!StorageCleanup.CanMutate) card.Children.Add(Txt(T("Для очистки и восстановления перезапустите Winluma с обычными пользовательскими правами.", "To clean or restore files, restart Winluma with standard user privileges."), 13, Accent, true));
             card.Children.Add(Txt(T("Копии занимают место на диске. Объём удалённых файлов не равен гарантированному приросту свободного места.",
                 "Backups occupy disk space. Removed file size does not guarantee an increase in available disk space."), 13, Muted, false));
             if (cleanupDestination == null) card.Children.Add(Txt(T("Файл останется на месте, если сжатая копия с журналом не позволит сэкономить место.",
@@ -846,8 +846,8 @@ namespace Wsm
                 Background = Bg, Foreground = Fg, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner };
             var layout = new DockPanel { Margin = new Thickness(18) };
             dialog.Content = layout;
-            var heading = Txt(T("Выберите локальное хранилище или отдельный доступный фиксированный том NTFS. Папка для копий определяется Winquora и будет создана только при подтверждённой очистке.",
-                "Choose the local archive or a separate available fixed NTFS volume. Winquora defines the backup folder and creates it only during confirmed cleanup."), 13, Muted, false);
+            var heading = Txt(T("Выберите локальное хранилище или отдельный доступный фиксированный том NTFS. Папка для копий определяется Winluma и будет создана только при подтверждённой очистке.",
+                "Choose the local archive or a separate available fixed NTFS volume. Winluma defines the backup folder and creates it only during confirmed cleanup."), 13, Muted, false);
             if (options.Length == 0) heading.Text += Environment.NewLine +
                 T("Других доступных фиксированных томов NTFS не обнаружено.", "No other available fixed NTFS volumes were found.");
             DockPanel.SetDock(heading, Dock.Top);
@@ -1257,11 +1257,11 @@ namespace Wsm
             if (preview == null || !CleanupPreviewSelectionAllowed(preview)) return;
             var selected = CleanupReviewSelection(preview);
             if (selected.Length == 0) return;
-            string report = T("План очистки Winquora — выбранные локальные пути", "Winquora cleanup plan — selected local paths") + Environment.NewLine +
+            string report = T("План очистки Winluma — выбранные локальные пути", "Winluma cleanup plan — selected local paths") + Environment.NewLine +
                 Environment.NewLine + CleanupReviewDetail(preview, selected);
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
-                FileName = "winquora-cleanup-plan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt",
+                FileName = "winluma-cleanup-plan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt",
                 Filter = T("Текстовый отчёт (*.txt)|*.txt", "Text report (*.txt)|*.txt"), DefaultExt = ".txt", AddExtension = true,
                 OverwritePrompt = false
             };
@@ -1808,8 +1808,8 @@ namespace Wsm
             var detail = new StringBuilder();
             detail.AppendLine(T("Оригинал и резервная копия прошли проверку.", "The original and backup passed verification."));
             detail.AppendLine();
-            detail.AppendLine(T("Резервный архив будет удалён безвозвратно только после того, как Winquora повторно проверит завершённое восстановление и целостность оригинала. Исходный файл будет сохранён. В дальнейшем восстановление из этого архива будет невозможно.",
-                "This backup archive will be permanently deleted only after Winquora rechecks the finalized restore and verifies the original file is intact. The original file is retained. Future recovery from this archive will be unavailable."));
+            detail.AppendLine(T("Резервный архив будет удалён безвозвратно только после того, как Winluma повторно проверит завершённое восстановление и целостность оригинала. Исходный файл будет сохранён. В дальнейшем восстановление из этого архива будет невозможно.",
+                "This backup archive will be permanently deleted only after Winluma rechecks the finalized restore and verifies the original file is intact. The original file is retained. Future recovery from this archive will be unavailable."));
             detail.AppendLine();
             detail.AppendLine(T("Исходный файл: ", "Original file: ") + item.Path);
             detail.AppendLine();

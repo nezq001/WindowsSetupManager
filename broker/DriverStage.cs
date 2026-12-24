@@ -59,7 +59,7 @@ namespace Wsm
         private static object NewSession()
         {
             dynamic session=Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session",true));
-            session.ClientApplicationID="Windows Setup Manager Driver Center";
+            session.ClientApplicationID="Winluma Driver Center";
             return (object)session;
         }
 

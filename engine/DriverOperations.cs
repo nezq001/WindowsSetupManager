@@ -71,9 +71,9 @@ namespace Wsm
                 {
                     bool skipped=IsSkipped(entry.Key);
                     actions.Add(new SystemAction((skipped?"unskip.":"skip.")+entry.Key,
-                        (skipped?T(en,"Вернуть в список","Show again"):T(en,"Пропустить в WSM","Skip in WSM"))+" · "+entry.Value,
-                        T(en,"Изменить видимость только этой редакции предложения в результатах WSM. Политика Windows Update сохраняется.",
-                            "Change this revision’s visibility in WSM search results. Windows Update policy stays in effect.")+"\n"+entry.Value+"\n"+entry.Key,false));
+                        (skipped?T(en,"Вернуть в список","Show again"):T(en,"Пропустить в Winluma","Skip in Winluma"))+" · "+entry.Value,
+                        T(en,"Изменить видимость только этой редакции предложения в результатах Winluma. Политика Windows Update сохраняется.",
+                            "Change this revision’s visibility in Winluma search results. Windows Update policy stays in effect.")+"\n"+entry.Value+"\n"+entry.Key,false));
                 }
         }
 
@@ -90,7 +90,7 @@ namespace Wsm
                     else reg.DeleteValue(key,false);
                 }
             }
-            return T(en,"Сохранено. Изменение действует при следующем поиске в WSM.","Saved. This applies to the next driver search in WSM.");
+            return T(en,"Сохранено. Изменение действует при следующем поиске в Winluma.","Saved. This applies to the next driver search in Winluma.");
         }
 
         private static string OpenDriverManager(bool en)
