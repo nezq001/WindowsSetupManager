@@ -74,6 +74,18 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
         $process.Refresh()
         if ($process.HasExited) {
             if (!$confirmed -or $process.ExitCode -notin @(0, 3010)) {
+                foreach ($delay in @(0,5,15)) {
+                    Start-Sleep -Seconds $delay
+                    foreach ($row in [Wsm.DriverJournal]::Records()) {
+                        Write-Lab ("JOURNAL " + ($row | Select-Object Instance,Phase,Status,ActiveInf,ProblemCode,NeedReboot,Error,ObservationError | ConvertTo-Json -Compress))
+                    }
+                }
+                foreach ($id in Get-LabAdapters) {
+                    Invoke-Pnp @('/enum-devices','/instanceid',$id,'/drivers')
+                }
+                $log = Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 300 |
+                    Select-String '!!!|Exit status|netkvm|Device Status' | Select-Object -Last 30
+                Write-Lab ("SETUPAPI " + ($log -join ' | '))
                 throw "$Verb failed or had no verified confirmation. Exit code: $($process.ExitCode)."
             }
             Write-Lab "BROKER $Verb exit=$($process.ExitCode)"
