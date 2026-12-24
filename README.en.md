@@ -31,7 +31,9 @@ Download the installer or portable ZIP from [GitHub Releases](https://github.com
 
 ## Safety, privacy and development
 
-The application reads local system information. Network requests are used for explicit update and package searches. No default telemetry is sent to the developer. Operations show the affected settings; driver changes require a protected broker, user confirmation and signed compatible packages. A hardware driver update and reboot/rollback matrix on Windows 11 Home/Pro remains open. Automatic application updating requires publisher signing and a trusted manifest; the stable-release checker remains read-only.
+The application reads local system information. No default telemetry is sent to the developer. Driver changes require a protected broker, user confirmation and signed compatible packages. A hardware driver update and reboot/rollback matrix on Windows 11 Home/Pro remains open.
+
+The 1.1 development branch offers manual GitHub checks and optional daily or weekly checks at startup, disabled by default. Settings also offers beta and RC releases. Signed installations can download and verify both installers after confirmation, install the update and restore the cached predecessor. Portable and unsigned builds only check for releases. Moving from 1.0.0 requires a manual installation of the first production-signed release. [Signing and recovery](docs/RELEASE.md).
 
 [Russian documentation](README.md) · [Optimization](docs/OPTIMIZATION.md) · [Driver Center](docs/DRIVER_CENTER.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](SECURITY.md) · [License](LICENSE) · [Progress](PROGRESS.md) · [Issues](https://github.com/nezq001/WindowsSetupManager/issues).
 

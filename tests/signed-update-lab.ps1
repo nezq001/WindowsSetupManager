@@ -57,6 +57,21 @@ function Assert-LabVersion([string]$Expected) {
 }
 Assert-LabVersion '1.1.0'
 Assert-LabReject { & ./packaging/draft-signed.ps1 -PublisherPin $parameters.PublisherPin -ManifestPin $parameters.ManifestPin } 'timestamped production publisher'
+# Use the trusted publisher to sign a valid CMS with the wrong role.
+$cmsPath="$lab\1.1.1\release-manifest.p7m"
+$goodCms=[IO.File]::ReadAllBytes($cmsPath)
+$otherCms=& {
+    . ./packaging/sign-release.ps1
+    $cms=New-Object Security.Cryptography.Pkcs.SignedCms
+    $cms.Decode($goodCms)
+    New-ReleaseCms $cms.ContentInfo.Content $publisher
+}
+[IO.File]::WriteAllBytes($cmsPath,$otherCms)
+Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) } 'Unexpected release signer'
+[IO.File]::WriteAllBytes($cmsPath,$goodCms)
+$foreign=(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+$foreignVersion=(Get-Item $foreign).VersionInfo.ProductVersion.Trim()
+Assert-LabReject { $hostType.GetMethod('Publisher',$flags).Invoke($null,[object[]]@($foreign,$foreignVersion)) } 'Unexpected publisher'
 $key='HKCU:\Software\WindowsSetupManager\UI'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty $key -Name Language -Value 'en'
@@ -66,7 +81,7 @@ foreach ($name in @('release-manifest.p7m','WindowsSetupManager-Setup-x64.exe'))
     $changed=$original.Clone()
     $changed[$changed.Length-1]=$changed[$changed.Length-1] -bxor 1
     [IO.File]::WriteAllBytes($path,$changed)
-    $pattern=if($name -like '*.exe'){'Invalid installer bytes'}else{'signature|cryptographic|invalid data|hash value'}
+    $pattern=if($name -like '*.exe'){'Invalid installer bytes'}else{'Invalid manifest signature'}
     Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) } $pattern
     [IO.File]::WriteAllBytes($path,$original)
     Assert-LabVersion '1.1.0'

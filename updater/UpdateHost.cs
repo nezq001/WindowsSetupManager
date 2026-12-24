@@ -7,7 +7,7 @@ using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Wsm
@@ -209,6 +209,33 @@ namespace Wsm
             File.Delete(State);
         }
 
+        private static void WithProgress(bool restore,Action work)
+        {
+            using(var window=new Form {
+                Text="Winquora",Width=510,Height=132,StartPosition=FormStartPosition.CenterScreen,
+                ControlBox=false,FormBorderStyle=FormBorderStyle.FixedDialog
+            }) {
+                window.Controls.Add(new Label {
+                    Dock=DockStyle.Fill,TextAlign=System.Drawing.ContentAlignment.MiddleCenter,
+                    Text=restore?"Восстановление предыдущей версии…\nRestoring previous version…":
+                        "Загрузка, проверка и установка обновления…\nDownloading, verifying and installing the update…"
+                });
+                window.Controls.Add(new ProgressBar {Dock=DockStyle.Bottom,Style=ProgressBarStyle.Marquee});
+                Exception failure=null;
+                bool finished=false;
+                window.FormClosing+=delegate(object sender,FormClosingEventArgs e) {
+                    if(!finished && e.CloseReason==CloseReason.UserClosing) e.Cancel=true;
+                };
+                window.Shown+=async delegate {
+                    try { await Task.Run(work); }
+                    catch(Exception error) { failure=error; }
+                    finally { finished=true; window.Close(); }
+                };
+                Application.Run(window);
+                if(failure!=null) throw new IOException(failure.Message,failure);
+            }
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -237,8 +264,10 @@ namespace Wsm
                 using(var guard=File.Open(Path.Combine(Cache,"lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
                     if(!restore && File.Exists(State) && File.ReadAllLines(State)[0]=="pending")
                         throw new IOException("Restore the interrupted update first.");
-                    if(restore) Restore();
-                    else Apply(version,args[1],Download);
+                    WithProgress(restore,delegate {
+                        if(restore) Restore();
+                        else Apply(version,args[1],Download);
+                    });
                 }
                 MessageBox.Show("Winquora "+FileVersionInfo.GetVersionInfo(App).ProductVersion+
                     "\nГотово. Откройте программу снова. / Complete. Reopen the application.","Winquora");

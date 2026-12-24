@@ -13,6 +13,7 @@ using Microsoft.Win32;
 namespace Wsm {
 public static class Desktop {
     [STAThread] public static void Main() {
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         var app=new Application();
         var shell=new Shell();
         shell.ContentRendered+=shell.CheckAtStartup;

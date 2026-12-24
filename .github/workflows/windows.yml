@@ -140,7 +140,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Item dist/WindowsSetupManager-Setup-x64.exe).VersionInfo.ProductVersion.Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+-(?:alpha|rc)\.\d+$') {throw 'Only an alpha or release candidate can be published here'}
+          if ($version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {throw 'Only alpha builds can use the unsigned preview pipeline'}
           $checksumLines = @(Get-Content dist/SHA256SUMS.txt)
           if ($checksumLines.Count -ne 2) {throw 'Both release asset checksums are required'}
           $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
