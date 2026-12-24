@@ -25,6 +25,17 @@ $install=Join-Path $env:ProgramFiles 'Windows Setup Manager'
 $assembly=[Reflection.Assembly]::LoadFrom("$install\Wsm.Update-1.1.0.exe")
 $hostType=$assembly.GetType('Wsm.UpdateHost',$true)
 $flags=[Reflection.BindingFlags]'Static,NonPublic'
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+$download=$hostType.GetMethod('Download',$flags)
+$sums=$download.Invoke($null,[object[]]@('1.0.0','SHA256SUMS.txt',[long]65536))
+if([Text.Encoding]::ASCII.GetString($sums) -notmatch 'WindowsSetupManager-Setup-x64.exe'){throw 'Unexpected GitHub asset'}
+$engine=$assembly.GetType('Wsm.ReleaseEngine',$true)
+$check=$engine.GetMethod('Check',$flags)
+foreach($beta in @($false,$true)){
+    $message=$check.Invoke($null,[object[]]@($true,$beta,$null))
+    if($message -notmatch 'latest version|No newer release|Available stable release|Winquora '){throw $message}
+    Write-Output "PASS GitHub release discovery beta=$beta"
+}
 $apply=$hostType.GetMethod('Apply',$flags)
 $restore=$hostType.GetMethod('Restore',$flags)
 $fetch=[Func[string,string,long,byte[]]]{param($version,$name,$limit) return ,([IO.File]::ReadAllBytes("$lab\$version\$name"))}
@@ -45,6 +56,7 @@ function Assert-LabVersion([string]$Expected) {
     Write-Output "PASS verified installed version $Expected"
 }
 Assert-LabVersion '1.1.0'
+Assert-LabReject { & ./packaging/draft-signed.ps1 -PublisherPin $parameters.PublisherPin -ManifestPin $parameters.ManifestPin } 'timestamped production publisher'
 $key='HKCU:\Software\WindowsSetupManager\UI'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty $key -Name Language -Value 'en'
@@ -59,6 +71,13 @@ foreach ($name in @('release-manifest.p7m','WindowsSetupManager-Setup-x64.exe'))
     [IO.File]::WriteAllBytes($path,$original)
     Assert-LabVersion '1.1.0'
 }
+# Simulate an unexpected helper at the target path. Inno must leave that
+# versioned file alone, so the post-install check triggers automatic recovery.
+$futureHelper="$install\Wsm.Update-1.1.1.exe"
+Copy-Item "$install\Wsm.Update-1.1.0.exe" $futureHelper
+Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) } 'Previous version restored.*Wsm.Update-1.1.1.exe'
+Assert-LabVersion '1.1.0'
+Remove-Item -LiteralPath $futureHelper
 $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch))
 Assert-LabVersion '1.1.1'
 Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.1','1.1.0',$fetch)) } 'Expected a newer version'

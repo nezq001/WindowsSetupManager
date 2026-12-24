@@ -37,7 +37,8 @@ namespace Wsm
             if(signer.Certificate==null || Digest(signer.Certificate.RawData)!=UpdatePins.Manifest ||
                signer.DigestAlgorithm.Value!="2.16.840.1.101.3.4.2.1")
                 throw new InvalidDataException("Unexpected release signer or digest.");
-            cms.CheckSignature(true);
+            try { cms.CheckSignature(true); }
+            catch(CryptographicException) { throw new InvalidDataException("Invalid manifest signature."); }
             string json=new UTF8Encoding(false,true).GetString(cms.ContentInfo.Content);
             string prefix="{\"schema\":1,\"version\":\""+version+"\",\"architecture\":\"x64\",\"assets\":[{\"name\":\""+Setup+"\",\"size\":";
             var match=Regex.Match(json,@"\A"+Regex.Escape(prefix)+
