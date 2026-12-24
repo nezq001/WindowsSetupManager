@@ -91,6 +91,9 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
                 if ($control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
                     $pattern.Current.Value
                 }
+                if ($control.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                    $pattern.DocumentRange.GetText(32768)
+                }
             }
             $description = $visible -join [Environment]::NewLine
             $buttons = @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $textCondition) |

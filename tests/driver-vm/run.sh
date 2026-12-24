@@ -6,34 +6,51 @@ test "$(uname -m)" = x86_64
 test -c /dev/kvm
 test "$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 40000000
 
-work="$(mktemp -d "$RUNNER_TEMP/winquora-driver-vm.XXXXXXXX")"
+work="$RUNNER_TEMP/winquora-driver-vm"
 out="$RUNNER_TEMP/winquora-driver-vm-evidence"
-mkdir -p "$out" "$work/media/old" "$work/media/new" "$work/tpm"
 
-sudo -n apt-get update -qq
-sudo -n apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm genisoimage p7zip-full python3-pil
+prepare() {
+  mkdir -m 700 "$work"
+  mkdir -p "$out" "$work/media/old" "$work/media/new" "$work/tpm"
+  sudo -n apt-get update -qq
+  sudo -n apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm genisoimage p7zip-full python3-pil
 
-windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
-virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
-fetch() { curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 -o "$2" "$1"; }
-fetch "$windows_iso" "$work/windows.iso" & iso_pid=$!
-fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & old_pid=$!
-fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & new_pid=$!
-fetch 'https://github.com/nezq001/WindowsSetupManager/releases/download/v0.1.0-alpha.30/WindowsSetupManager-Setup-x64.exe' "$work/media/Winquora-Setup.exe" & setup_pid=$!
-for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid"; do wait "$pid"; done
-test "$(stat -c %s "$work/windows.iso")" = 5112850432
-test "$(stat -c %s "$work/old.iso")" = 789645312
-test "$(stat -c %s "$work/new.iso")" = 877373440
-(cd "$work/media" && echo 'a671db4730ba20fb84dd0e463f97237ad9c15b2a3338bd987daf68f9257bbeee  Winquora-Setup.exe' | sha256sum -c -)
-sha256sum "$work/windows.iso" "$work/old.iso" "$work/new.iso" | sed "s|$work/||" | tee "$out/media-sha256.txt"
-for bundle in old new; do
-  7z e -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
-  test -s "$work/media/$bundle/netkvm.inf"
-  test -s "$work/media/$bundle/netkvm.cat"
-  rm "$work/$bundle.iso"
-done
-cp tests/driver-vm/{Autounattend.xml,guest.ps1,winquora-lab-bootstrap.cmd} tests/driver-lab-evidence.ps1 "$work/media/"
-genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
+  local windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
+  local virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
+  fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
+  fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
+  fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
+  fetch 'https://github.com/nezq001/WindowsSetupManager/releases/download/v0.1.0-alpha.30/WindowsSetupManager-Setup-x64.exe' "$work/media/Winquora-Setup.exe" & local setup_pid=$!
+  local pid
+  for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid"; do wait "$pid"; done
+  test "$(stat -c %s "$work/windows.iso")" = 5112850432
+  test "$(stat -c %s "$work/old.iso")" = 789645312
+  test "$(stat -c %s "$work/new.iso")" = 877373440
+  (cd "$work/media" && echo 'a671db4730ba20fb84dd0e463f97237ad9c15b2a3338bd987daf68f9257bbeee  Winquora-Setup.exe' | sha256sum -c -)
+  sha256sum "$work/windows.iso" "$work/old.iso" "$work/new.iso" | sed "s|$work/||" | tee "$out/media-sha256.txt"
+  local bundle
+  for bundle in old new; do
+    7z e -ssc- -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
+    test -s "$work/media/$bundle/netkvm.inf"
+    test -s "$work/media/$bundle/netkvm.cat"
+    rm "$work/$bundle.iso"
+  done
+  cp tests/driver-vm/{Autounattend.xml,guest.ps1} tests/driver-lab-evidence.ps1 "$work/media/"
+  sed 's/\r\?$/\r/' tests/driver-vm/winquora-lab-bootstrap.cmd >"$work/media/winquora-lab-bootstrap.cmd"
+  genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
+}
+
+fetch() {
+  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 --connect-timeout 15 -o "$2" "$1"
+  echo "Downloaded $(basename "$2") ($(stat -c %s "$2") bytes)"
+}
+
+case "$1" in
+  prepare) prepare; exit ;;
+  accept) test -s "$work/windows.iso" && test -s "$work/lab.iso" ;;
+  *) echo 'Expected prepare or accept.' >&2; exit 2 ;;
+esac
+
 qemu-img create -q -f qcow2 "$work/windows.qcow2" 70G
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$work/vars.fd"
 swtpm socket --tpm2 --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" --daemon
@@ -84,7 +101,7 @@ Image.open(ppm).save(png)
 PY
 }
 finish() {
-  if kill -0 "$qemu_pid" 2>/dev/null; then
+  if sudo -n kill -0 "$qemu_pid" 2>/dev/null; then
     snapshot
     sudo -n python3 - "$work/qmp.sock" <<'PY' || true
 import socket
@@ -140,7 +157,7 @@ for ((attempt=0; attempt<225; attempt++)); do
       exit 0
     fi
   fi
-  if ! kill -0 "$qemu_pid" 2>/dev/null; then
+  if ! sudo -n kill -0 "$qemu_pid" 2>/dev/null; then
     cat "$out/guest.log" 2>/dev/null || true
     echo "The guest stopped before completing driver acceptance." >&2
     exit 1
