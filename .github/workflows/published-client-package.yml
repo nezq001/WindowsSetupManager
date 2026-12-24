@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       upgrade_from:
-        description: Optional older published preview tag for an in-place upgrade
+        description: Optional older tag for in-place upgrade (use v1.0.0 for v1.1.0)
         type: string
         required: false
       previous_setup_sha256:
@@ -36,6 +36,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          WINQUORA_PUBLISHER_SHA256: ${{ vars.WINQUORA_PUBLISHER_SHA256 }}
+          WINQUORA_MANIFEST_SHA256: ${{ vars.WINQUORA_MANIFEST_SHA256 }}
           RELEASE_TAG: ${{ inputs.release }}
           RELEASE_SETUP_SHA256: ${{ inputs.setup_sha256 }}
           RELEASE_PORTABLE_SHA256: ${{ inputs.portable_sha256 }}

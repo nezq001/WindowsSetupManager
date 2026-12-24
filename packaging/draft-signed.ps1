@@ -26,6 +26,8 @@ $repo='nezq001/WindowsSetupManager'
 $remote=gh api "repos/$repo/commits/$tag" --jq .sha
 if($LASTEXITCODE -or $remote -cne $head){throw 'Push the reviewed tag at HEAD first.'}
 $channel=@()
+$notes=@('--generate-notes')
+if($version -ceq '1.1.0'){$notes=@('--notes-file','docs/releases/1.1.0.md')}
 if($version.Contains('-')){$channel+='--prerelease'}
-gh release create $tag --repo $repo --verify-tag --draft --title "Winquora $version" --generate-notes @channel dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt dist/release-manifest.p7m
+gh release create $tag --repo $repo --verify-tag --draft --title "Winquora $version" @notes @channel dist/WindowsSetupManager-Setup-x64.exe dist/WindowsSetupManager-Portable-x64.zip dist/SHA256SUMS.txt dist/release-manifest.p7m
 if($LASTEXITCODE){throw 'Draft preparation failed. Inspect draft assets before retrying.'}

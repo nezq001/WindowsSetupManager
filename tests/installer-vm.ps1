@@ -14,17 +14,21 @@ $install = Join-Path $env:ProgramFiles 'Windows Setup Manager'
 $packageDirectory = Join-Path $root 'dist'
 $expectedDirectory = Join-Path $root 'build'
 $published = ![string]::IsNullOrEmpty($PublishedTag)
+$signedRelease = $PublishedTag -ceq 'v1.1.0'
 $upgrade = ![string]::IsNullOrEmpty($UpgradeFromTag)
 $setupName = 'WindowsSetupManager-Setup-x64.exe'
 $portableName = 'WindowsSetupManager-Portable-x64.zip'
-if ($upgrade -and (!$published -or $PortableOnly -or $UpgradeFromTag -cnotmatch '^v(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+$' -or
+$validSource = if ($signedRelease) { $UpgradeFromTag -ceq 'v1.0.0' -and
+    $PreviousSetupSha256 -ceq '389fe014957d5908b458704dea38c7e0d32fb1bd8317677854378226c9b4fe4f'
+} else { $UpgradeFromTag -cmatch '^v(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+$' }
+if ($upgrade -and (!$published -or $PortableOnly -or !$validSource -or
     $PreviousSetupSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'A verified earlier release installer is required for upgrade acceptance' }
 if ($published) {
-    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0)$' -or
+    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v(?:(?:0\.1\.0-alpha|1\.0\.0-rc)\.[0-9]+|1\.0\.0|1\.1\.0)$' -or
         $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw 'Exact published source and both verified package checksums are required'
     }
-    if ($upgrade -and $PublishedTag -ne 'v1.0.0') {
+    if ($upgrade -and !$signedRelease -and $PublishedTag -ne 'v1.0.0') {
         $sameChannel = $PublishedTag.Split('-')[0] -eq $UpgradeFromTag.Split('-')[0]
         if ((!$sameChannel -and $UpgradeFromTag.Contains('-rc.')) -or
             ($sameChannel -and [int]($UpgradeFromTag.Split('.')[-1]) -ge [int]($PublishedTag.Split('.')[-1]))) {
@@ -37,11 +41,25 @@ if ($published) {
     if ($LASTEXITCODE -ne 0) { throw 'Published release metadata unavailable' }
     $release = $metadata | ConvertFrom-Json
     if ($release.tagName -cne $PublishedTag -or $release.isDraft -or
-        ($PublishedTag.Contains('-') -and !$release.isPrerelease)) { throw 'Unexpected published release metadata' }
+        ($PublishedTag.Contains('-') -ne $release.isPrerelease)) { throw 'Unexpected published release metadata' }
     $packageDirectory = Join-Path $env:RUNNER_TEMP ('winquora-published-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $packageDirectory | Out-Null
     gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern $setupName --pattern $portableName --pattern SHA256SUMS.txt
     if ($LASTEXITCODE -ne 0) { throw 'Published release assets could not be downloaded' }
+    if ($signedRelease) {
+        $publisher=$env:WINQUORA_PUBLISHER_SHA256
+        $signer=$env:WINQUORA_MANIFEST_SHA256
+        if($publisher -notmatch '^[a-f0-9]{64}$' -or $signer -notmatch '^[a-f0-9]{64}$' -or $signer -eq $publisher) {
+            throw 'Configure independent certificate pins in repository variables before testing v1.1.0.'
+        }
+        gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern release-manifest.p7m
+        if($LASTEXITCODE){throw 'Missing signed release manifest.'}
+        & "$root\packaging\sign-release.ps1" -Mode Verify -Directory $packageDirectory -Version $PublishedTag.Substring(1) -PublisherPin $publisher -ManifestPin $signer
+        $signature=Get-AuthenticodeSignature -LiteralPath (Join-Path $packageDirectory $setupName)
+        if(!$signature.TimeStamperCertificate -or $signature.SignerCertificate.Subject -eq $signature.SignerCertificate.Issuer) {
+            throw 'A timestamped production signature is required.'
+        }
+    }
     $expectedChecksums = @{ $setupName = $SetupSha256; $portableName = $PortableSha256 }
     $manifest = @(Get-Content -LiteralPath (Join-Path $packageDirectory 'SHA256SUMS.txt'))
     if ($manifest.Count -ne 2) { throw 'Both published checksums are required' }
@@ -102,6 +120,16 @@ if (!$PortableOnly) {
     if ($upgrade -and (Get-FileHash -LiteralPath $fixture).Hash -cne $fixtureHash) { throw 'In-place upgrade changed the existing local data fixture' }
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
     $broker = Join-Path $install 'Wsm.DriverHost.exe'
+    if ($signedRelease) {
+        foreach($installedFile in @($exe,$broker,(Join-Path $install "Wsm.Update-$version.exe"))){
+            $signature=Get-AuthenticodeSignature -LiteralPath $installedFile
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                $signature.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ne $publisher -or
+                (Get-Item $installedFile).VersionInfo.ProductVersion -cne $version) {
+                throw "Installed release identity mismatch: $installedFile"
+            }
+        }
+    }
     if (!$published -and (Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
     foreach($file in Get-ChildItem (Join-Path $expectedDirectory 'extractor') -File){
         if((Get-FileHash (Join-Path $install ("extractor\"+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw "Installed extractor file mismatch"}
