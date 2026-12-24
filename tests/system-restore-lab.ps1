@@ -24,7 +24,8 @@ function Read-Frequency {
 }
 $frequencyBefore = Read-Frequency
 $lines = @(& $binary)
-if ($LASTEXITCODE -ne 0 -or 'PASS hosted restore point: verified public creation finalized' -cnotin $lines) { throw 'Public restore point creation acceptance failed' }
+$exitCode = $LASTEXITCODE
 $lines | Write-Output
+if ($exitCode -ne 0 -or 'PASS hosted restore point: verified public creation finalized' -cnotin $lines) { throw 'Public restore point creation acceptance failed' }
 if ((Read-Frequency) -cne $frequencyBefore) { throw 'System Restore creation frequency changed unexpectedly' }
 Write-Output 'PASS: Windows creation frequency policy unchanged by the public operation.'

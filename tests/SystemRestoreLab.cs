@@ -25,7 +25,16 @@ internal static class SystemRestoreLab
         // is the same approved creation entry point used by the desktop UI.
         var created = SystemRestorePoints.CreateApproved(plan, CancellationToken.None);
         if (created.Status != RestorePointCreationStatus.Confirmed)
+        {
+            Console.WriteLine("RESTORE LAB diagnostic: baseline={0}; request={1}; status={2}; code={3}; readback={4}; count={5}",
+                baseline.Points.Length, created.RequestStarted, created.Status, created.ProviderCode,
+                created.Readback == null ? "unavailable" : created.Readback.Status.ToString(), created.Readback == null ? 0 : created.Readback.Points.Length);
+            if (created.Readback != null)
+                foreach (var point in created.Readback.Points.Where(point => point.Description == plan.Description))
+                    Console.WriteLine("RESTORE LAB exact synthetic description: seq={0}; isNew={1}; type={2}; event={3}; utc={4:o}; raw={5}",
+                        point.Sequence, !baseline.Points.Any(prior => prior.Sequence == point.Sequence), point.PointType, point.EventType, point.CreatedUtc, point.RawCreationTime);
             throw new InvalidOperationException("Native creation not confirmed: " + created.Status + " code=" + created.ProviderCode + " " + created.Detail);
+        }
         Require(created.RequestStarted && created.ProviderCode == 0 && created.Point != null &&
             created.Point.Description == plan.Description && created.Point.CreatedUtc.HasValue &&
             !baseline.Points.Any(point => point.Sequence == created.Point.Sequence), "exact new native restore point verified after single public request");
