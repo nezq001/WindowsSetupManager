@@ -1,0 +1,33 @@
+name: Isolated driver VM host
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/driver-vm-host.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Check acceleration and disk space on the disposable runner
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          uname -m
+          free -m
+          df -h / /mnt
+          sudo -n python3 - <<'PY'
+          import fcntl
+          import os
+          try:
+              with open("/dev/kvm", "rb+", buffering=0) as device:
+                  api = fcntl.ioctl(device, 0xAE00)
+                  vm = fcntl.ioctl(device, 0xAE01, 0)
+                  os.close(vm)
+                  print(f"KVM API {api}; disposable nested VM handle created")
+          except OSError as error:
+              raise SystemExit(f"Nested KVM unavailable: {error}")
+          PY
+          docker version --format '{{.Server.Version}}'
