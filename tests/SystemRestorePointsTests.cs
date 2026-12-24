@@ -149,6 +149,37 @@ internal static class SystemRestorePointsTests
         backend=new Backend{Reader=count=>count==1?absent:Inventory(completed),Creator=desc=>0};
         Check(SystemRestorePoints.CreateCore(backend,plan,CancellationToken.None).Status==RestorePointCreationStatus.Confirmed,
             "documented completion event with exact new point confirms");
+        plan=SystemRestorePoints.Prepare(absent);
+        var elapsed=TimeSpan.Zero;
+        backend=new Backend{Reader=count=>count<4?absent:Inventory(Point(2,plan.Description)),Creator=desc=>0};
+        result=SystemRestorePoints.CreateCore(backend,plan,CancellationToken.None,7,()=>elapsed,(duration,token)=>elapsed+=duration);
+        Check(result.Status==RestorePointCreationStatus.Confirmed&&backend.Creates==1&&backend.Reads==4&&elapsed==TimeSpan.FromSeconds(4),
+            "delayed read-only visibility verifies without retrying creation");
+        elapsed=TimeSpan.Zero;
+        backend=new Backend{Reader=count=>absent,Creator=desc=>0};
+        result=SystemRestorePoints.CreateCore(backend,SystemRestorePoints.Prepare(absent),CancellationToken.None,7,()=>elapsed,(duration,token)=>elapsed+=duration);
+        Check(result.Status==RestorePointCreationStatus.Unconfirmed&&backend.Creates==1&&backend.Reads==7&&elapsed==TimeSpan.FromSeconds(12),
+            "absent point bounded by verification budget");
+        elapsed=TimeSpan.Zero;plan=SystemRestorePoints.Prepare(absent);
+        var late=Point(2,plan.Description);
+        backend=new Backend{Reader=count=>count==1?absent:count==2?partial:Inventory(late),Creator=desc=>0};
+        result=SystemRestorePoints.CreateCore(backend,plan,CancellationToken.None,7,()=>elapsed,(duration,token)=>elapsed+=duration);
+        Check(result.Status==RestorePointCreationStatus.Confirmed&&backend.Creates==1&&backend.Reads==3,"partial observation may recover");
+        elapsed=TimeSpan.Zero;plan=SystemRestorePoints.Prepare(absent);
+        var contradict=Point(2,plan.Description);contradict.PointType=10;
+        backend=new Backend{Reader=count=>count==1?absent:Inventory(contradict),Creator=desc=>0};
+        result=SystemRestorePoints.CreateCore(backend,plan,CancellationToken.None,7,()=>elapsed,(duration,token)=>elapsed+=duration);
+        Check(result.Status==RestorePointCreationStatus.Unconfirmed&&backend.Creates==1&&backend.Reads==2&&result.Detail.Contains("type 10"),
+            "contradictory complete exact-name point remains unconfirmed with precise evidence");
+        using(var cancellation=new CancellationTokenSource()){
+            elapsed=TimeSpan.Zero;
+            backend=new Backend{Reader=count=>absent,Creator=desc=>0};
+            result=SystemRestorePoints.CreateCore(backend,SystemRestorePoints.Prepare(absent),cancellation.Token,7,()=>elapsed,(duration,token)=>{
+                cancellation.Cancel();token.ThrowIfCancellationRequested();
+            });
+            Check(result.Status==RestorePointCreationStatus.Unconfirmed&&result.RequestStarted&&backend.Creates==1&&backend.Reads==2,
+                "cancel during read-only wait preserves submitted uncertainty");
+        }
         var time=SystemRestorePoints.ParseCreationTime("20261224010203.123456+060");
         Check(time.HasValue&&time.Value.Kind==DateTimeKind.Utc&&time.Value.Ticks==new DateTime(2026,12,24,0,2,3,DateTimeKind.Utc).Ticks+1234560,
             "exact DMTF offset and microseconds");

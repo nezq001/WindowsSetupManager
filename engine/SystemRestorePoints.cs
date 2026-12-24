@@ -111,9 +111,10 @@ namespace Wsm
         }
         public static RestorePointCreationResult CreateApproved(RestorePointPlan approved,CancellationToken cancellation)
         {
-            return CreateCore(new WmiRestorePointBackend(),approved,cancellation);
+            return CreateCore(new WmiRestorePointBackend(),approved,cancellation,7);
         }
-        internal static RestorePointCreationResult CreateCore(IRestorePointBackend backend,RestorePointPlan approved,CancellationToken cancellation)
+        internal static RestorePointCreationResult CreateCore(IRestorePointBackend backend,RestorePointPlan approved,CancellationToken cancellation,
+            int observations=1,Func<TimeSpan> elapsed=null,Action<TimeSpan,CancellationToken> wait=null)
         {
             if(approved==null)throw new ArgumentNullException("approved");
             var result=new RestorePointCreationResult{Description=approved.Description,Status=RestorePointCreationStatus.Rejected};
@@ -141,18 +142,7 @@ namespace Wsm
                     return result;
                 }
                 cancellation.ThrowIfCancellationRequested();
-                result.Readback=backend.Read(cancellation);
-                cancellation.ThrowIfCancellationRequested();
-                if(ValidComplete(result.Readback)){
-                    var matches=result.Readback.Points.Where(p=>approved.IsNew(p.Sequence)&&
-                        String.Equals(p.Description,approved.Description,StringComparison.Ordinal)).ToArray();
-                    if(matches.Length==1&&matches[0].PointType==12&&(matches[0].EventType==100||matches[0].EventType==101)&&
-                        PlausibleCreation(matches[0].CreatedUtc.Value,submittedUtc,DateTime.UtcNow)){
-                        result.Point=matches[0];result.Status=RestorePointCreationStatus.Confirmed;return result;
-                    }
-                }
-                result.Status=RestorePointCreationStatus.Unconfirmed;
-                result.Detail="Windows returned success, but an exact new restore point was not verified. Windows may skip creation due to its frequency policy.";
+                Verify(backend,approved,result,submittedUtc,cancellation,observations,elapsed,wait);
                 return result;
             }catch(OperationCanceledException){
                 result.Status=result.RequestStarted?RestorePointCreationStatus.Unconfirmed:RestorePointCreationStatus.Cancelled;
@@ -162,6 +152,59 @@ namespace Wsm
                 result.Detail=Bound(error);
             }finally{Interlocked.Exchange(ref creationActive,0);}
             return result;
+        }
+        private static void Verify(IRestorePointBackend backend,RestorePointPlan approved,RestorePointCreationResult result,
+            DateTime submittedUtc,CancellationToken cancellation,int observations,Func<TimeSpan> elapsed,Action<TimeSpan,CancellationToken> wait)
+        {
+            var watch=Stopwatch.StartNew();
+            var budget=TimeSpan.FromSeconds(12);
+            if(elapsed==null)elapsed=()=>watch.Elapsed;
+            if(wait==null)wait=(duration,token)=>{token.WaitHandle.WaitOne(duration);token.ThrowIfCancellationRequested();};
+            result.Status=RestorePointCreationStatus.Unconfirmed;
+            for(int attempt=0;attempt<observations;attempt++){
+                cancellation.ThrowIfCancellationRequested();
+                if(attempt!=0&&elapsed()>=budget)break;
+                try{
+                    result.Readback=backend.Read(cancellation);
+                    cancellation.ThrowIfCancellationRequested();
+                    if(InspectReadback(approved,result,submittedUtc))return;
+                }catch(OperationCanceledException){throw;}
+                catch(Exception error){
+                    result.Detail="Restore point readback failed: "+Bound(error);
+                }
+                TimeSpan remaining=budget-elapsed();
+                if(attempt+1>=observations||remaining<=TimeSpan.Zero)break;
+                wait(remaining<TimeSpan.FromSeconds(2)?remaining:TimeSpan.FromSeconds(2),cancellation);
+            }
+        }
+        // Return true for a terminal observation. A missing/partial read may
+        // become available; contradictory complete exact identity must remain unconfirmed.
+        private static bool InspectReadback(RestorePointPlan approved,RestorePointCreationResult result,DateTime submittedUtc)
+        {
+            var inventory=result.Readback;
+            if(!ValidComplete(inventory)){
+                result.Detail="Windows returned success, but restore point readback was incomplete or unavailable"+
+                    (inventory==null?".":": "+inventory.Status+". "+(inventory.Detail??""));
+                return false;
+            }
+            var exact=inventory.Points.Where(p=>String.Equals(p.Description,approved.Description,StringComparison.Ordinal)).ToArray();
+            if(exact.Length==0){
+                result.Detail="Windows returned success, but the requested description was absent from the observed restore points. Windows may skip creation due to its frequency policy.";
+                return false;
+            }
+            if(exact.Length!=1){
+                result.Detail="Windows returned success, but more than one restore point had the requested description.";
+                return true;
+            }
+            var point=exact[0];
+            if(!approved.IsNew(point.Sequence)||point.PointType!=12||(point.EventType!=100&&point.EventType!=101)||
+                !PlausibleCreation(point.CreatedUtc.Value,submittedUtc,DateTime.UtcNow)){
+                result.Detail=String.Format(CultureInfo.InvariantCulture,
+                    "Windows returned success, but exact-name point sequence {0}, type {1}, event {2}, UTC {3:o} did not meet verification requirements (new sequence, type 12, event 100/101, current request timestamp).",
+                    point.Sequence,point.PointType,point.EventType,point.CreatedUtc.Value);
+                return true;
+            }
+            result.Point=point;result.Status=RestorePointCreationStatus.Confirmed;return true;
         }
         // WMI creation time must be close to the observed request window.
         // Two minutes tolerate timestamp precision and modest wall-clock adjustment.
@@ -267,7 +310,9 @@ namespace Wsm
             if(!SystemRestorePoints.ValidDescription(description))throw new InvalidOperationException("Invalid restore point description.");
             if(!Administrator()||!Client(cancellation))throw new InvalidOperationException("Elevated Windows client session required.");
             cancellation.ThrowIfCancellationRequested();
-            using(var provider=new ManagementClass(new ManagementScope(@"root\default"),new ManagementPath("SystemRestore"),null))
+            var scope=new ManagementScope(@"root\default",new ConnectionOptions{
+                Impersonation=ImpersonationLevel.Impersonate,EnablePrivileges=true});
+            using(var provider=new ManagementClass(scope,new ManagementPath("SystemRestore"),null))
             using(var input=provider.GetMethodParameters("CreateRestorePoint")){
                 input["Description"]=description;
                 input["RestorePointType"]=12u;
