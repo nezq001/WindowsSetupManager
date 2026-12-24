@@ -69,7 +69,18 @@ try {
     Assert-Hash $source $srcHash
     $tar=Join-Path $env:windir 'System32\tar.exe'
     & $tar -xf $extra -C $work 'x64/7za.exe' 'License.txt' 'readme.txt'
-    if($LASTEXITCODE -ne 0){throw '7-Zip build dependency extraction failed'}
+    if($LASTEXITCODE -ne 0){
+        # Older Windows tar builds do not support the archive's LZMA codec.
+        # Use the build host's installed 7-Zip, and still verify every output against the pinned hashes below.
+        $host7zip=Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+        if(!(Test-Path -LiteralPath $host7zip -PathType Leaf) -or
+            ((Get-Item -LiteralPath $host7zip -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw '7-Zip build dependency extraction requires an LZMA-capable Windows tar or the installed Program Files 7-Zip tool.'
+        }
+        Write-Output 'Windows tar could not extract the verified archive; using the installed build-host 7-Zip.'
+        & $host7zip x -y -bd "-o$work" $extra 'x64/7za.exe' 'License.txt' 'readme.txt' | Out-Host
+        if($LASTEXITCODE -ne 0){throw '7-Zip build dependency extraction failed'}
+    }
     Assert-Hash (Join-Path $work 'x64\7za.exe') $exeHash
     Assert-Hash (Join-Path $work 'License.txt') $licenseHash
     Assert-Hash (Join-Path $work 'readme.txt') $readmeHash

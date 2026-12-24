@@ -156,3 +156,11 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Complete versioned build and packaging produced 760 explicit PASS lines, including 116 storage cleanup and 30 service dependency checks. The installer reports 0.1.0-alpha.17 and the portable app entry matches the build artifact SHA-256. Two symbolic-link fixtures still require hosted privilege and are explicitly skipped locally.
 - All 17 RU/EN UI pages and all 12 diagnostic sections passed. UI fixtures exercise category selection invalidation, no-category gating, canceled discovery retaining the prior destination, canceled archive verification suppressing late confirmation, and accessible read-only dependency diagnostics on protected services.
 - The enhanced VHD replacement test already passed independently on alpha.16; the complete alpha.17 release gate repeats the exact native scenario.
+
+### Published alpha.17
+
+- [CI run 51470977702](https://github.com/nezq001/WindowsSetupManager/actions/runs/51470977702) passed the full candidate build and hosted release gate, including the native replacement-volume decoy rejection and exact remount, restoration and release.
+- [Prerelease v0.1.0-alpha.17](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.17) downloaded and verified.
+- Setup afdfcab874aaee61aea2b2a74855487721fb9cd1f0d466b3b4381c047a85fe7b.
+- Portable deb0b13cebe62e527bef3edcc352df2ebbe3af7c65800b4474e9dd88a3d4f079.
+- Cross-version [first matrix 51471254343](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471254343) passed on Windows Server 2025. Windows Server 2022's in-box tar lacks LZMA support and stopped before test execution. The next matrix uses a verified hash-preserving extractor fallback and portable-only acceptance on the older API runner.

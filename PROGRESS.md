@@ -99,3 +99,11 @@ Alpha.16 repeated hosted regression completed successfully. The 20 suites emitte
 Alpha.17 versioned local build finished with 760 explicit PASS lines, including 116 storage cleanup and 30 service dependency checks. All 17 bilingual UI pages, 12 read-only reports, installer and portable verification passed. Hosted release gate repeats standard-user alternate-volume cleanup, byte-identical replacement-volume rejection and verified remount recovery.
 
 Added a manual hosted maintenance compatibility matrix for Windows Server runner images windows-2022 and windows-2025. Both run the isolated suites, read-only reports and UI smoke, native service and standard-user cleanup recovery, the replacement-volume VHD test, read-only filesystem check and disposable installer acceptance. The matrix extends Windows API coverage independently of the preview publication gate. It uses GitHub standard public-repository runners and does not substitute for a separate Windows 11 Home/Pro hardware laboratory.
+
+Alpha.17 published after successful [CI 51470977702](https://github.com/nezq001/WindowsSetupManager/actions/runs/51470977702). Native replacement-volume rejection and remount recovery passed again, and both release assets matched SHA-256. [Release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.17).
+
+The first cross-version maintenance matrix [51471254343](https://github.com/nezq001/WindowsSetupManager/actions/runs/51471254343) passed the complete Windows Server 2025 job. Windows Server 2022 stopped during build because its system tar lacks the archive's LZMA codec. The extractor bootstrap now falls back to the existing installed Program Files 7-Zip on such build hosts while preserving all pinned upstream/input/output hashes. The Windows 2022 matrix tests the portable package and APIs, since the published installer requires Windows build 22000 or above. Installer acceptance remains exercised on Windows 2025. The corrected matrix will be repeated.
+
+## Alpha.18 in development
+
+Adding explicit read-only selected-backup integrity verification, raw compressed archive SHA-256 enforcement during restore when recorded, exact held archive identity and metadata checks, and creation timestamps for new service recovery journals. Legacy records remain supported.
