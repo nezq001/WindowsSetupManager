@@ -14,6 +14,14 @@ on:
         description: Verified SHA-256 of the published portable ZIP
         type: string
         required: true
+      upgrade_from:
+        description: Optional older published alpha tag for an in-place upgrade
+        type: string
+        required: false
+      previous_setup_sha256:
+        description: Verified SHA-256 of the older installer when checking an upgrade
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -31,4 +39,6 @@ jobs:
           RELEASE_TAG: ${{ inputs.release }}
           RELEASE_SETUP_SHA256: ${{ inputs.setup_sha256 }}
           RELEASE_PORTABLE_SHA256: ${{ inputs.portable_sha256 }}
-        run: ./tests/installer-vm.ps1 -PublishedTag $env:RELEASE_TAG -SetupSha256 $env:RELEASE_SETUP_SHA256 -PortableSha256 $env:RELEASE_PORTABLE_SHA256
+          UPGRADE_FROM_TAG: ${{ inputs.upgrade_from }}
+          UPGRADE_FROM_SETUP_SHA256: ${{ inputs.previous_setup_sha256 }}
+        run: ./tests/installer-vm.ps1 -PublishedTag $env:RELEASE_TAG -SetupSha256 $env:RELEASE_SETUP_SHA256 -PortableSha256 $env:RELEASE_PORTABLE_SHA256 -UpgradeFromTag $env:UPGRADE_FROM_TAG -PreviousSetupSha256 $env:UPGRADE_FROM_SETUP_SHA256

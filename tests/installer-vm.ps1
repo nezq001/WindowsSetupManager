@@ -1,5 +1,12 @@
 # Run only on disposable GitHub-hosted Windows runners.
-param([switch]$PortableOnly, [string]$PublishedTag, [string]$SetupSha256, [string]$PortableSha256)
+param(
+    [switch]$PortableOnly,
+    [string]$PublishedTag,
+    [string]$SetupSha256,
+    [string]$PortableSha256,
+    [string]$UpgradeFromTag,
+    [string]$PreviousSetupSha256
+)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw "Disposable hosted runner required" }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -7,13 +14,17 @@ $install = Join-Path $env:ProgramFiles 'Windows Setup Manager'
 $packageDirectory = Join-Path $root 'dist'
 $expectedDirectory = Join-Path $root 'build'
 $published = ![string]::IsNullOrEmpty($PublishedTag)
+$upgrade = ![string]::IsNullOrEmpty($UpgradeFromTag)
 $setupName = 'WindowsSetupManager-Setup-x64.exe'
 $portableName = 'WindowsSetupManager-Portable-x64.zip'
+if ($upgrade -and (!$published -or $PortableOnly -or $UpgradeFromTag -cnotmatch '^v0\.1\.0-alpha\.[0-9]+$' -or
+    $PreviousSetupSha256 -cnotmatch '^[0-9a-f]{64}$')) { throw 'A verified earlier release installer is required for upgrade acceptance' }
 if ($published) {
     if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v0\.1\.0-alpha\.[0-9]+$' -or
         $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw 'Exact published source and both verified package checksums are required'
     }
+    if ($upgrade -and [int]($UpgradeFromTag.Split('.')[-1]) -ge [int]($PublishedTag.Split('.')[-1])) { throw 'Upgrade source must precede target alpha' }
     $os = Get-CimInstance -ClassName Win32_OperatingSystem
     if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000) { throw 'Windows 11 client required' }
     $metadata = gh release view $PublishedTag --repo $env:GITHUB_REPOSITORY --json tagName,isPrerelease,isDraft
@@ -31,6 +42,18 @@ if ($published) {
         $expected = $expectedChecksums[$name]
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $packageDirectory $name)).Hash.ToLowerInvariant()
         if ($manifest -cnotcontains "$expected  $name" -or $actual -cne $expected) { throw "Published checksum mismatch for $name" }
+    }
+    if ($upgrade) {
+        $previousDirectory = New-Item -ItemType Directory -Path (Join-Path $packageDirectory 'previous')
+        gh release download $UpgradeFromTag --repo $env:GITHUB_REPOSITORY --dir $previousDirectory.FullName --pattern $setupName --pattern SHA256SUMS.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Previous published installer could not be downloaded' }
+        $previousSetup = Join-Path $previousDirectory.FullName $setupName
+        $previousManifest = @(Get-Content -LiteralPath (Join-Path $previousDirectory.FullName 'SHA256SUMS.txt'))
+        if ($previousManifest -cnotcontains "$PreviousSetupSha256  $setupName" -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $previousSetup).Hash.ToLowerInvariant() -cne $PreviousSetupSha256 -or
+            (Get-Item -LiteralPath $previousSetup).VersionInfo.ProductVersion.Trim() -cne $UpgradeFromTag.Substring(1)) {
+            throw 'Previous installer checksum or version mismatch'
+        }
     }
     Write-Output ('Published package checksums verified on Windows 11 build {0}, {1}.' -f $os.BuildNumber,[Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
 }
@@ -57,8 +80,19 @@ function Wait-Tool($file, $arguments) {
 }
 if (!$PortableOnly) {
     if ($published -and (Test-Path -LiteralPath $install)) { throw 'Empty installation directory required for published-client acceptance' }
-    Wait-Tool $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $install + '"'))
+    $setupArguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $install + '"'))
     $exe = Join-Path $install 'WindowsSetupManager.exe'
+    if ($upgrade) {
+        Wait-Tool $previousSetup $setupArguments
+        if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion.Trim() -cne $UpgradeFromTag.Substring(1)) { throw 'Previous package installation mismatch' }
+        $appData = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'WindowsSetupManager'
+        New-Item -ItemType Directory -Path $appData -Force | Out-Null
+        $fixture = Join-Path $appData ('hosted-upgrade-fixture-' + [Guid]::NewGuid().ToString('N') + '.txt')
+        [IO.File]::WriteAllText($fixture,'disposable upgrade fixture')
+        $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash
+    }
+    Wait-Tool $setup $setupArguments
+    if ($upgrade -and (Get-FileHash -LiteralPath $fixture).Hash -cne $fixtureHash) { throw 'In-place upgrade changed the existing local data fixture' }
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
     $broker = Join-Path $install 'Wsm.DriverHost.exe'
     if (!$published -and (Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
@@ -80,6 +114,11 @@ if (!$PortableOnly) {
     } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
     Wait-Tool (Join-Path $install 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
     if (Test-Path $exe) {throw 'Uninstall left the application executable behind'}
+    if ($upgrade) {
+        if ((Get-FileHash -LiteralPath $fixture).Hash -cne $fixtureHash) { throw 'Uninstallation changed the existing local data fixture' }
+        [IO.File]::Delete($fixture)
+        Write-Output "Published in-place upgrade $UpgradeFromTag to $PublishedTag and local data fixture preservation passed"
+    }
     Write-Output 'Installed hash, desktop startup and uninstallation passed'
 }
 
