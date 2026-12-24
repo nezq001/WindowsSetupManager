@@ -474,6 +474,94 @@ namespace Wsm.Tests
             Assert(Field<Task<StorageCleanupHistoryItem[]>>("cleanupHistoryRead")==null,"Completed shared history task was retained.");
         }
 
+        private static void CleanupCategoryAndCancellation(bool english)
+        {
+            var categories=Field<HashSet<string>>("cleanupScanCategories");
+            var selected=Field<HashSet<StorageCleanupCandidate>>("cleanupSelected");
+            var keys=new[]{"Temp","Shader","Thumbnail"};
+            Assert(categories.SetEquals(keys),"Cleanup scan categories must default to all existing categories.");
+            var file=CleanupFixture("winquora-category-fixture.tmp","Temp",4096);
+            var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,
+                new object[]{new[]{file}},null);
+            typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,file.SizeBytes,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,Path.Combine(Path.GetTempPath(),"winquora-category-backup"),null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            selected.Add(file);
+            Call("Go","storage");Pump();
+            Func<StackPanel> panel=()=>Field<StackPanel>("body");
+            Func<string,CheckBox> option=key=>Descendants<CheckBox>(panel()).Single(box=>Equals(box.Tag,key));
+            Func<Button> scan=()=>Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы"));
+            Assert(keys.All(key=>option(key).IsChecked==true&&System.Windows.Automation.AutomationProperties.GetName(option(key)).StartsWith(
+                english?"Scan category: ":"Сканировать категорию: "))&&Field<CancellationTokenSource>("cleanupScan")==null,
+                "Cleanup categories are missing accessible default choices or started an automatic scan.");
+            option("Shader").IsChecked=false;Pump();
+            Assert(categories.SetEquals(new[]{"Temp","Thumbnail"})&&Field<StorageCleanupPreview>("cleanupPreview")==null&&selected.Count==0&&
+                Field<CancellationTokenSource>("cleanupScan")==null,
+                "Changing scan categories did not invalidate the file preview and selection.");
+            Call("Go","storage");Pump();
+            Assert(option("Temp").IsChecked==true&&option("Shader").IsChecked==false&&option("Thumbnail").IsChecked==true,
+                "Explicit category selection was not retained across rerenders.");
+            option("Temp").IsChecked=false;Pump();
+            option("Thumbnail").IsChecked=false;Pump();
+            Assert(categories.Count==0&&!scan().IsEnabled&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Select at least one category.":"Выберите хотя бы одну категорию.")),"Empty category selection must block scanning.");
+            foreach(string key in keys){option(key).IsChecked=true;Pump();}
+            Assert(categories.SetEquals(keys)&&scan().IsEnabled,"Reselecting categories did not enable a new manual scan.");
+
+            var destination=CleanupDestinationFixture(@"Q:\",new Guid("8cfa57ed-67da-4b83-9268-4c29acdf5d89"),0x12345678,2L*1024*1024*1024);
+            Call("SetCleanupDestination",destination);Pump();
+            typeof(StorageCleanupPreview).GetProperty("Destination").SetValue(preview,destination,null);
+            typeof(StorageCleanupPreview).GetProperty("BackupDirectory").SetValue(preview,destination.BackupDirectory,null);
+            typeof(Shell).GetField("cleanupPreview",Private).SetValue(window,preview);
+            selected.Add(file);
+            var pendingDestination=new TaskCompletionSource<StorageCleanupDestination[]>();
+            var destinationCancel=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupDestinationRead",Private).SetValue(window,pendingDestination.Task);
+            typeof(Shell).GetField("cleanupDestinationCancellation",Private).SetValue(window,destinationCancel);
+            Call("Go","storage");Pump();Call("Go","storage");Pump();
+            Assert(Object.ReferenceEquals(Field<Task<StorageCleanupDestination[]>>("cleanupDestinationRead"),pendingDestination.Task)&&
+                keys.All(key=>!option(key).IsEnabled)&&!scan().IsEnabled,"Pending volume discovery was duplicated or left scan categories active.");
+            Call("CompleteCleanupDestinationRead",pendingDestination.Task,destinationCancel,Field<int>("revision"));
+            Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel volume discovery":"Отменить поиск томов"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(destinationCancel.IsCancellationRequested&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Cancelling volume discovery…":"Отмена поиска томов…")),"Volume discovery cancel did not report its requested state.");
+            // A late empty result would normally invalidate the previously selected volume.
+            pendingDestination.SetResult(new StorageCleanupDestination[0]);Pump();
+            Assert(Field<Task<StorageCleanupDestination[]>>("cleanupDestinationRead")==null&&
+                Field<CancellationTokenSource>("cleanupDestinationCancellation")==null&&
+                Object.ReferenceEquals(Field<StorageCleanupDestination>("cleanupDestination"),destination)&&
+                Object.ReferenceEquals(Field<StorageCleanupPreview>("cleanupPreview"),preview)&&selected.SetEquals(new[]{file})&&
+                !Field<bool>("cleanupDestinationUnavailable")&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Volume discovery cancelled.":"Поиск томов отменён.")),
+                "Cancelled volume discovery invalidated the existing destination or accepted a late result.");
+            Call("SetCleanupDestination",new object[]{null});Pump();
+
+            var pendingReview=new TaskCompletionSource<StorageCleanupHistoryItem>();
+            var reviewCancel=new CancellationTokenSource();
+            var verified=new StorageCleanupHistoryItem{State="Restored",Path=file.Path,BackupPath=file.Path+".gz",
+                CanReviewRelease=true,CanReleaseBackup=true};
+            typeof(Shell).GetField("cleanupReleaseReviewPath",Private).SetValue(window,verified.BackupPath);
+            typeof(Shell).GetField("cleanupReleaseReviewRead",Private).SetValue(window,pendingReview.Task);
+            typeof(Shell).GetField("cleanupReleaseReviewCancellation",Private).SetValue(window,reviewCancel);
+            Call("Go","storage");Pump();Call("Go","storage");Pump();
+            Assert(Object.ReferenceEquals(Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead"),pendingReview.Task)&&
+                keys.All(key=>!option(key).IsEnabled)&&!scan().IsEnabled,"Pending backup review was duplicated or left scan categories active.");
+            Call("CompleteCleanupBackupReview",pendingReview.Task,reviewCancel,Field<int>("revision"));
+            Descendants<Button>(panel()).Single(b=>Equals(b.Content,english?"Cancel backup verification":"Отменить проверку архива"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(reviewCancel.IsCancellationRequested&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Cancelling backup verification…":"Отмена проверки архива…")),"Backup review cancel did not report its requested state.");
+            pendingReview.SetResult(verified);Pump();
+            Assert(Field<Task<StorageCleanupHistoryItem>>("cleanupReleaseReviewRead")==null&&
+                Field<CancellationTokenSource>("cleanupReleaseReviewCancellation")==null&&
+                Field<string>("cleanupReleaseReviewPath")==null&&Descendants<TextBlock>(panel()).Any(t=>t.Text==
+                (english?"Backup verification cancelled.":"Проверка архива отменена.")),
+                "Cancelled archive review accepted late verification or retained its pending request.");
+            Assert(keys.All(key=>option(key).IsEnabled)&&scan().IsEnabled,"Scan categories did not become available after cancelling review.");
+            typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
         private static T HealthFixture<T>(Dictionary<string,object> fields) where T:class,new()
         {
             var value=new T();
@@ -608,6 +696,10 @@ namespace Wsm.Tests
             string eventLabel=english?"Recent service events":"Последние события службы";
             Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,eventLabel)&&System.Windows.Automation.AutomationProperties.GetName(b)==eventLabel),
                 "Protected services retain the accessible read-only recent-event diagnostic.");
+            string dependencyLabel=english?"Dependency details":"Сведения о зависимостях";
+            Assert(Descendants<Button>(details).Any(b=>Equals(b.Content,dependencyLabel)&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b)==dependencyLabel),
+                "Protected services retain the accessible read-only dependency view from the observed inventory.");
             search.Clear();manageableFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(list.Items.OfType<ListBoxItem>().All(i=>((ServiceEntry)i.Tag).Supported),"Manageable-only service filter included protected services.");
             allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -718,6 +810,7 @@ namespace Wsm.Tests
                     search.Clear();
                     OptimizationSelection(english);
                     CleanupSelection(english);
+                    CleanupCategoryAndCancellation(english);
                     StorageHealthSelection(english);
                     ServiceInventory(english);
                     RuntimeServiceSelection(english);

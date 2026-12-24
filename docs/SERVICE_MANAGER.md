@@ -72,3 +72,9 @@ The event scan uses a cooperative 15-second read budget and up to two seconds pe
 - [Windows Event Log query model](https://learn.microsoft.com/windows/win32/wes/consuming-events)
 - [EventLogReader.ReadEvent](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventlogreader.readevent?view=netframework-4.8)
 - [EventLogRecord properties](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.eventing.reader.eventlogrecord)
+
+## Dependency details
+
+The selected service offers a read-only dependency view based on the complete inventory observation already displayed by the service manager. The report includes the inventory completion time, direct and transitive prerequisites and dependents, their canonical service names, known states and startup modes. Load-order groups, missing rows, duplicate identities, shared links and observed cycles have distinct entries.
+
+Each direction examines up to six dependency levels, 100 resolved nodes and 250 references. Limits and unavailable links remain visible. The graph summarizes independently observed SCM results, and service changes continue to require fresh configuration, state and dependency checks before execution.

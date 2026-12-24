@@ -16,14 +16,21 @@ namespace Wsm
         private StorageCleanupDestination cleanupDestination;
         private bool cleanupDestinationUnavailable;
         private Task<StorageCleanupDestination[]> cleanupDestinationRead;
+        private CancellationTokenSource cleanupDestinationCancellation;
         private string cleanupDestinationNote;
         private readonly HashSet<StorageCleanupCandidate> cleanupSelected = new HashSet<StorageCleanupCandidate>();
+        private static readonly string[] CleanupScanCategoryOrder = { "Temp", "Shader", "Thumbnail" };
+        private readonly HashSet<string> cleanupScanCategories = new HashSet<string>(CleanupScanCategoryOrder, StringComparer.Ordinal);
+        private string cleanupScanCategoryFocus;
         private CancellationTokenSource cleanupScan;
         private StorageCleanupScanProgress cleanupLatestProgress;
         private TextBlock cleanupScanProgressText;
         private Task<StorageCleanupHistoryItem[]> cleanupHistoryRead;
         private CancellationTokenSource cleanupHistoryCancellation;
         private string cleanupReleaseReviewPath;
+        private Task<StorageCleanupHistoryItem> cleanupReleaseReviewRead;
+        private CancellationTokenSource cleanupReleaseReviewCancellation;
+        private string cleanupReleaseReviewNote;
         private string cleanupScanNote;
         private DateTime cleanupScannedAt;
 
@@ -73,8 +80,8 @@ namespace Wsm
             var card = new StackPanel();
             card.Children.Add(Txt(T("Очистка с резервной копией", "Cleanup with backup"), 18, Fg, true));
             card.Children.Add(Txt(T(
-                "Проверяются временные файлы, кэш шейдеров DirectX и кэш эскизов Проводника текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
-                "The scan checks the current user's temporary files, DirectX shader cache and Explorer thumbnail cache, at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
+                "Выберите категории для проверки файлов текущего пользователя возрастом не менее 14 дней. Программы могут создать эти файлы снова. Предел проверки: 2 000 файлов, 20 000 элементов, 1 ГиБ; файлы крупнее 128 МиБ пропускаются.",
+                "Choose categories to scan the current user's files at least 14 days old. Applications may recreate these files. Scan limits are 2,000 candidates, 20,000 entries and 1 GiB overall; files larger than 128 MiB are skipped."), 13, Muted, false));
             card.Children.Add(Txt(T(@"Для эскизов проверяются только файлы thumbcache_*.db непосредственно в %LOCALAPPDATA%\Microsoft\Windows\Explorer. Заблокированные файлы пропускаются, Проводник продолжает работу.",
                 @"Thumbnail cleanup checks only thumbcache_*.db files directly in %LOCALAPPDATA%\Microsoft\Windows\Explorer. Locked files are skipped and Explorer keeps running."), 13, Muted, false));
             var backup = Txt(T("Папка резервных копий: ", "Backup folder: ") +
@@ -91,10 +98,12 @@ namespace Wsm
                 "Space released on the source volume and space occupied by backups on the other volume are accounted for separately."), 13, Muted, false));
             card.Children.Add(Txt(T("Перед созданием каждой копии проверяется свободное место на томе резервных копий. При недостатке места или невозможности его проверить файл пропускается.",
                 "Available space on the backup volume is checked before creating each backup. Files are skipped when space is insufficient or cannot be verified."), 13, Muted, false));
+            RenderCleanupScanCategories(card);
             var tools = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             card.Children.Add(tools);
             var scan = Btn(T("Сканировать файлы", "Scan files"), StartCleanupScan, true);
-            scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null && !cleanupDestinationUnavailable;
+            scan.IsEnabled = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null &&
+                !cleanupDestinationUnavailable && cleanupScanCategories.Count > 0;
             tools.Children.Add(scan);
             if (cleanupScan != null)
             {
@@ -116,12 +125,30 @@ namespace Wsm
             }
             if (cleanupReleaseReviewPath != null)
             {
-                card.Children.Add(Txt(T("Проверка архива восстановления…", "Reviewing restored backup…"), 13, Accent, true));
+                var source = cleanupReleaseReviewCancellation;
+                var read = cleanupReleaseReviewRead;
+                var status = Txt(source.IsCancellationRequested ?
+                    T("Отмена проверки архива…", "Cancelling backup verification…") :
+                    T("Проверка архива восстановления…", "Reviewing restored backup…"), 13, Accent, true);
+                card.Children.Add(status);
                 card.Children.Add(Txt(cleanupReleaseReviewPath, 12, Muted, false));
                 card.Children.Add(Txt(T("Переход из этого раздела отменяет просмотр результата проверки.",
                     "Leaving this page dismisses the review result."), 12, Muted, false));
                 if (BrandDesign.Motion) card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, Foreground = Accent });
+                Button cancel = null;
+                cancel = Btn(T("Отменить проверку архива", "Cancel backup verification"), delegate
+                {
+                    if (cleanupReleaseReviewRead != read) return;
+                    source.Cancel();
+                    status.Text = T("Отмена проверки архива…", "Cancelling backup verification…");
+                    cancel.IsEnabled = false;
+                }, false);
+                cancel.IsEnabled = !source.IsCancellationRequested;
+                cancel.HorizontalAlignment = HorizontalAlignment.Left;
+                cancel.Margin = new Thickness(0, 8, 0, 4);
+                card.Children.Add(cancel);
             }
+            else if (!String.IsNullOrEmpty(cleanupReleaseReviewNote)) card.Children.Add(Txt(cleanupReleaseReviewNote, 13, Muted, false));
             body.Children.Add(Surface(card));
 
             if (cleanupPreview != null) RenderCleanupCandidates();
@@ -147,9 +174,52 @@ namespace Wsm
             AddReadStatus();
         }
 
+        private void RenderCleanupScanCategories(StackPanel card)
+        {
+            var heading = Txt(T("Категории сканирования", "Scan categories"), 14, Fg, true);
+            heading.Margin = new Thickness(0, 10, 0, 4);
+            card.Children.Add(heading);
+            var options = new WrapPanel();
+            card.Children.Add(options);
+            bool idle = cleanupScan == null && cleanupReleaseReviewPath == null && cleanupDestinationRead == null;
+            string restoreFocus = cleanupScanCategoryFocus;
+            cleanupScanCategoryFocus = null;
+            int token = revision;
+            foreach (string key in CleanupScanCategoryOrder)
+            {
+                string category = key;
+                var option = new CheckBox { Content = Txt(CleanupCategory(category), 13, Fg, false),
+                    IsChecked = cleanupScanCategories.Contains(category), IsEnabled = idle,
+                    VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 16, 5), Tag = category };
+                AutomationProperties.SetName(option, T("Сканировать категорию: ", "Scan category: ") + CleanupCategory(category));
+                option.Checked += delegate { ChangeCleanupScanCategory(category, true, option.IsKeyboardFocusWithin); };
+                option.Unchecked += delegate { ChangeCleanupScanCategory(category, false, option.IsKeyboardFocusWithin); };
+                if (restoreFocus == category)
+                    option.Loaded += delegate { if (!closed && token == revision) option.Focus(); };
+                options.Children.Add(option);
+            }
+            if (cleanupScanCategories.Count == 0)
+                card.Children.Add(Txt(T("Выберите хотя бы одну категорию.", "Select at least one category."), 13, Accent, true));
+        }
+
+        private void ChangeCleanupScanCategory(string category, bool selected, bool restoreFocus)
+        {
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null ||
+                !CleanupScanCategoryOrder.Contains(category)) return;
+            bool changed = selected ? cleanupScanCategories.Add(category) : cleanupScanCategories.Remove(category);
+            if (!changed) return;
+            cleanupPreview = null;
+            cleanupSelected.Clear();
+            cleanupScanNote = T("Категории изменены. Выполните новое сканирование.", "Scan categories changed. Scan files again.");
+            if (restoreFocus) cleanupScanCategoryFocus = category;
+            Render();
+        }
+
         private async void StartCleanupScan()
         {
-            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || cleanupDestinationUnavailable) return;
+            if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || cleanupDestinationUnavailable ||
+                cleanupScanCategories.Count == 0) return;
+            string[] categories = CleanupScanCategoryOrder.Where(cleanupScanCategories.Contains).ToArray();
             var source = new CancellationTokenSource();
             cleanupScan = source;
             EventHandler cancelOnClose = delegate { source.Cancel(); };
@@ -169,7 +239,7 @@ namespace Wsm
                         cleanupScanProgressText.Text = CleanupProgressText(state);
                 });
                 var destination = cleanupDestination;
-                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination));
+                var preview = await Task.Run(() => StorageCleanup.Preview(source.Token, observer, destination, categories));
                 source.Token.ThrowIfCancellationRequested();
                 cleanupPreview = preview;
                 cleanupScannedAt = DateTime.Now;
@@ -220,7 +290,27 @@ namespace Wsm
             }
             card.Children.Add(tools);
             if (cleanupDestinationRead != null)
-                card.Children.Add(Txt(T("Проверка доступных томов NTFS…", "Checking available NTFS volumes…"), 13, Accent, true));
+            {
+                var source = cleanupDestinationCancellation;
+                var read = cleanupDestinationRead;
+                var status = Txt(source.IsCancellationRequested ?
+                    T("Отмена поиска томов…", "Cancelling volume discovery…") :
+                    T("Проверка доступных томов NTFS…", "Checking available NTFS volumes…"), 13, Accent, true);
+                card.Children.Add(status);
+                if (BrandDesign.Motion) card.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 3, Foreground = Accent });
+                Button cancel = null;
+                cancel = Btn(T("Отменить поиск томов", "Cancel volume discovery"), delegate
+                {
+                    if (cleanupDestinationRead != read) return;
+                    source.Cancel();
+                    status.Text = T("Отмена поиска томов…", "Cancelling volume discovery…");
+                    cancel.IsEnabled = false;
+                }, false);
+                cancel.IsEnabled = !source.IsCancellationRequested;
+                cancel.HorizontalAlignment = HorizontalAlignment.Left;
+                cancel.Margin = new Thickness(0, 8, 0, 4);
+                card.Children.Add(cancel);
+            }
             else if (!String.IsNullOrEmpty(cleanupDestinationNote))
                 card.Children.Add(Txt(cleanupDestinationNote, 13, Muted, false));
         }
@@ -250,18 +340,27 @@ namespace Wsm
             Render();
         }
 
-        private async void ChooseCleanupDestination()
+        private void ChooseCleanupDestination()
         {
             if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null) return;
             cleanupDestinationNote = null;
-            var read = Task.Run(() => StorageCleanup.BackupDestinations());
+            var source = new CancellationTokenSource();
+            cleanupDestinationCancellation = source;
+            var read = Task.Run(() => StorageCleanup.BackupDestinations(source.Token));
             cleanupDestinationRead = read;
             Render();
-            int token = revision;
+            CompleteCleanupDestinationRead(read, source, revision);
+        }
+
+        private async void CompleteCleanupDestinationRead(Task<StorageCleanupDestination[]> read, CancellationTokenSource source, int token)
+        {
+            var cancel = source.Token;
             StorageCleanupDestination[] options = null;
+            bool cancelled = false;
             try
             {
                 options = await read;
+                cancel.ThrowIfCancellationRequested();
                 if (cleanupDestination != null && !options.Any(option => SameCleanupDestination(option, cleanupDestination)))
                 {
                     cleanupDestinationUnavailable = true;
@@ -269,25 +368,43 @@ namespace Wsm
                     cleanupSelected.Clear();
                 }
             }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                cleanupDestinationNote = T("Поиск томов отменён.", "Volume discovery cancelled.");
+            }
             catch (Exception error)
             {
-                cleanupDestinationNote = T("Не удалось проверить тома. ", "Unable to check volumes. ") + error.GetBaseException().Message;
-                if (cleanupDestination != null)
+                if (cancel.IsCancellationRequested)
                 {
-                    cleanupDestinationUnavailable = true;
-                    cleanupPreview = null;
-                    cleanupSelected.Clear();
+                    cancelled = true;
+                    cleanupDestinationNote = T("Поиск томов отменён.", "Volume discovery cancelled.");
+                }
+                else
+                {
+                    cleanupDestinationNote = T("Не удалось проверить тома. ", "Unable to check volumes. ") + error.GetBaseException().Message;
+                    if (cleanupDestination != null)
+                    {
+                        cleanupDestinationUnavailable = true;
+                        cleanupPreview = null;
+                        cleanupSelected.Clear();
+                    }
                 }
             }
             finally
             {
-                cleanupDestinationRead = null;
+                if (cleanupDestinationRead == read)
+                {
+                    cleanupDestinationRead = null;
+                    cleanupDestinationCancellation = null;
+                }
+                source.Dispose();
             }
             bool onStorage = !closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text);
             bool active = onStorage && revision == token;
             if (onStorage) Render();
             else if (!closed) UpdateStatus();
-            if (active && options != null) ShowCleanupDestinationPicker(options);
+            if (active && !cancelled && options != null) ShowCleanupDestinationPicker(options);
         }
 
         private void ShowCleanupDestinationPicker(StorageCleanupDestination[] options)
@@ -359,6 +476,8 @@ namespace Wsm
             summary.Children.Add(Txt(String.Format(T("Пропущено при проверке: {0}", "Skipped during scan: {0}"), preview.SkippedCount), 13, Muted, false));
             summary.Children.Add(Txt(String.Format(T("Проверено элементов: {0}", "Entries examined: {0}"), preview.ExaminedCount), 13, Muted, false));
             summary.Children.Add(Txt(T("Время проверки: ", "Scanned at: ") + cleanupScannedAt.ToString("g"), 12, Muted, false));
+            summary.Children.Add(Txt(T("Проверенные категории: ", "Scanned categories: ") +
+                String.Join(", ", preview.Categories.Select(CleanupCategory)), 12, Muted, false));
             summary.Children.Add(Txt(T("Папка резервных копий: ", "Backup folder: ") + preview.BackupDirectory, 12, Muted, false));
             if (separateVolume) summary.Children.Add(Txt(T("Доступно на исходном томе при сканировании: ", "Available on source volume at scan: ") +
                 CleanupSize(preview.FreeBytes), 13, Muted, false));
@@ -843,34 +962,62 @@ namespace Wsm
             return item.State == "Released" ? T("Удалённый архив: ", "Released archive: ") : T("Копия: ", "Backup: ");
         }
 
-        private async void ReviewCleanupBackupRelease(StorageCleanupHistoryItem item)
+        private void ReviewCleanupBackupRelease(StorageCleanupHistoryItem item)
         {
             if (cleanupScan != null || cleanupReleaseReviewPath != null || cleanupDestinationRead != null || !StorageCleanup.CanMutate || !item.CanReviewRelease || item.ArchiveVolumeUnavailable ||
                 (item.State != "Restored" && item.State != "ReleasePending")) return;
             cleanupReleaseReviewPath = item.BackupPath ?? item.Path ?? String.Empty;
+            cleanupReleaseReviewNote = null;
+            var source = new CancellationTokenSource();
+            cleanupReleaseReviewCancellation = source;
+            var read = Task.Run(() => StorageCleanup.ReviewRestoredBackup(item, source.Token));
+            cleanupReleaseReviewRead = read;
             Render();
             scroll.ScrollToTop();
-            int token = revision;
+            CompleteCleanupBackupReview(read, source, revision);
+        }
+
+        private async void CompleteCleanupBackupReview(Task<StorageCleanupHistoryItem> read, CancellationTokenSource source, int token)
+        {
+            var cancel = source.Token;
             StorageCleanupHistoryItem verified = null;
             string failure = null;
+            bool cancelled = false;
             try
             {
-                verified = await Task.Run(() => StorageCleanup.ReviewRestoredBackup(item));
+                verified = await read;
+                cancel.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                cleanupReleaseReviewNote = T("Проверка архива отменена.", "Backup verification cancelled.");
             }
             catch (Exception error)
             {
-                failure = error.GetBaseException().Message;
+                if (cancel.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    cleanupReleaseReviewNote = T("Проверка архива отменена.", "Backup verification cancelled.");
+                }
+                else failure = error.GetBaseException().Message;
             }
             finally
             {
-                cleanupReleaseReviewPath = null;
+                if (cleanupReleaseReviewRead == read)
+                {
+                    cleanupReleaseReviewPath = null;
+                    cleanupReleaseReviewRead = null;
+                    cleanupReleaseReviewCancellation = null;
+                }
+                source.Dispose();
             }
 
             bool onStoragePage = !closed && !busy && current == "storage" && String.IsNullOrWhiteSpace(search.Text);
             bool active = onStoragePage && revision == token;
             if (onStoragePage) Render();
             else if (!closed) UpdateStatus();
-            if (!active) return;
+            if (!active || cancelled) return;
 
             if (verified != null && verified.CanReleaseBackup)
             {

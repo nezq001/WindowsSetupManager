@@ -79,6 +79,8 @@ public partial class Shell : Window {
             if(storageHealthCancellation!=null)storageHealthCancellation.Cancel();
             if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();
             if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();
+            if(cleanupDestinationCancellation!=null)cleanupDestinationCancellation.Cancel();
+            if(cleanupReleaseReviewCancellation!=null)cleanupReleaseReviewCancellation.Cancel();
             if(fileSystemCheckCancellation!=null)fileSystemCheckCancellation.Cancel();
             foreach(var c in cancellation.Values)c.Cancel();
         };

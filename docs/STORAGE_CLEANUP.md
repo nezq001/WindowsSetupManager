@@ -27,6 +27,12 @@ Restoration verifies the reviewed journal identity and archive hash, writes a ne
 Archives remain available after cleanup and restoration unless the user explicitly releases a redundant archive after its restore has been finalized. Reviewing a retained archive is a separate read-only operation for the selected item. Release requires the final marker, the same journal, exact original content, metadata and security data, and the verified archive. The original and unresolved backups are retained. Interrupted release is recorded durably and reconciled with the archive's presence. The backup directory occupies space; logical file sizes and actual allocated bytes differ. Available space is observed on the affected volume and can also change because unrelated programs are running. The program reports the observed change.
 
 
+## Scan categories and cancellation
+
+Choose the current-user temporary files, DirectX shader cache and Explorer thumbnail cache categories before scanning. All three are initially selected. Changing the category selection clears the previous preview and checked files. The next scan records the selected categories and offers only their verified candidates. At least one category is required.
+
+The alternate-volume chooser and the read-only archive review can be canceled. Canceling volume discovery keeps the previous destination and preview. Canceling archive verification discards the result before showing the release confirmation. Cleanup can also stop while waiting for the transaction lock, leaving the original data and journal unchanged for a request that has yet to acquire the lock.
+
 ## Separate backup volume
 
 The default storage location is selected initially. **Choose backup volume** lets you explicitly select a different ready fixed, local NTFS drive-letter volume. Winquora displays its exact private directory, volume identity and observed capacity. Changing the destination clears the previous preview and selection. The next scan checks the destination identity and shows available space on both volumes, the largest selected archive workspace and the 4 MiB local journal reserve.

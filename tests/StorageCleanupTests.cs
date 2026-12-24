@@ -61,6 +61,31 @@ internal static class StorageCleanupTests
         internal readonly List<StorageCleanupScanProgress> Reports = new List<StorageCleanupScanProgress>();
         public void Report(StorageCleanupScanProgress report) { Reports.Add(report); }
     }
+    private static void RejectCategories(Action action, string label)
+    {
+        try { action(); }
+        catch (ArgumentException) { Check(true, label); return; }
+        throw new InvalidOperationException("Invalid cleanup categories accepted.");
+    }
+    private sealed class CancellingReadStream : MemoryStream
+    {
+        private readonly CancellationTokenSource cancel;
+        internal int Reads;
+        internal CancellingReadStream(byte[] bytes, CancellationTokenSource cancel) : base(bytes, false)
+        { this.cancel = cancel; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, count);
+            Reads++;
+            cancel.Cancel();
+            return read;
+        }
+    }
+    private static bool Cancelled(Action action)
+    {
+        try { action(); return false; }
+        catch (OperationCanceledException) { return true; }
+    }
     private static bool NoRecoveryActions(StorageCleanupHistoryItem item)
     {
         return !item.CanRestore && !item.CanReviewRelease && !item.CanReleaseBackup && item.Review == null &&
@@ -110,6 +135,42 @@ internal static class StorageCleanupTests
         }
         Check(Directory.GetFiles(backupDirectory).OrderBy(p => p).SequenceEqual(before.Select(p => p.Path)) &&
             before.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)), "cancelled history did not modify backup evidence");
+    }
+    private static void CancelWhileProcessLockHeld(Func<CancellationToken, bool> operation, string label)
+    {
+        string sid;
+        using (var identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
+        using (var held = new Mutex(false, @"Global\Winquora-Cleanup-" + sid))
+        using (var cancel = new CancellationTokenSource())
+        using (var started = new ManualResetEvent(false))
+        using (var finished = new ManualResetEvent(false))
+        {
+            if (!held.WaitOne(3000)) throw new InvalidOperationException("Could not acquire isolated contention fixture mutex.");
+            Exception failure = null;
+            bool cancelled = false;
+            var worker = new Thread(() =>
+            {
+                started.Set();
+                try { cancelled = operation(cancel.Token); }
+                catch (Exception e) { failure = e; }
+                finally { finished.Set(); }
+            }) { IsBackground = true };
+            try
+            {
+                worker.Start();
+                if (!started.WaitOne(1000) || !SpinWait.SpinUntil(
+                    () => (worker.ThreadState & ThreadState.WaitSleepJoin) != 0, 1000) || finished.WaitOne(0))
+                    throw new InvalidOperationException("Operation did not wait on isolated process lock.");
+                cancel.Cancel();
+                Check(finished.WaitOne(1000) && cancelled && failure == null, label);
+            }
+            finally
+            {
+                cancel.Cancel();
+                held.ReleaseMutex();
+                if (worker.IsAlive) worker.Join(3000);
+            }
+        }
     }
     private static void TestExternalDestination(string scope, string localBackup)
     {
@@ -175,6 +236,27 @@ internal static class StorageCleanupTests
         File.WriteAllBytes(random, randomBytes); Age(random);
         try
         {
+            int metadataCalls = 0;
+            using (var cancel = new CancellationTokenSource())
+            {
+                access.ReadVolume = root => { metadataCalls++; return read(root); };
+                cancel.Cancel();
+                Check(Cancelled(() => StorageCleanup.BackupDestinations(scope, access, cancel.Token)) && metadataCalls == 0 &&
+                    !Directory.Exists(mockRoot(firstRoot)), "pre-cancelled destination enumeration performs no metadata query or writes");
+            }
+            using (var cancel = new CancellationTokenSource())
+            {
+                metadataCalls = 0;
+                access.ReadVolume = root =>
+                {
+                    var volume = read(root);
+                    if (++metadataCalls == 2) cancel.Cancel();
+                    return volume;
+                };
+                Check(Cancelled(() => StorageCleanup.BackupDestinations(scope, access, cancel.Token)) && metadataCalls == 2 &&
+                    !Directory.Exists(mockRoot(firstRoot)), "mid-query destination cancellation aborts bounded metadata enumeration");
+            }
+            access.ReadVolume = read;
             var destination = StorageCleanup.BackupDestinations(scope, access).Single();
             Check(destination.Root == firstRoot && destination.VolumeId == destinationId && destination.SerialNumber == serial &&
                 destination.BackupDirectory == mockRoot(firstRoot) && !Directory.Exists(destination.BackupDirectory),
@@ -184,6 +266,21 @@ internal static class StorageCleanupTests
                 preview.BackupDirectory == destination.BackupDirectory, "separate destination is bound to preview with two volume snapshots");
             var selection = preview.Candidates.Where(c => c.Path == compressed || c.Path == random).ToArray();
             Check(selection.Length == 2, "separate-volume fixture selection");
+            using (var cancel = new CancellationTokenSource())
+            {
+                metadataCalls = 0;
+                access.ReadVolume = root =>
+                {
+                    var volume = read(root);
+                    if (++metadataCalls == 2) cancel.Cancel();
+                    return volume;
+                };
+                var cancelled = StorageCleanup.Apply(scope, preview, selection, cancel.Token, access.FreeBytes, access);
+                Check(cancelled.IsCancelled && cancelled.Items.Length == 0 && cancelled.RemovedBytes == 0 &&
+                    !Directory.Exists(destination.BackupDirectory) && File.Exists(compressed) && File.Exists(random),
+                    "cancelled external apply preflight performs no destination or preparation writes");
+            }
+            access.ReadVolume = read;
             mappedId = Guid.NewGuid();
             try
             {
@@ -238,6 +335,19 @@ internal static class StorageCleanupTests
             Check(result.Items.All(i => File.Exists(i.BackupPath) && File.Exists(Path.Combine(localBackup, i.ItemId + ".prepare")) &&
                 File.Exists(Path.Combine(localBackup, i.ItemId + ".json")) && i.ArchiveVolumeId == destinationId),
                 "external archives and local durable preparation and ready journals retained");
+            using (var cancel = new CancellationTokenSource())
+            {
+                access.ReadVolume = root =>
+                {
+                    var volume = read(root);
+                    cancel.Cancel();
+                    return volume;
+                };
+                Check(Cancelled(() => StorageCleanup.History(scope, cancel.Token, access)) &&
+                    result.Items.All(i => File.Exists(i.BackupPath) && File.Exists(Path.Combine(localBackup, i.ItemId + ".json"))),
+                    "history external volume enumeration cooperatively cancels without touching evidence");
+            }
+            access.ReadVolume = read;
             using (var identity = WindowsIdentity.GetCurrent())
             {
                 Check(result.Items.All(i =>
@@ -288,8 +398,22 @@ internal static class StorageCleanupTests
             Check(offlineRestored.State == "BackupUnavailable" && offlineRestored.ArchiveVolumeUnavailable && NoRecoveryActions(offlineRestored),
                 "offline finalized restored backup cannot be released");
             connected = true;
-            var releaseReview = StorageCleanup.ReviewRestoredBackup(scope,
-                StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == randomHistory.ItemId), access);
+            var externalReviewCandidate = StorageCleanup.History(scope, CancellationToken.None, access).Single(i => i.ItemId == randomHistory.ItemId);
+            using (var cancel = new CancellationTokenSource())
+            {
+                access.ReadVolume = root =>
+                {
+                    var volume = read(root);
+                    cancel.Cancel();
+                    return volume;
+                };
+                Check(Cancelled(() => StorageCleanup.ReviewRestoredBackup(scope, externalReviewCandidate, access, cancel.Token)) &&
+                    File.Exists(externalReviewCandidate.BackupPath) && File.Exists(random) &&
+                    !File.Exists(Path.Combine(localBackup, externalReviewCandidate.ItemId + ".release-intent")),
+                    "external review cancellation during identity query leaves archive and source untouched");
+            }
+            access.ReadVolume = read;
+            var releaseReview = StorageCleanup.ReviewRestoredBackup(scope, externalReviewCandidate, access, CancellationToken.None);
             var release = StorageCleanup.ReleaseRestoredBackup(scope, releaseReview, access);
             Check(release.State == "Released" && release.ArchiveReleasedBytes == randomHistory.BackupBytes &&
                 release.BackupFreeBytesBefore == destinationFree && !File.Exists(releaseReview.BackupPath) &&
@@ -385,6 +509,57 @@ internal static class StorageCleanupTests
                 !preview.Candidates.Any(c => c.Path == linked || c.Path == recent || c.Path == protectedPath || c.Path == alternate),
                 "bounded allowlist and age, hardlink and alternate stream exclusions ("+preview.Candidates.Length+" candidates, "+preview.SkippedCount+" skipped)");
             Check(!Directory.Exists(preview.BackupDirectory), "preview read only");
+            Check(preview.Categories.SequenceEqual(new[] { "Temp", "Shader", "Thumbnail" }), "legacy preview defaults to all canonical categories");
+            var shaderProgress = new ScanRecorder();
+            var shaderOnly = StorageCleanup.Preview(scope, CancellationToken.None, shaderProgress, new[] { "Shader" });
+            Check(shaderOnly.Categories.SequenceEqual(new[] { "Shader" }) && shaderOnly.Candidates.Length == 1 &&
+                shaderOnly.Candidates[0].Path == sibling && shaderProgress.Reports.All(p => p.Category == "Shader") &&
+                shaderOnly.ExaminedCount == 1, "explicit single-category preview scans only selected root");
+            var chosenCategories = new[] { "Shader", "Temp" };
+            var twoCategories = StorageCleanup.Preview(scope, CancellationToken.None, null, chosenCategories);
+            chosenCategories[0] = "Thumbnail";
+            var exposedCategories = twoCategories.Categories;
+            exposedCategories[0] = "Thumbnail";
+            Check(twoCategories.Categories.SequenceEqual(new[] { "Temp", "Shader" }) &&
+                twoCategories.Candidates.All(c => c.Category == "Temp" || c.Category == "Shader"),
+                "selected categories stored as immutable canonical snapshot");
+            RejectCategories(() => StorageCleanup.Preview(scope, CancellationToken.None, null, (IEnumerable<string>)null),
+                "null explicit categories rejected");
+            RejectCategories(() => StorageCleanup.Preview(scope, CancellationToken.None, null, new string[0]), "empty categories rejected");
+            RejectCategories(() => StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp", "Temp" }), "duplicate categories rejected");
+            RejectCategories(() => StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "temp" }), "noncanonical category casing rejected");
+            RejectCategories(() => StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Other" }), "unknown category rejected");
+            try
+            {
+                StorageCleanup.Apply(scope, shaderOnly, preview.Candidates.Where(c => c.Path == eligible), CancellationToken.None);
+                throw new InvalidOperationException("Unreviewed category accepted.");
+            }
+            catch (InvalidOperationException error)
+            {
+                Check(error.Message == "Unknown preview selection." && File.Exists(eligible) && !Directory.Exists(preview.BackupDirectory),
+                    "candidate outside selected preview scope refused before any backup writes");
+            }
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Check(Cancelled(() => StorageCleanup.Preview(scope, cancel.Token, null, new[] { "Shader" })) &&
+                    !Directory.Exists(preview.BackupDirectory), "pre-cancelled scoped preview performs no backup writes");
+                var cancelledApply = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == eligible), cancel.Token);
+                Check(cancelledApply.IsCancelled && cancelledApply.Items.Length == 0 && cancelledApply.RemovedBytes == 0 &&
+                    !Directory.Exists(preview.BackupDirectory) && File.Exists(eligible), "pre-cancelled apply creates no journal or archive directory");
+            }
+            CancelWhileProcessLockHeld(token =>
+            {
+                var cancelled = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == eligible), token);
+                return cancelled.IsCancelled && cancelled.Items.Length == 0 && cancelled.RemovedBytes == 0;
+            }, "apply cancellation interrupts process-lock wait");
+            Check(!Directory.Exists(preview.BackupDirectory) && File.Exists(eligible), "cancelled apply lock wait creates no backup evidence");
+            using (var cancel = new CancellationTokenSource())
+            using (var stream = new CancellingReadStream(new byte[131072], cancel))
+            {
+                Check(Cancelled(() => StorageCleanup.HashStream(stream, stream.Length, cancel.Token)) && stream.Reads == 1 &&
+                    stream.Length == 131072, "mid-stream hash cancellation stops before another read");
+            }
             if (fileLinkCreated || directoryLinkCreated)
             {
                 Check(!preview.Candidates.Any(c => c.Path == fileLink || c.Path.StartsWith(directoryLink + "\\", StringComparison.OrdinalIgnoreCase)) &&
@@ -597,6 +772,29 @@ internal static class StorageCleanupTests
                 "selected thumbnail database restored with original content and metadata");
             Check(File.ReadAllText(sentinel) == new string('s', 16384), "outside reparse target remains intact");
             string historyRoot = thumbnailPreview.BackupDirectory;
+            var reviewCandidate = StorageCleanup.History(scope).Single(i => i.Path == thumbnail);
+            var beforeReview = Directory.GetFiles(historyRoot).OrderBy(p => p).Select(path =>
+                new { Path = path, Bytes = File.ReadAllBytes(path) }).ToArray();
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Check(Cancelled(() => StorageCleanup.ReviewRestoredBackup(scope, reviewCandidate, cancel.Token)),
+                    "pre-cancelled restoration review performs no verification writes");
+            }
+            CancelWhileProcessLockHeld(token => Cancelled(() => StorageCleanup.ReviewRestoredBackup(scope, reviewCandidate, token)),
+                "restoration review cancellation interrupts process-lock wait");
+            var mutationGate = typeof(StorageCleanup).GetField("MutationLock",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            lock (mutationGate)
+                CancelWhileProcessLockHeld(token => Cancelled(() => StorageCleanup.ReviewRestoredBackup(scope, reviewCandidate, token)),
+                    "restoration review cancellation interrupts in-process mutation-lock wait");
+            Check(Directory.GetFiles(historyRoot).OrderBy(p => p).SequenceEqual(beforeReview.Select(p => p.Path)) &&
+                beforeReview.All(p => File.ReadAllBytes(p.Path).SequenceEqual(p.Bytes)) &&
+                File.ReadAllText(thumbnail) == new string('t', 16384) &&
+                !File.Exists(Path.ChangeExtension(reviewCandidate.BackupPath, ".release-intent")),
+                "cancelled restoration reviews preserve original and every backup artifact");
+            Check(StorageCleanup.ReviewRestoredBackup(scope, reviewCandidate, CancellationToken.None).CanReleaseBackup,
+                "cancellable review succeeds normally and previous waits release locks");
             string withArchiveId = Guid.NewGuid().ToString("N"), withoutArchiveId = Guid.NewGuid().ToString("N"),
                 lockedJournalId = Guid.NewGuid().ToString("N"), orphanId = Guid.NewGuid().ToString("N");
             string corruptJournal = Path.Combine(historyRoot, withArchiveId + ".json");

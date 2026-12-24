@@ -93,3 +93,7 @@ Alpha.16 published successfully after [CI 51469194520](https://github.com/nezq00
 ## Alpha.17 in development
 
 The cleanup engine and UI are gaining explicit category selection, cancellable alternate-volume discovery, cancellable read-only archive verification and cancellable transaction lock waiting. The service view will add a bounded graph of existing dependency observations. A strengthened native VHD lab now introduces a different volume at the original drive letter containing an exact byte copy of the synthetic archive, verifies rejection, then remounts the recorded original volume for restoration. All new native mutation tests remain guarded hosted-only.
+
+Alpha.16 repeated hosted regression completed successfully. The 20 suites emitted 14,100 explicit PASS lines with no skipped fixtures. The enhanced real VHD test verified rejection of a byte-identical lookalike archive on a different volume occupying the original drive letter, then successful restoration on the recorded volume at a new letter. [CI](https://github.com/nezq001/WindowsSetupManager/actions/runs/51469997766).
+
+Alpha.17 versioned local build finished with 760 explicit PASS lines, including 116 storage cleanup and 30 service dependency checks. All 17 bilingual UI pages, 12 read-only reports, installer and portable verification passed. Hosted release gate repeats standard-user alternate-volume cleanup, byte-identical replacement-volume rejection and verified remount recovery.

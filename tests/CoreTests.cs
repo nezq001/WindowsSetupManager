@@ -77,6 +77,7 @@ internal static class CoreTests
             ServiceManagerTests.Run();
             ServiceRuntimeTests.Run();
             ServiceEventDiagnosticsTests.Run();
+            ServiceDependencyOverviewTests.Run();
             StorageCleanupTests.Run();
             StorageVolumeTests.Run();
             StorageHealthTests.Run();

@@ -14,7 +14,12 @@ namespace Wsm
         private string serviceQuery="";
         private int serviceFilter;
         private string selectedService="";
-        private Task<ServiceEntry[]> serviceRead;
+        private sealed class ServiceInventoryObservation
+        {
+            internal ServiceEntry[] Entries;
+            internal DateTime CompletedUtc;
+        }
+        private Task<ServiceInventoryObservation> serviceRead;
         private CancellationTokenSource serviceReadCancellation;
         private CancellationTokenSource serviceRuntimeCancellation;
 
@@ -75,6 +80,7 @@ namespace Wsm
 
         private async void RenderServiceManagementPanel()
         {
+            serviceDependencyInventory=null;
             Heading(T("Службы Windows","Windows services"),T("Инвентаризация служб, изменение типа запуска, запуск и остановка отдельных дополнительных служб.","Inventory services and manage startup modes and runtime state for selected optional services."));
             var tools=new WrapPanel();
             body.Children.Add(tools);
@@ -96,7 +102,9 @@ namespace Wsm
             if(serviceRead==null){
                 serviceReadCancellation=new CancellationTokenSource();
                 var source=serviceReadCancellation;
-                serviceRead=Task.Run(()=>ServiceManager.List(source.Token),source.Token);
+                serviceRead=Task.Run(()=>new ServiceInventoryObservation{
+                    Entries=ServiceManager.List(source.Token),CompletedUtc=DateTime.UtcNow
+                },source.Token);
             }
             var pendingRead=serviceRead;
             UpdateStatus();
@@ -106,10 +114,11 @@ namespace Wsm
             },false);
             tools.Children.Add(cancel);
             try{
-                var entries=await pendingRead;
+                var observed=await pendingRead;
                 if(token!=revision||closed)return;
                 body.Children.Remove(loading);
-                ShowServiceInventory(entries,elevated);
+                serviceDependencyInventory=observed.Entries;serviceDependencyInventoryUtc=observed.CompletedUtc;
+                ShowServiceInventory(observed.Entries,elevated);
             }catch(OperationCanceledException){
                 if(token==revision&&!closed)loading.Text=T("Чтение отменено. Обновите список для повторного чтения.","Scan canceled. Refresh the list to read services again.");
             }catch(Exception error){
@@ -203,6 +212,7 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Зависимости: ","Dependencies: ")+ServiceListText(config.Dependencies),13,Muted,false));
                 panel.Children.Add(Txt(T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents),13,Muted,false));
             }
+            AddServiceDependencyDetails(panel,entry);
             AddServiceEventDiagnostics(panel,entry);
             if(entry.Backup!=null){
                 var backup=entry.Backup;

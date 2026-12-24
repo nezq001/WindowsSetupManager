@@ -146,3 +146,13 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - [Published prerelease v0.1.0-alpha.16](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.16) downloaded and verified against SHA-256.
 - Setup cdcfc2240edc329ac3821599109a591160703f9c5478824a4396fbd000a15689.
 - Portable e49fff6e4e05c4878243ff6bd98e0070f421ffc06267df74754098f48c91a2f3.
+
+### Alpha.16 repeated hosted regression and exact replacement-volume test
+
+[Run 51469997766](https://github.com/nezq001/WindowsSetupManager/actions/runs/51469997766), based on the published alpha.16 source plus the enhanced fixture, passed 20 consecutive suites with 705 explicit PASS lines each (14,100 total), no skipped fixture cases and the fixture-only outbound block. Downloaded logs confirmed all individual counts. The native VHD lab attached an unrelated volume at the original drive letter and placed an exact byte-identical copy of the synthetic archive there. The app kept the recorded original volume unavailable, retained the decoy unchanged and refused fallback restoration. Remounting the recorded original volume under a different letter enabled exact restoration and explicit verified archive release.
+
+## 0.1.0-alpha.17 — local candidate verification
+
+- Complete versioned build and packaging produced 760 explicit PASS lines, including 116 storage cleanup and 30 service dependency checks. The installer reports 0.1.0-alpha.17 and the portable app entry matches the build artifact SHA-256. Two symbolic-link fixtures still require hosted privilege and are explicitly skipped locally.
+- All 17 RU/EN UI pages and all 12 diagnostic sections passed. UI fixtures exercise category selection invalidation, no-category gating, canceled discovery retaining the prior destination, canceled archive verification suppressing late confirmation, and accessible read-only dependency diagnostics on protected services.
+- The enhanced VHD replacement test already passed independently on alpha.16; the complete alpha.17 release gate repeats the exact native scenario.

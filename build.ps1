@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {throw "Driver broker compilation failed"}
 if ($Test) {
     $coreTests = @(
         "CoreTests.cs", "ProfileLibraryTests.cs", "ProfileOptimizationTests.cs", "GamingDiagnosticsTests.cs",
-        "DeveloperTests.cs", "StartupManagerTests.cs", "OptionalAppTests.cs", "ServiceManagerTests.cs", "ServiceRuntimeTests.cs", "ServiceEventDiagnosticsTests.cs",
+        "DeveloperTests.cs", "StartupManagerTests.cs", "OptionalAppTests.cs", "ServiceManagerTests.cs", "ServiceRuntimeTests.cs", "ServiceEventDiagnosticsTests.cs", "ServiceDependencyOverviewTests.cs",
         "StorageCleanupTests.cs", "StorageVolumeTests.cs", "StorageHealthTests.cs", "LargeFileAnalyzerTests.cs", "FileSystemCheckTests.cs", "RecoveryOverviewTests.cs", "DriverJournalTests.cs", "UnifiedScanTests.cs",
         "VendorSourcesTests.cs", "MixedDriverTests.cs"
     ) | ForEach-Object { Join-Path $PSScriptRoot (Join-Path "tests" $_) }
