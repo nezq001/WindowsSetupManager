@@ -1,21 +1,68 @@
 # Run only on disposable GitHub-hosted Windows runners.
-param([switch]$PortableOnly)
+param([switch]$PortableOnly, [string]$PublishedTag, [string]$SetupSha256, [string]$PortableSha256)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw "Disposable hosted runner required" }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $install = Join-Path $env:ProgramFiles 'Windows Setup Manager'
-$setup = Join-Path $root 'dist\WindowsSetupManager-Setup-x64.exe'
+$packageDirectory = Join-Path $root 'dist'
+$expectedDirectory = Join-Path $root 'build'
+$published = ![string]::IsNullOrEmpty($PublishedTag)
+$setupName = 'WindowsSetupManager-Setup-x64.exe'
+$portableName = 'WindowsSetupManager-Portable-x64.zip'
+if ($published) {
+    if ($env:GITHUB_REPOSITORY -cne 'nezq001/WindowsSetupManager' -or $PublishedTag -cnotmatch '^v0\.1\.0-alpha\.[0-9]+$' -or
+        $SetupSha256 -cnotmatch '^[0-9a-f]{64}$' -or $PortableSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'Exact published source and both verified package checksums are required'
+    }
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem
+    if ($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000) { throw 'Windows 11 client required' }
+    $metadata = gh release view $PublishedTag --repo $env:GITHUB_REPOSITORY --json tagName,isPrerelease,isDraft
+    if ($LASTEXITCODE -ne 0) { throw 'Published release metadata unavailable' }
+    $release = $metadata | ConvertFrom-Json
+    if ($release.tagName -cne $PublishedTag -or !$release.isPrerelease -or $release.isDraft) { throw 'Confirmed published alpha release required' }
+    $packageDirectory = Join-Path $env:RUNNER_TEMP ('winquora-published-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $packageDirectory | Out-Null
+    gh release download $PublishedTag --repo $env:GITHUB_REPOSITORY --dir $packageDirectory --pattern $setupName --pattern $portableName --pattern SHA256SUMS.txt
+    if ($LASTEXITCODE -ne 0) { throw 'Published release assets could not be downloaded' }
+    $expectedChecksums = @{ $setupName = $SetupSha256; $portableName = $PortableSha256 }
+    $manifest = @(Get-Content -LiteralPath (Join-Path $packageDirectory 'SHA256SUMS.txt'))
+    if ($manifest.Count -ne 2) { throw 'Both published checksums are required' }
+    foreach ($name in @($setupName,$portableName)) {
+        $expected = $expectedChecksums[$name]
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $packageDirectory $name)).Hash.ToLowerInvariant()
+        if ($manifest -cnotcontains "$expected  $name" -or $actual -cne $expected) { throw "Published checksum mismatch for $name" }
+    }
+    Write-Output ('Published package checksums verified on Windows 11 build {0}, {1}.' -f $os.BuildNumber,[Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
+}
+$setup = Join-Path $packageDirectory $setupName
+$portable = Join-Path $env:RUNNER_TEMP ('winquora-portable-' + [Guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath (Join-Path $packageDirectory $portableName) -DestinationPath $portable
+$portableExe = Join-Path $portable 'WindowsSetupManager.exe'
+if (Test-Path (Join-Path $portable 'Wsm.DriverHost.exe')) { throw 'Portable unexpectedly contains privileged broker' }
+if ($published) {
+    $expectedDirectory = $portable
+    $version = $PublishedTag.Substring(1)
+    foreach ($file in @($setup,$portableExe)) {
+        if ((Get-Item -LiteralPath $file).VersionInfo.ProductVersion.Trim() -cne $version) { throw 'Published artifact version mismatch' }
+    }
+}
 function Wait-Tool($file, $arguments) {
     $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
-    if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw ("Installation test failed: " + $file) }
+    try {
+        if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw ("Installation test failed: " + $file) }
+    } finally {
+        if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+        $p.Dispose()
+    }
 }
 if (!$PortableOnly) {
+    if ($published -and (Test-Path -LiteralPath $install)) { throw 'Empty installation directory required for published-client acceptance' }
     Wait-Tool $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $install + '"'))
     $exe = Join-Path $install 'WindowsSetupManager.exe'
-    if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $root 'build\WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
+    if ((Get-FileHash $exe).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'WindowsSetupManager.exe')).Hash) {throw 'Installed executable hash mismatch'}
     $broker = Join-Path $install 'Wsm.DriverHost.exe'
-    if ((Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $root 'build\Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
-    foreach($file in Get-ChildItem (Join-Path $root "build\extractor") -File){
+    if (!$published -and (Get-FileHash $broker).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'Wsm.DriverHost.exe')).Hash) {throw 'Installed broker hash mismatch'}
+    foreach($file in Get-ChildItem (Join-Path $expectedDirectory 'extractor') -File){
         if((Get-FileHash (Join-Path $install ("extractor\"+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw "Installed extractor file mismatch"}
     }
     $invalid = Start-Process -FilePath $broker -ArgumentList @('install','invalid') -WindowStyle Hidden -Wait -PassThru
@@ -36,14 +83,12 @@ if (!$PortableOnly) {
     Write-Output 'Installed hash, desktop startup and uninstallation passed'
 }
 
-$portable = Join-Path $env:RUNNER_TEMP ('winquora-portable-' + [Guid]::NewGuid().ToString('N'))
-Expand-Archive -LiteralPath (Join-Path $root 'dist\WindowsSetupManager-Portable-x64.zip') -DestinationPath $portable
-$portableExe = Join-Path $portable 'WindowsSetupManager.exe'
-if ((Get-FileHash $portableExe).Hash -ne (Get-FileHash (Join-Path $root 'build\WindowsSetupManager.exe')).Hash) {throw 'Portable executable hash mismatch'}
-foreach($file in Get-ChildItem (Join-Path $root 'build\extractor') -File){
-    if((Get-FileHash (Join-Path $portable ('extractor\'+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw 'Portable extractor file mismatch'}
+if (!$published) {
+    if ((Get-FileHash $portableExe).Hash -ne (Get-FileHash (Join-Path $expectedDirectory 'WindowsSetupManager.exe')).Hash) {throw 'Portable executable hash mismatch'}
+    foreach($file in Get-ChildItem (Join-Path $expectedDirectory 'extractor') -File){
+        if((Get-FileHash (Join-Path $portable ('extractor\'+$file.Name))).Hash -ne (Get-FileHash $file.FullName).Hash){throw 'Portable extractor file mismatch'}
+    }
 }
-if(Test-Path (Join-Path $portable 'Wsm.DriverHost.exe')){throw 'Portable unexpectedly contains privileged broker'}
 $p = Start-Process -FilePath $portableExe -PassThru -WindowStyle Hidden
 try {
     if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Portable UI startup failed'}

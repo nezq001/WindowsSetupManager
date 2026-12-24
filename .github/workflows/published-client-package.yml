@@ -1,0 +1,34 @@
+name: Published packages on Windows 11
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Published alpha tag
+        type: string
+        required: true
+      setup_sha256:
+        description: Verified SHA-256 of the published x64 installer
+        type: string
+        required: true
+      portable_sha256:
+        description: Verified SHA-256 of the published portable ZIP
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  windows-client:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, launch and uninstall the checked release under x64 emulation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release }}
+          RELEASE_SETUP_SHA256: ${{ inputs.setup_sha256 }}
+          RELEASE_PORTABLE_SHA256: ${{ inputs.portable_sha256 }}
+        run: ./tests/installer-vm.ps1 -PublishedTag $env:RELEASE_TAG -SetupSha256 $env:RELEASE_SETUP_SHA256 -PortableSha256 $env:RELEASE_PORTABLE_SHA256

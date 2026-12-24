@@ -12,7 +12,7 @@ Winquora is a local Windows 11 x64 configuration, diagnostics and maintenance ut
 
 [Dark theme](docs/screenshots/settings-dark.png) · [Design system](DESIGN_SYSTEM.md).
 
-[Service manager](docs/screenshots/services-dark.png) · [Storage cleanup using isolated test files](docs/screenshots/storage-cleanup-light.png) · [Recovery Center on a disposable GitHub runner](docs/screenshots/recovery-overview-light.png) · [Physical disk health using fixture data](docs/screenshots/storage-health-light.png) · [System Restore using fixture data](docs/screenshots/system-restore-light.png) · [Startup folder using fixture data](docs/screenshots/startup-folder-light.png) · [Windows integrity using fixture data](docs/screenshots/integrity-light.png).
+[Service manager](docs/screenshots/services-dark.png) · [Storage cleanup preview using isolated test files](docs/screenshots/storage-cleanup-preview-light.png) · [Recovery Center on a disposable GitHub runner](docs/screenshots/recovery-overview-light.png) · [Physical disk health using fixture data](docs/screenshots/storage-health-light.png) · [System Restore using fixture data](docs/screenshots/system-restore-light.png) · [Startup folder using fixture data](docs/screenshots/startup-folder-light.png) · [Windows integrity using fixture data](docs/screenshots/integrity-light.png).
 
 ## Download
 
