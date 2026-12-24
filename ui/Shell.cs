@@ -93,6 +93,7 @@ public partial class Shell : Window {
             if(cleanupBatchCancellation!=null)cleanupBatchCancellation.Cancel();
             if(fileSystemCheckCancellation!=null)fileSystemCheckCancellation.Cancel();
             if(maintenanceVerificationCancellation!=null)maintenanceVerificationCancellation.Cancel();
+            if(executableTrustCancellation!=null)executableTrustCancellation.Cancel();
             foreach(var c in cancellation.Values)c.Cancel();
         };
         PreviewKeyDown+=delegate(object s,KeyEventArgs e){
@@ -167,7 +168,7 @@ public partial class Shell : Window {
             (startupFolderRead!=null&&!startupFolderRead.IsCompleted)||(startupTaskRead!=null&&!startupTaskRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
             (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(cleanupBatchRead!=null&&!cleanupBatchRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
-            fileSystemCheckCancellation!=null||maintenanceVerificationCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||busy;
+            fileSystemCheckCancellation!=null||maintenanceVerificationCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||serviceFailureCancellation!=null||storageEventCancellation!=null||storageTrimCancellation!=null||executableTrustCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){
             DateTime checkedAt;

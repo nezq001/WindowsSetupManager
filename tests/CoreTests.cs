@@ -74,6 +74,7 @@ internal static class CoreTests
             DeveloperTests.Run();
             StartupManagerTests.Run();
             StartupFolderTests.Run();
+            ExecutableTrustTests.Run();
             ScheduledStartupTasksTests.Run();
             OptionalAppTests.Run();
             ServiceManagerTests.Run();

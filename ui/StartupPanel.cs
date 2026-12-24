@@ -36,6 +36,7 @@ namespace Wsm
                         T("Недоступный для изменения тип","Unsupported registry type");
                     panel.Children.Add(Txt(status+"  ·  "+entry.Kind,13,Accent,true));
                     if(entry.Command!=null){var line=Txt(entry.Command,12,Muted,false);line.Margin=new Thickness(0,6,0,6);panel.Children.Add(line);}
+                    AddExecutableTrustButton(panel,entry.Command,ExecutableTargetKind.CurrentUserCommand);
                     if(entry.State=="Registered"||entry.State=="Disabled"||entry.State=="AlreadyRegistered"){
                         bool restore=entry.BackupId.HasValue;
                         string title=restore?T("Восстановить запись?","Restore startup entry?"):T("Отключить запись?","Disable startup entry?");

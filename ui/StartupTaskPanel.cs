@@ -123,6 +123,10 @@ namespace Wsm
                     var row = new StackPanel { Margin = new Thickness(0, 7, 0, 7) };
                     row.Children.Add(Txt(entry.Path ?? entry.Name, 15, Fg, true));
                     row.Children.Add(Txt(ScheduledStartupTasks.EntryReport(entry, en), 13, Muted, false));
+                    foreach (string path in (entry.Actions ?? new ScheduledStartupAction[0])
+                        .Where(action => action.Kind == "Exec" && action.ExecPath != null)
+                        .Select(action => action.ExecPath).Distinct(StringComparer.OrdinalIgnoreCase))
+                        AddExecutableTrustButton(row, path, ExecutableTargetKind.TaskPath);
                     rows.Children.Add(new Border { Child = row, BorderBrush = Line, BorderThickness = new Thickness(0, 1, 0, 0) });
                 }
                 if (matches.Length == 0) rows.Children.Add(Txt(T("Нет совпадений.", "No matching tasks."), 13, Muted, false));

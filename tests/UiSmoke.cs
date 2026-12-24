@@ -688,7 +688,10 @@ namespace Wsm.Tests
             Assert(text(entries[0].Path)&&!text(entries[8].Path)&&
                 text(english?"Matching: 1 of 10 · Page 1/1":"Совпадений: 1 из 10 · Страница 1/1")&&
                 Object.ReferenceEquals(searchBox,Descendants<TextBox>(view).Single()),"Task path/name filtering lost focus or matching identity.");
-            Assert(Descendants<Button>(view).Count()==4,"Read-only task card exposes an unexpected action.");
+            Assert(Descendants<Button>(view).Count()==5&&Descendants<Button>(view).Any(b=>
+                System.Windows.Automation.AutomationProperties.GetName(b)==
+                    (english?"Inspect file signature ":"Проверить подпись файла ")+@"C:\fixture\app.exe"),
+                "Read-only task card should offer the exact direct executable signature check with no task actions.");
             typeof(Shell).GetField("startupTaskSnapshot",Private).SetValue(window,null);
             typeof(Shell).GetField("startupTaskQuery",Private).SetValue(window,"");
             var pending=new TaskCompletionSource<ScheduledStartupInventory>();var source=new CancellationTokenSource();
@@ -1421,6 +1424,8 @@ namespace Wsm.Tests
             string review=english?"Review recovery readiness":"Проверить готовность восстановления";
             Call("ShowServiceDetail",detail,entry,true);
             Assert(button(start)&&!button(stop)&&!button(restore)&&!button(review),"A supported stopped service without a journal should offer only the runtime start action.");
+            Assert(Descendants<Button>(detail).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)==
+                (english?"Inspect file signature ":"Проверить подпись файла ")+config.BinaryPath),"Service file signature action did not retain its exact path.");
             entry.State="Running";entry.RuntimeObservation=running;detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(button(stop)&&!button(start),"A supported running service should offer only the runtime stop action.");
             entry.RuntimeBackup=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=config,Original=stopped,

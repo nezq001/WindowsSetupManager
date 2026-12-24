@@ -1,5 +1,5 @@
 # Next actions
 
-1. Verify the versioned alpha.26 candidate package plus UI and read-only diagnostics. Run actual hosted native standard-user record staging, torn markers, large-file metadata and old published alpha.23/24 upgrade acceptance. Release only after complete primary, client restore and repair gates; verify downloaded hashes.
-2. Record alpha.25 stress and Server compatibility evidence. Run the expanded Windows 11 client compatibility and release-pinned stress for alpha.26.
-3. Continue maintenance safety and verification until 07:00 MSK. Publisher signing and Windows 11 x64 physical driver binding/reboot acceptance remain pending suitable isolated resources.
+1. Alpha.26 is published and both downloaded package hashes are verified. Record results of the release-pinned stress and Windows Server 2022/2025 matrix in TEST_RESULTS.md.
+2. Verify alpha.27 local packaging and UI, actual hosted Authenticode on x64 and Windows 11 ARM64, and the full prerelease gate. Independently verify downloaded assets after publication.
+3. Publisher signing and physical driver binding across a Windows 11 x64 reboot require suitable isolated resources.

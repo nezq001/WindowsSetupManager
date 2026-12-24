@@ -214,6 +214,7 @@ namespace Wsm
             if(config!=null){
                 panel.Children.Add(Txt(T("Учетная запись: ","Account: ")+config.Account,13,Muted,false));
                 panel.Children.Add(Txt(T("Путь: ","Path: ")+config.BinaryPath,13,Muted,false));
+                AddExecutableTrustButton(panel,config.BinaryPath,ExecutableTargetKind.ServiceCommand);
                 panel.Children.Add(Txt(T("Зависимости: ","Dependencies: ")+ServiceListText(config.Dependencies),13,Muted,false));
                 panel.Children.Add(Txt(T("Зависимые службы: ","Dependent services: ")+ServiceListText(entry.Dependents),13,Muted,false));
             }

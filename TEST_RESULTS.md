@@ -336,3 +336,12 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 
 - Alpha.25 [stress 51492310029](https://github.com/nezq001/WindowsSetupManager/actions/runs/51492310029) completed 20 × 1,239 explicit PASS checks (24,780, zero skips). All iteration logs downloaded. [Windows Server 2022/2025 compatibility 51492314871](https://github.com/nezq001/WindowsSetupManager/actions/runs/51492314871) passed both jobs.
 - Alpha.26 versioned final local build and packaging passed 1,269 explicit PASS lines (five local privilege skips). The final public cleanup and upgrade fixture binaries compiled without execution. Local installer and portable SHA-256: b7de28649e66ce1c4df6a6c37fb8d3ddc2f41c1c9b4ca2f638f1d6982a230c7e and 8bf48451a49d51eaec6e42e5c421cc7399c46f5eae28f4a8beb4af4c890d9fe9.
+
+### Alpha.26 verified release
+
+- [CI 51493076572](https://github.com/nezq001/WindowsSetupManager/actions/runs/51493076572) and [release v0.1.0-alpha.26](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.26) for source `77432a9`. Full build, x64 native acceptance, client restore point, repair diagnostic and publish gates succeeded. Official binaries were downloaded and independently verified against the release manifest:
+  - Setup `fede66261a19575abdf58a34d1ff339cf3387e724f35d0a4448fc9a63b2a3170`.
+  - Portable `ecb3c41b0f2c76ccc6f8efb7dc756190ca10ccb875331f48757b9b182718409c`.
+- [Windows 11 ARM64 client probe 51493081453](https://github.com/nezq001/WindowsSetupManager/actions/runs/51493081453) passed native standard-user maintenance, separate-volume disconnection/remount and native diagnostic-only DISM/SFC.
+- [Published upgrade 51493077017](https://github.com/nezq001/WindowsSetupManager/actions/runs/51493077017) passed seven jobs, including actual alpha.23 and .24 Startup Folder quarantine and old empty cleanup restore marker, previous cleanup and service versions.
+- Release-pinned [stress 51494704157](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494704157) and [Server matrix 51494708568](https://github.com/nezq001/WindowsSetupManager/actions/runs/51494708568) dispatched.

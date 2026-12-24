@@ -6,6 +6,8 @@ The Startup page groups current-user Run registrations, the current-user Startup
 
 A supported `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` string or expandable string can be selected, reviewed and explicitly disabled. The local journal preserves the exact unexpanded command and registry type. The journal is flushed and read back before removing the source registration. Restoration rechecks the reviewed journal and current registration, and retains a differing registration as a conflict. Strict journal decoding declines malformed or ambiguous metadata. Previously created canonical v1 records remain supported.
 
+**Inspect file signature…** is available for supported local paths in Run registrations and scheduled task executable fields. The result describes the exact displayed file, including any launcher used by the registration. Paths with ambiguous command tokens, network locations or redirects are unavailable. Only the embedded Authenticode signature and locally available trust data are checked. The check does not launch the registration or change its state.
+
 ## Current-user Startup folder
 
 Choose **Read Startup folder** to obtain an explicitly requested local observation. The supported folder is the current user's Windows Known Folder inside that user's profile, on a ready fixed NTFS volume with the private backup directory on the same volume. Direct ordinary `.lnk` and `.url` files are candidates. The engine checks the canonical native path, ordinary directory and file identity, links, alternate streams, file size and supported security metadata. A redirected or unavailable root, a partial inventory, unsupported permissions or an uncertain record remains visible. Discovery never opens a shortcut target or launches its contents.

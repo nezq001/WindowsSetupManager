@@ -28,6 +28,9 @@ jobs:
       - name: Verify read-only scheduled Startup inventory on inert disabled task
         shell: powershell
         run: ./tests/scheduled-task-lab.ps1
+      - name: Verify local embedded signature and publisher on disposable runner
+        shell: powershell
+        run: ./tests/executable-trust-lab.ps1
       - name: Verify public storage cleanup and recovery as isolated standard user
         shell: powershell
         run: ./tests/cleanup-user-lab.ps1

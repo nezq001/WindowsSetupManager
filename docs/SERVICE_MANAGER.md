@@ -2,6 +2,8 @@
 
 Winquora lists installed Win32 services and driver services, displaying the service name, Windows display name and description, runtime status, SCM startup type, delayed-auto state when applicable, service account, executable path and dependencies. The inventory supports text search, cancellation and filters for running, disabled, manageable and backed-up services. Entries whose SCM information cannot be read show an error. Per-service recommendations use the currently selected Winquora profile and the feature's purpose. Choosing a profile does not apply service changes.
 
+Use **Inspect file signature…** to check the explicitly displayed path of a directly identified local executable. This is an inspection of the specified file at the observation time. For example, a result for a shared host such as `svchost.exe` describes the host file. The report includes the Windows result and signer where available. It uses embedded Authenticode and cached trust information. Catalog signatures and fresh revocation status require separate evidence. [Microsoft WinVerifyTrust documentation](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust).
+
 ## Startup mode changes
 
 An elevated administrator session can change startup type (automatic, manual or disabled) for these exact Win32 service names:
