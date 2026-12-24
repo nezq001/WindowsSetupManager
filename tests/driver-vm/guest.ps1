@@ -157,7 +157,8 @@ try {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
         $command = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "' + (Join-Path $root 'guest.ps1') + '"'
-        Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -Value $command
+        $run = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+        try { $run.SetValue($taskName, $command) } finally { $run.Dispose() }
         Write-Lab 'BOOTSTRAP registered for guest account'
         Start-Sleep -Seconds 3
         & (Join-Path $root 'guest.ps1')
