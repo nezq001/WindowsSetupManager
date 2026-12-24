@@ -4,6 +4,12 @@
 
 [Winquora v0.1.0-alpha.30](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) passed the [full Windows release gate](https://github.com/nezq001/WindowsSetupManager/actions/runs/51500015802). Both downloaded SHA-256 values match the release manifest and GitHub's recorded asset digests. Native service and cleanup operations ran on disposable Windows only. The [official package acceptance](https://github.com/nezq001/WindowsSetupManager/actions/runs/51502793986) exercised installation, upgrade from alpha.29, uninstall and all 17 bilingual pages of the exact published executable on Windows 11 ARM64 under x64 emulation. The [cleanup preview screenshot](docs/screenshots/storage-cleanup-preview-light.png) uses synthetic files.
 
+## Driver batch acceptance preparation
+
+[Windows x64 CI 51517378392](https://github.com/nezq001/WindowsSetupManager/actions/runs/51517378392) passed. The independent PnP observer and SetupAPI agreed on an actual hosted adapter's active INF, SHA-256, section, version, provider, class and problem code. The signed OEM monitor sample and its different hardware ID rejection also passed. The runner had zero eligible staged alternatives for present devices. No live driver batch, reboot verification or rollback was performed.
+
+The [lab harness](tests/driver-lab.md) captures three observations on the same native Windows 11 x64 client. Synthetic tests reject a missing reboot, a different VM, an incomplete or mismatched batch, stale operations, hash drift, an unhealthy device and rollback under a different transaction. The harness verifies the exact original backup for each selected device through the broker's read-only backup verifier. Early hosted checks exposed malformed PowerShell path literals and INF matching syntax. Those fixes are covered by the passing run and the mocked PnP-provider assertions. Native Windows 11 x64 acceptance remains pending access to an isolated machine with compatible devices.
+
 ## 0.1.0-alpha.10 — local verification
 
 | Test | Result |
