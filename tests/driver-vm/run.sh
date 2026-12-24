@@ -60,6 +60,7 @@ prepare() {
   fi
   cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
   sed 's/\r\?$/\r/' tests/driver-vm/winquora-lab-bootstrap.cmd >"$work/media/winquora-lab-bootstrap.cmd"
+  if [[ "$MODE" == upgrade ]]; then cp tests/driver-vm/previous.exe "$work/media/"; fi
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
 }
 
@@ -172,7 +173,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         time.sleep(1)
 PY
 
-expected=BATCH-REBOOT-ROLLBACK
+expected=PUBLISHED-110-$MODE
 if [[ "${WINQUORA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then
