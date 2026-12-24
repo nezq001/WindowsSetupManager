@@ -162,6 +162,10 @@ for ((attempt=0; attempt<225; attempt++)); do
     echo "The guest stopped before completing driver acceptance." >&2
     exit 1
   fi
+  if ((attempt == 36)) && [[ "${WINQUORA_EARLY_DIAGNOSTICS:-}" == true && ! -s "$out/guest.log" ]]; then
+    echo 'No serial evidence from the guest after six minutes. Collecting an early startup screen.' >&2
+    exit 1
+  fi
   if ((attempt % 6 == 0)); then
     echo "Guest elapsed: $((attempt * 10))s"
     [[ ! -f "$out/guest.log" ]] || tail -n 10 "$out/guest.log"
