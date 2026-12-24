@@ -133,3 +133,7 @@ try {
     if (!$p.WaitForInputIdle(30000) -or $p.HasExited) {throw 'Portable UI startup failed'}
 } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
 Write-Output 'Portable hashes, extractor, no privileged broker and desktop startup passed'
+if ($published) {
+    & (Join-Path $PSScriptRoot 'ui-smoke.ps1') -ApplicationPath $portableExe
+    Write-Output 'Published executable passed bilingual UI navigation and read-only selection tests'
+}
