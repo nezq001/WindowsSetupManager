@@ -11,9 +11,9 @@ function Get-LabPin($cert) { [BitConverter]::ToString($sha.ComputeHash($cert.Raw
 $parameters=@{Package=$true;Sign=$true;PublisherPin=(Get-LabPin $publisher);ManifestPin=(Get-LabPin $manifest);TimestampUrl=''}
 $versions=@('1.2.0','1.2.1')
 foreach ($version in $versions) {
-    foreach ($path in @('core/AssemblyInfo.cs','core/ReleaseEngine.cs','packaging/setup.iss')) {
+    foreach ($path in @('core/AssemblyInfo.cs','core/ReleaseEngine.cs','packaging/setup.iss','packaging/app.manifest','packaging/driver-host.manifest')) {
         $file=(Resolve-Path $path).Path
-        [IO.File]::WriteAllText($file,[IO.File]::ReadAllText($file).Replace('1.2.0',$version))
+        [IO.File]::WriteAllText($file,[IO.File]::ReadAllText($file).Replace('1.2.1',$version))
     }
     & ./build.ps1 @parameters
     Copy-Item dist "$lab\$version" -Recurse

@@ -73,6 +73,10 @@ prepare() {
   sed 's/\r\?$/\r/' tests/driver-vm/winluma-lab-bootstrap.cmd >"$work/media/winluma-lab-bootstrap.cmd"
   if [[ "${WINLUMA_DISCOVERY:-}" == true ]]; then
     cp tests/driver-vm/discovery.ps1 "$work/media/"
+    if [[ "${WINLUMA_CANDIDATE:-}" == 121 ]]; then
+      cp "$RUNNER_TEMP/candidate/SHA256SUMS.txt" "$work/media/candidate.txt"
+      if [[ "${SCENARIO:-}" == upgrade ]]; then cp "$RUNNER_TEMP/previous.exe" "$work/media/"; fi
+    fi
   fi
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINLUMA_LAB -o "$work/lab.iso" "$work/media"
 }
@@ -92,7 +96,7 @@ qemu-img create -q -f qcow2 "$work/windows.qcow2" 70G
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$work/vars.fd"
 swtpm socket --tpm2 --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" --daemon
 network=(user,id=lab0,restrict=on)
-if [[ -f "$work/media/discovery.ps1" ]]; then
+if [[ -f "$work/media/discovery.ps1" && ! -f "$work/media/previous.exe" ]]; then
   # Only the release discovery guest needs outbound HTTPS. No host forwarding.
   network=(user,id=lab0,ipv6=off)
 fi
@@ -195,7 +199,13 @@ expected=BATCH-REBOOT-ROLLBACK
 if [[ -f "$work/media/discovery.ps1" ]]; then expected=DISCOVERY-120; fi
 if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
-for ((attempt=0; attempt<225; attempt++)); do
+attempts=225
+if [[ -f "$work/media/discovery.ps1" ]]; then attempts=500; fi
+if [[ -f "$work/media/candidate.txt" ]]; then
+  expected=DISCOVERY-121
+  if [[ -f "$work/media/previous.exe" ]]; then expected=UPGRADE-121; fi
+fi
+for ((attempt=0; attempt<attempts; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then
     grep -a -qF 'WINLUMA-LAB FAIL' "$out/guest.log" && { cat "$out/guest.log"; exit 1; }
     if grep -a -qF "WINLUMA-LAB PASS $expected" "$out/guest.log"; then

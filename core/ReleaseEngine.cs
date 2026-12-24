@@ -9,7 +9,7 @@ namespace Wsm
 {
     public static class ReleaseEngine
     {
-        public const string Version="1.2.0";
+        public const string Version="1.2.1";
         internal static void RequireVersion(string version)
         {
             if(version==null || version.Length>64 || !Regex.IsMatch(version,@"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:beta|rc)\.(?:0|[1-9][0-9]*))?\z"))
