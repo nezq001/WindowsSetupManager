@@ -18,6 +18,19 @@ prepare() {
   local windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
   local virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
+  if [[ "${WINQUORA_UPDATE_VM:-}" == true ]]; then
+    local base='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
+    fetch "$base/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
+    fetch "$base/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
+    fetch 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' "$work/inno.exe"
+    sed -n '1p;4,5p' tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
+    echo 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c  inno.exe' >> "$out/media-sha256.txt"
+    wait "$iso_pid"
+    (cd "$work" && sha256sum -c "$out/media-sha256.txt")
+    mv "$work/inno.exe" "$work/media/"
+    git archive --format=zip -o "$work/media/source.zip" HEAD -- core engine ui broker updater branding packaging build.ps1 LICENSE README.md README.en.md
+    cp tests/driver-vm/update*.ps1 "$work/media/"
+  else
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
   local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0'
@@ -33,15 +46,18 @@ prepare() {
   local pid
   for pid in "$iso_pid" "$old_pid" "$new_pid"; do wait "$pid"; done
   (cd "$work" && sha256sum -c "$out/media-sha256.txt")
+  fi
   mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winquora-Setup.exe"
   mv "$work/WindowsSetupManager-Portable-x64.zip" "$work/media/portable.zip"
   local bundle
+  if [[ "${WINQUORA_UPDATE_VM:-}" != true ]]; then
   for bundle in old new; do
     7z e -ssc- -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
     test -s "$work/media/$bundle/netkvm.inf"
     test -s "$work/media/$bundle/netkvm.cat"
     rm "$work/$bundle.iso"
   done
+  fi
   cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
   sed 's/\r\?$/\r/' tests/driver-vm/winquora-lab-bootstrap.cmd >"$work/media/winquora-lab-bootstrap.cmd"
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
@@ -156,10 +172,12 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         time.sleep(1)
 PY
 
+expected=BATCH-REBOOT-ROLLBACK
+if [[ "${WINQUORA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then
     grep -a -qF 'WINQUORA-LAB FAIL' "$out/guest.log" && { cat "$out/guest.log"; exit 1; }
-    if grep -a -qF 'WINQUORA-LAB PASS BATCH-REBOOT-ROLLBACK' "$out/guest.log"; then
+    if grep -a -qF "WINQUORA-LAB PASS $expected" "$out/guest.log"; then
       cat "$out/guest.log"
       exit 0
     fi

@@ -1,0 +1,25 @@
+name: Signed updates on native Windows 11 x64
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      WINQUORA_UPDATE_VM: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Windows image, release and offline build tools
+        run: bash tests/driver-vm/run.sh prepare
+      - name: Install, update through the desktop and recover in isolated Windows
+        run: bash tests/driver-vm/run.sh accept
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows11-update-evidence
+          path: ${{ runner.temp }}/winquora-driver-vm-evidence/
+          retention-days: 14
+          if-no-files-found: warn

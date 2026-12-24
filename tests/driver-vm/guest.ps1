@@ -144,6 +144,10 @@ function Start-NextBoot {
 if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
+    if (Test-Path "$PSScriptRoot\update.ps1") {
+        & "$PSScriptRoot\update.ps1"
+        return
+    }
     if ($Bootstrap) {
         if (Test-Path "$root\guest.ps1") {
             & (Join-Path $root 'guest.ps1')

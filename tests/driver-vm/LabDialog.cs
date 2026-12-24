@@ -38,19 +38,31 @@ public static class LabDialog
 
     public static IntPtr FindDialog(int pid)
     {
+        return FindDialog(pid,null);
+    }
+
+    public static IntPtr FindDialog(int pid,string caption)
+    {
         IntPtr dialog=IntPtr.Zero;
         EnumWindows(delegate(IntPtr window,IntPtr context) {
             if (!Owned(window,pid)) return true;
             var text=new StringBuilder(256);
             GetWindowText(window,text,text.Capacity);
-            if (text.ToString()=="Winquora \u2022 Driver Center" ||
-                text.ToString()=="Winquora (Preview) \u2022 Driver Center") {
+            if (caption!=null ? text.ToString()==caption :
+                (text.ToString()=="Winquora \u2022 Driver Center" ||
+                text.ToString()=="Winquora (Preview) \u2022 Driver Center")) {
                 dialog=window;
                 return false;
             }
             return true;
         },IntPtr.Zero);
         return dialog;
+    }
+
+    public static void Close(IntPtr window,int pid)
+    {
+        if(!Owned(window,pid) || !PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero))
+            throw new InvalidOperationException("Lab window unavailable.");
     }
 
     public static Control[] Children(IntPtr parent, int pid)
