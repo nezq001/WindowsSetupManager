@@ -56,6 +56,7 @@ function Confirm-Dialog($process,$title,$pattern,$button) {
     throw "Dialog timeout $title $pattern $message"
 }
 function Finish-Helper($process,$expected) {
+    $null=$process.Handle
     Confirm-Dialog $process Winquora "Winquora $expected" OK
     if(!$process.WaitForExit(15000) -or $process.ExitCode -ne 0){throw 'Updater failed'}
     Assert-Version $expected
@@ -100,15 +101,27 @@ foreach($v in @('1.1.0','1.1.1')){
     }
     Copy-Item dist "$lab\$v" -Recurse
 }
+Expand-Archive "$lab\1.1.0\WindowsSetupManager-Portable-x64.zip" "$lab\portable"
+Test-OfflineLaunch "$lab\portable\WindowsSetupManager.exe"
 Install-Lab "$lab\1.1.0\WindowsSetupManager-Setup-x64.exe" ''
+if((Get-FileHash $app).Hash -ne (Get-FileHash "$lab\portable\WindowsSetupManager.exe").Hash){throw 'Portable mismatch'}
 Assert-Version '1.1.0'
 Test-OfflineLaunch $app
-netsh http add sslcert ipport=0.0.0.0:443 "certhash=$($tls.Thumbprint)" 'appid={672B13A7-8CEB-4DBC-A8E0-24C98436E8B4}' certstorename=MY
+netsh http add sslcert hostnameport=localhost:443 "certhash=$($tls.Thumbprint)" 'appid={672B13A7-8CEB-4DBC-A8E0-24C98436E8B4}' certstorename=MY
 if($LASTEXITCODE){throw 'Loopback TLS binding failed'}
 $server=New-Object Net.HttpListener
 $server.Prefixes.Add('https://localhost:443/')
 $server.Start()
 New-ItemProperty $pref -Name CheckDays -Value 1 -PropertyType QWord -Force | Out-Null
+$offline=Start-Process $app -PassThru
+$failed=$server.GetContextAsync()
+if(!$failed.Wait(90000)){throw 'No startup check'}
+$failed.Result.Response.StatusCode=403
+$failed.Result.Response.Close()
+Start-Sleep -Seconds 3
+if((Get-ItemProperty $pref).LastStable){throw 'Failed check suppressed the next retry'}
+if(!$offline.CloseMainWindow() -or !$offline.WaitForExit(30000)){throw 'Failed to close after 403'}
+Write-Lab 'HTTP 403 did not mark a successful check'
 $desktop=Start-Process $app -PassThru
 Send-Response '/repos/nezq001/WindowsSetupManager/releases/latest' ([Text.Encoding]::UTF8.GetBytes('{"draft":false,"prerelease":false,"tag_name":"v1.1.1","body":"Isolated upgrade"}'))
 Confirm-Dialog $desktop 'Winquora updates' '' ''

@@ -74,14 +74,20 @@ public partial class Shell {
         try {
             string target=null;
             string result=await Task.Run(()=>ReleaseEngine.Check(english,beta,out target));
-            if(closed || beta!=(UpdateSetting("Beta")==1) || (automatic && UpdateSetting("CheckDays")==0)) return;
+            if(closed || beta!=(UpdateSetting("Beta")==1) || (automatic && UpdateSetting("CheckDays")==0)) {
+                releaseStatus=null;
+                return;
+            }
             releaseStatus=target==null?result:"Winquora "+target;
             SetUpdateSetting(beta?"LastBeta":"LastStable",DateTime.UtcNow.Ticks);
             if(target!=null || !automatic) {
                 ReportDialog(T("Обновления Winquora","Winquora updates"),result);
                 if(target!=null && HasUpdater && !closed) StartUpdater(target);
             }
-        } catch(Exception e) { releaseStatus=e.GetBaseException().Message; }
+        } catch(Exception e) {
+            releaseStatus=e.GetBaseException().Message;
+            if(!closed && !automatic) MessageBox.Show(this,releaseStatus,Title,MessageBoxButton.OK,MessageBoxImage.Warning);
+        }
         finally { checkingRelease=false; if(!closed && current=="settings") Render(); }
     }
     private void StartUpdater(string target) {

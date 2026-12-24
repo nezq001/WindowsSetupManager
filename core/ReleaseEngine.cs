@@ -63,7 +63,8 @@ namespace Wsm
         public static string Check(bool en)
         {
             string version;
-            return Check(en,false,out version);
+            try { return Check(en,false,out version); }
+            catch(IOException error) { return error.Message; }
         }
         internal static string Check(bool en,bool beta,out string version)
         {
@@ -105,13 +106,14 @@ namespace Wsm
                 }
             } catch(WebException e){
                 using(var r=e.Response as HttpWebResponse) {
-                    if(r!=null && r.StatusCode==HttpStatusCode.NotFound) return en?"No public stable release is available.":"Публичный стабильный выпуск недоступен.";
+                    if(r!=null && r.StatusCode==HttpStatusCode.NotFound)
+                        throw new IOException(en?"No public release is available.":"Публичный выпуск недоступен.");
                     if(r!=null && (r.StatusCode==HttpStatusCode.Forbidden || (int)r.StatusCode==429))
-                        return en?"GitHub declined the request. Try again later.":"GitHub отклонил запрос. Повторите проверку позже.";
+                        throw new IOException(en?"GitHub declined the request. Try again later.":"GitHub отклонил запрос. Повторите проверку позже.");
                 }
                 if(e.Status==WebExceptionStatus.NameResolutionFailure || e.Status==WebExceptionStatus.ConnectFailure ||
                    e.Status==WebExceptionStatus.Timeout || e.Status==WebExceptionStatus.ProxyNameResolutionFailure)
-                    return en?"Could not reach GitHub. Check the connection and retry.":"Не удалось связаться с GitHub. Проверьте подключение и повторите попытку.";
+                    throw new IOException(en?"Could not reach GitHub. Check the connection and retry.":"Не удалось связаться с GitHub. Проверьте подключение и повторите попытку.");
                 throw;
             }
         }

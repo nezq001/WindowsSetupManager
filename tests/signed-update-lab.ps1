@@ -86,6 +86,11 @@ foreach ($name in @('release-manifest.p7m','WindowsSetupManager-Setup-x64.exe'))
     [IO.File]::WriteAllBytes($path,$original)
     Assert-LabVersion '1.1.0'
 }
+$busy=[IO.File]::OpenRead("$install\WindowsSetupManager.exe")
+try {
+    Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch)) } 'Close all Winquora'
+    if(Test-Path "$install\Updates\transaction.txt"){throw 'Locked files left a pending update'}
+} finally {$busy.Dispose()}
 # Simulate an unexpected helper at the target path. Inno must leave that
 # versioned file alone, so the post-install check triggers automatic recovery.
 $futureHelper="$install\Wsm.Update-1.1.1.exe"
@@ -95,6 +100,11 @@ Assert-LabVersion '1.1.0'
 Remove-Item -LiteralPath $futureHelper
 $apply.Invoke($null,[object[]]@('1.1.0','1.1.1',$fetch))
 Assert-LabVersion '1.1.1'
+$busy=[IO.File]::OpenRead("$install\Wsm.DriverHost.exe")
+try {
+    Assert-LabReject { $restore.Invoke($null,@()) } 'Close all Winquora'
+    if((Get-Content "$install\Updates\transaction.txt")[0] -ne 'complete'){throw 'Rollback state lost'}
+} finally {$busy.Dispose()}
 Assert-LabReject { $apply.Invoke($null,[object[]]@('1.1.1','1.1.0',$fetch)) } 'Expected a newer version'
 $backup="$install\Updates\1.1.0\WindowsSetupManager-Setup-x64.exe"
 [IO.File]::AppendAllText($backup,'changed')

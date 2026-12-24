@@ -174,6 +174,20 @@ namespace Wsm
             Installed(version);
         }
 
+        // Do not replace the recovery record if Setup cannot replace a running executable.
+        private static void CheckWritable()
+        {
+            foreach(string file in new[]{App,Path.Combine(Root,"Wsm.DriverHost.exe")}) {
+                if(!File.Exists(file)) continue;
+                Regular(file);
+                try {
+                    using(File.Open(file,FileMode.Open,FileAccess.Write,FileShare.None)) {}
+                } catch(IOException) {
+                    throw new IOException("Close all Winquora windows and driver operations before retrying.");
+                }
+            }
+        }
+
         internal static void Apply(string before,string after,Func<string,string,long,byte[]> fetch)
         {
             if(ReleaseEngine.CompareVersions(after,before)<=0) throw new InvalidDataException("Expected a newer version.");
@@ -181,6 +195,7 @@ namespace Wsm
             Prepare(before,fetch);
             Prepare(after,fetch);
             Installed(before);
+            CheckWritable();
             Record("pending",before,after);
             try {
                 Install(after);
@@ -204,6 +219,7 @@ namespace Wsm
                 throw new InvalidDataException("No valid rollback transaction.");
             if(record[0]=="complete") Installed(record[2]);
             Verify(Path.Combine(Cache,record[1]),record[1]);
+            CheckWritable();
             Record("pending",record[1],record[2]);
             Install(record[1]);
             File.Delete(State);
