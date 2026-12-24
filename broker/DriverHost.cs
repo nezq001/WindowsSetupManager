@@ -18,12 +18,24 @@ namespace Wsm
                 MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                 throw new OperationCanceledException();
         }
+        // SetupAPI can finish before WMI refreshes its copy of the binding. Only repeat
+        // the observation. The driver operation itself must run exactly once.
+        internal static int VerifyChange(Guid id,bool rollback,Func<Guid,DriverJournalRecord> read,Action<int> wait) {
+            string expected=rollback?"RolledBack":"Installed";
+            string accepted=rollback?"RollbackAccepted":"InstallAccepted";
+            for(int attempt=0; ; attempt++) {
+                var row=read(id);
+                if(row.Id!=id || row.Phase!=accepted) return 1;
+                if(row.NeedReboot) return 3010;
+                if(row.Status==expected || row.Status==expected+"AfterRestart") return 0;
+                if(attempt>=5 || (row.Status!="Unavailable" && row.Status!="HealthUnknown" &&
+                    row.Status!="Missing" && row.Status!=(rollback?"RollbackNotApplied":"InstallNotApplied"))) return 1;
+                wait(1000);
+            }
+        }
         private static int InstallOne(DriverCandidate c,Guid backupId) {
             Guid id=DriverJournal.Install(c,()=>DriverNative.Install(c),backupId);
-            var result=DriverJournal.Get(id);
-            if(result.NeedReboot) return 3010;
-            if(result.Status!="Installed" && result.Status!="InstalledAfterRestart") return 1;
-            return 0;
+            return VerifyChange(id,false,DriverJournal.Get,System.Threading.Thread.Sleep);
         }
         private static void ValidateInstall(DriverCandidate candidate) {
             DriverNative.Validate(candidate,false);
@@ -141,9 +153,7 @@ namespace Wsm
                     Confirm(T("Восстановить исходный драйвер?","Restore the original driver?")+"\n\n"+r.Instance+"\n"+r.TargetInf+" → "+r.BeforeInf+"\n\n"+DriverTicket.Risk(r.Selection.ClassGuid,En));
                     DriverJournal.Rollback(id,c=>DriverNative.Rollback(c),PrepareRollback);
                 }
-                var restored=DriverJournal.Get(id);
-                if(restored.NeedReboot)return 3010;
-                return restored.Status=="RolledBack"||restored.Status=="RolledBackAfterRestart"?0:1;
+                return VerifyChange(id,true,DriverJournal.Get,System.Threading.Thread.Sleep);
             } } catch(OperationCanceledException){return 1223;}
             catch(Exception e){
                 MessageBox.Show(e.GetBaseException().Message,"Winquora (Preview) • Driver Center",MessageBoxButtons.OK,MessageBoxIcon.Error);

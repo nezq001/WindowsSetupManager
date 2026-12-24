@@ -10,6 +10,10 @@ on:
         description: Collect an early screen and logs if the guest has not started reporting
         type: boolean
         default: false
+      test_source:
+        description: Build the selected revision and test its exact packages
+        type: boolean
+        default: false
   push:
     paths:
       - '.github/workflows/driver-vm-host.yml'
@@ -40,16 +44,37 @@ jobs:
               raise SystemExit(f"Nested KVM unavailable: {error}")
           PY
           docker version --format '{{.Server.Version}}'
+  candidate:
+    if: inputs.run_acceptance && inputs.test_source
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./build.ps1 -Test -Package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-candidate
+          path: dist/
+          if-no-files-found: error
   windows11-x64:
-    if: inputs.run_acceptance
+    needs: candidate
+    if: ${{ !cancelled() && inputs.run_acceptance && (!inputs.test_source || needs.candidate.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.test_source
+        with:
+          name: lab-candidate
+          path: ${{ runner.temp }}/candidate
       - name: Prepare Windows 11 media and signed driver packages
         shell: bash
+        env:
+          WINQUORA_TEST_SOURCE: ${{ inputs.test_source }}
         run: bash tests/driver-vm/run.sh prepare
       - name: Boot Windows 11 x64 and verify the isolated driver batch
         shell: bash

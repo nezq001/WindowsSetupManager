@@ -21,11 +21,17 @@ prepare() {
   fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & local old_pid=$!
   fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & local new_pid=$!
   local release='https://github.com/nezq001/WindowsSetupManager/releases/download/v1.0.0-rc.1'
-  fetch "$release/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe" & local setup_pid=$!
-  fetch "$release/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip" & local portable_pid=$!
+  if [[ "$WINQUORA_TEST_SOURCE" == true ]]; then
+    cp "$RUNNER_TEMP/candidate"/WindowsSetupManager-{Setup-x64.exe,Portable-x64.zip} "$work/"
+    head -n 3 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
+    tr -d '\r' < "$RUNNER_TEMP/candidate/SHA256SUMS.txt" >> "$out/media-sha256.txt"
+  else
+    fetch "$release/WindowsSetupManager-Setup-x64.exe" "$work/WindowsSetupManager-Setup-x64.exe"
+    fetch "$release/WindowsSetupManager-Portable-x64.zip" "$work/WindowsSetupManager-Portable-x64.zip"
+    cp tests/driver-vm/media-sha256.txt "$out/"
+  fi
   local pid
-  for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid" "$portable_pid"; do wait "$pid"; done
-  cp tests/driver-vm/media-sha256.txt "$out/"
+  for pid in "$iso_pid" "$old_pid" "$new_pid"; do wait "$pid"; done
   (cd "$work" && sha256sum -c "$out/media-sha256.txt")
   mv "$work/WindowsSetupManager-Setup-x64.exe" "$work/media/Winquora-Setup.exe"
   mv "$work/WindowsSetupManager-Portable-x64.zip" "$work/media/portable.zip"

@@ -59,8 +59,30 @@ internal static class DriverBrokerTests
         }
     }
 
+    private static void VerifyDelayedObservation()
+    {
+        var row=new DriverJournalRecord {Id=Guid.NewGuid(),Phase="InstallAccepted",Status="Unavailable"};
+        int waits=0;
+        if(DriverHost.VerifyChange(row.Id,false,id=>row,ms=>{ waits++; row.Status="Installed"; })!=0 || waits!=1)
+            throw new Exception("Delayed installation observation failed.");
+        row.Phase="RollbackAccepted";
+        row.Status="RollbackNotApplied";
+        waits=0;
+        if(DriverHost.VerifyChange(row.Id,true,id=>row,ms=>waits++)!=1 || waits!=5)
+            throw new Exception("Unverified rollback did not stop within the retry limit.");
+        Action<int> unexpected=ms=>{throw new Exception("Unexpected verification retry.");};
+        row.Status="Drift";
+        if(DriverHost.VerifyChange(row.Id,true,id=>row,unexpected)!=1)
+            throw new Exception("Conflicting binding accepted.");
+        row.NeedReboot=true;
+        if(DriverHost.VerifyChange(row.Id,true,id=>row,unexpected)!=3010)
+            throw new Exception("Lost restart request.");
+        Console.WriteLine("PASS bounded driver observation, conflict and reboot handling.");
+    }
+
     public static void Main(string[] args)
     {
+        VerifyDelayedObservation();
         VendorStageTests.Run();
         DriverBackupTests.Run();
         string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"WSM-cab-test-"+Guid.NewGuid().ToString("N"))).FullName;
