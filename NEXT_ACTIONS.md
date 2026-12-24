@@ -1,8 +1,7 @@
 # Next actions
 
-1. Alpha.26 is verified and published. Its x64 and ARM64 native maintenance, 20-iteration stress, Server matrix and published upgrade evidence are in TEST_RESULTS.md.
-2. Alpha.27 signature acceptance passed x64 and ARM64. Both official prerelease assets were downloaded and verified against the manifest.
-3. Alpha.28 is verified and published. Source-volume and restore-parent hardening passed x64, Windows 11 ARM64, Server 2022/2025, the eight-job upgrade matrix and 20 repeated suites.
-4. Alpha.29 is published. Both official artifacts were verified after download, and repeated suites and Server compatibility passed.
-5. Alpha.30 is published and both official hashes are verified. Full native acceptance, nine published journal upgrade tests, 20 repeated suites and installation/uninstallation of the exact published packages on Windows 11 ARM64 passed. Verify the separate in-place package upgrade from alpha.29 to alpha.30 and record the result.
-6. Publisher signing and physical driver binding across a Windows 11 x64 reboot require suitable isolated resources.
+The latest verified artifact set is [v0.1.0-alpha.30](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30), source `35649d2c964924890b57cace6929285c765ca8dc`. Both downloaded binary SHA-256 values matched. Windows Server x64 and Windows 11 ARM64 native maintenance, Windows 11 installation and in-place package upgrade, nine published journal-upgrade jobs and 20 repeated regression suites passed. Links and exact checksums are in [TEST_RESULTS.md](TEST_RESULTS.md).
+
+1. Use the published-package workflow with verified hashes for future Windows 11 installation and upgrade acceptance.
+2. Physical driver binding, reboot and rollback still require a suitable isolated Windows 11 Home or Pro x64 system with compatible devices.
+3. Publisher signing requires an authorized signing identity. Winquora remains the preliminary brand pending a final naming decision.

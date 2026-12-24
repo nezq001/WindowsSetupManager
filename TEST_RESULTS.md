@@ -1,5 +1,9 @@
 # Test results
 
+## Latest verified maintenance preview
+
+[Winquora v0.1.0-alpha.30](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) passed the [full Windows release gate](https://github.com/nezq001/WindowsSetupManager/actions/runs/51500015802). Both downloaded SHA-256 values match the release manifest and GitHub's recorded asset digests. Native service and cleanup operations ran on disposable Windows only. The latest release also passed [official package installation](https://github.com/nezq001/WindowsSetupManager/actions/runs/51501840299) and the [alpha.29 to alpha.30 in-place upgrade](https://github.com/nezq001/WindowsSetupManager/actions/runs/51502242991) on Windows 11 ARM64 under x64 emulation. The [cleanup preview screenshot](docs/screenshots/storage-cleanup-preview-light.png) uses synthetic files.
+
 ## 0.1.0-alpha.10 — local verification
 
 | Test | Result |
@@ -375,7 +379,7 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
   - Setup `4f7457b65f7072ff70e88883139f6c7592907bb56e44e0bea86f1e659018ab64`.
   - Portable `8dbf26e4afbfebe66d42596b4b2545d3f6761de224955d7ba6a200b94b372192`.
 
-### Alpha.30 local candidate
+### Alpha.30 verification and release
 
 - New archive creation uses the pinned protected backup directory and a single relative filename on both the default and separate destination. The archive's empty identity, canonical path and explicit user-only protection are checked before payload write. The regression exercises an actual late junction, an existing destination and a fault that leaves a zero-byte owned archive after an injected close. The public fixture checks the explicit protected ACL under actual isolated standard-user credentials.
 - Versioned setup/portable packaging and 1,310 explicit local checks passed with five privilege-dependent skips. All 17 bilingual UI pages passed. The updated public archive fixture and the hash-pinned alpha.28/candidate upgrade pair compiled locally without execution. CI also renders a new cleanup-preview screenshot from synthetic file selections.
@@ -385,4 +389,5 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - The [alpha.30 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) published automatically after every required gate passed. Both binary artifacts were downloaded from GitHub Releases and independently verified against the manifest.
   - Setup `a671db4730ba20fb84dd0e463f97237ad9c15b2a3338bd987daf68f9257bbeee`.
   - Portable `c98d8646d79c2105cf9bc90339b8ec280ce8e47e88865a62f39fc3e25c1fb1f3`.
-- [Published-package acceptance 51501840299](https://github.com/nezq001/WindowsSetupManager/actions/runs/51501840299) downloaded both published assets with the verified hashes directly onto Windows 11 build 26200 ARM64. Verified actual installation, matching installer/portable app and extractor files, desktop launch under x64 emulation, installer uninstallation, portable launch and rejection of invalid broker tickets. A separate run will verify an in-place alpha.29 to alpha.30 upgrade with data preservation.
+- [Published-package acceptance 51501840299](https://github.com/nezq001/WindowsSetupManager/actions/runs/51501840299) downloaded both published assets with the verified hashes directly onto Windows 11 build 26200 ARM64. Verified actual installation, matching installer/portable app and extractor files, desktop launch under x64 emulation, installer uninstallation, portable launch and rejection of invalid broker tickets.
+- [Published in-place upgrade 51502242991](https://github.com/nezq001/WindowsSetupManager/actions/runs/51502242991) verified the earlier and current official installer checksums, installed alpha.29, upgraded to alpha.30, launched the installed UI and portable app, and uninstalled. The disposable local data fixture retained its exact SHA-256 after in-place upgrade and uninstall. No actual driver-update request was issued.
