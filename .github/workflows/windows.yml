@@ -46,6 +46,9 @@ jobs:
       - name: Read-only preflight for available devices
         shell: powershell
         run: ./tests/driver-lab-preflight.ps1
+      - name: Check driver lab evidence rules and read back a live driver without binding
+        shell: powershell
+        run: ./tests/driver-lab-evidence-tests.ps1 -HostedObservation
       - name: Verify manifest rejection cases
         run: ./tests/manifest.ps1
       - name: Test installer on disposable Windows
