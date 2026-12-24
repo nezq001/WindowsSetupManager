@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+test "$(uname -m)" = x86_64
+test -c /dev/kvm
+test "$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 40000000
+
+work="$(mktemp -d "$RUNNER_TEMP/winquora-driver-vm.XXXXXXXX")"
+out="$RUNNER_TEMP/winquora-driver-vm-evidence"
+mkdir -p "$out" "$work/media/old" "$work/media/new" "$work/tpm"
+
+sudo -n apt-get update -qq
+sudo -n apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm genisoimage p7zip-full python3-pil
+
+windows_iso='https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso'
+virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
+fetch() { curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 -o "$2" "$1"; }
+fetch "$windows_iso" "$work/windows.iso" & iso_pid=$!
+fetch "$virtio/virtio-win-0.1.285-1/virtio-win-0.1.285.iso" "$work/old.iso" & old_pid=$!
+fetch "$virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso" "$work/new.iso" & new_pid=$!
+fetch 'https://github.com/nezq001/WindowsSetupManager/releases/download/v0.1.0-alpha.30/WindowsSetupManager-Setup-x64.exe' "$work/media/Winquora-Setup.exe" & setup_pid=$!
+for pid in "$iso_pid" "$old_pid" "$new_pid" "$setup_pid"; do wait "$pid"; done
+test "$(stat -c %s "$work/windows.iso")" = 5112850432
+test "$(stat -c %s "$work/old.iso")" = 789645312
+test "$(stat -c %s "$work/new.iso")" = 877373440
+(cd "$work/media" && echo 'a671db4730ba20fb84dd0e463f97237ad9c15b2a3338bd987daf68f9257bbeee  Winquora-Setup.exe' | sha256sum -c -)
+sha256sum "$work/windows.iso" "$work/old.iso" "$work/new.iso" | sed "s|$work/||" | tee "$out/media-sha256.txt"
+for bundle in old new; do
+  7z e -y -bd "$work/$bundle.iso" 'NetKVM/w11/amd64/*' "-o$work/media/$bundle"
+  test -s "$work/media/$bundle/netkvm.inf"
+  test -s "$work/media/$bundle/netkvm.cat"
+  rm "$work/$bundle.iso"
+done
+cp tests/driver-vm/{Autounattend.xml,guest.ps1,winquora-lab-bootstrap.cmd} tests/driver-lab-evidence.ps1 "$work/media/"
+genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINQUORA_LAB -o "$work/lab.iso" "$work/media"
+qemu-img create -q -f qcow2 "$work/windows.qcow2" 70G
+cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$work/vars.fd"
+swtpm socket --tpm2 --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" --daemon
+sudo -n qemu-system-x86_64 \
+  -enable-kvm -machine q35,smm=on -cpu host -smp 4 -m 8192 \
+  -global driver=cfi.pflash01,property=secure,value=on \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd \
+  -drive "if=pflash,format=raw,file=$work/vars.fd" \
+  -chardev "socket,id=chrtpm,path=$work/tpm.sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
+  -smbios 'type=1,manufacturer=Winquora Lab,product=Disposable driver VM' \
+  -uuid "$(cat /proc/sys/kernel/random/uuid)" \
+  -drive "if=ide,format=qcow2,file=$work/windows.qcow2" \
+  -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/windows.iso" \
+  -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/lab.iso" \
+  -boot order=c,once=d -display none \
+  -netdev user,id=lab0,restrict=on -device virtio-net-pci,netdev=lab0,disable-legacy=on,mac=52:54:00:7a:01:01 \
+  -netdev user,id=lab1,restrict=on -device virtio-net-pci,netdev=lab1,disable-legacy=on,mac=52:54:00:7a:01:02 \
+  -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$out/guest.log" \
+  >"$out/qemu.log" 2>&1 &
+qemu_pid=$!
+
+snapshot() {
+  sudo -n python3 - "$work/qmp.sock" "$work/screen.ppm" "$out/last-screen.png" <<'PY' || true
+import json
+import socket
+import sys
+from PIL import Image
+
+endpoint, ppm, png = sys.argv[1:]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.settimeout(5)
+    client.connect(endpoint)
+    channel = client.makefile("rwb")
+    channel.readline()
+    for command in ({'execute': 'qmp_capabilities'}, {'execute': 'screendump', 'arguments': {'filename': ppm}}):
+        channel.write(json.dumps(command).encode() + b"\n")
+        channel.flush()
+        while True:
+            line = channel.readline()
+            if not line:
+                raise OSError("QMP connection closed")
+            response = json.loads(line)
+            if "error" in response:
+                raise OSError(str(response["error"]))
+            if "return" in response:
+                break
+Image.open(ppm).save(png)
+PY
+}
+finish() {
+  if kill -0 "$qemu_pid" 2>/dev/null; then
+    snapshot
+    sudo -n python3 - "$work/qmp.sock" <<'PY' || true
+import socket
+import sys
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.settimeout(3)
+    client.connect(sys.argv[1])
+    client.sendall(b'{"execute":"qmp_capabilities"}\n{"execute":"quit"}\n')
+PY
+  fi
+  tail -n 50 "$out/qemu.log" || true
+}
+trap finish EXIT
+
+# The Microsoft boot image can ask for a key once, before Windows Setup starts.
+sudo -n python3 - "$work/qmp.sock" <<'PY'
+import json
+import socket
+import sys
+import time
+
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.settimeout(5)
+    for attempt in range(20):
+        try:
+            client.connect(sys.argv[1])
+            break
+        except OSError:
+            if attempt == 19:
+                raise
+            time.sleep(1)
+    channel = client.makefile("rwb")
+    channel.readline()
+    for command in [{"execute": "qmp_capabilities"}] + [
+        {"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": "spc"}]}}
+    ] * 25:
+        channel.write(json.dumps(command).encode() + b"\n")
+        channel.flush()
+        while True:
+            response = json.loads(channel.readline())
+            if "error" in response:
+                raise OSError(str(response["error"]))
+            if "return" in response:
+                break
+        time.sleep(1)
+PY
+
+for ((attempt=0; attempt<225; attempt++)); do
+  if [[ -f "$out/guest.log" ]]; then
+    grep -a -qF 'WINQUORA-LAB FAIL' "$out/guest.log" && { cat "$out/guest.log"; exit 1; }
+    if grep -a -qF 'WINQUORA-LAB PASS BATCH-REBOOT-ROLLBACK' "$out/guest.log"; then
+      cat "$out/guest.log"
+      exit 0
+    fi
+  fi
+  if ! kill -0 "$qemu_pid" 2>/dev/null; then
+    cat "$out/guest.log" 2>/dev/null || true
+    echo "The guest stopped before completing driver acceptance." >&2
+    exit 1
+  fi
+  if ((attempt % 6 == 0)); then
+    echo "Guest elapsed: $((attempt * 10))s"
+    [[ ! -f "$out/guest.log" ]] || tail -n 10 "$out/guest.log"
+  fi
+  sleep 10
+done
+echo 'Timed out before the guest completed driver acceptance.' >&2
+exit 1
