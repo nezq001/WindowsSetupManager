@@ -274,11 +274,19 @@ namespace Wsm
         }
         private static string StartupSecurity(FileStream stream)
         {
-            string descriptor = SourceSecurity(stream);
+            var security = stream.GetAccessControl();
             using (var identity = WindowsIdentity.GetCurrent())
             {
+                var owner = security.GetOwner(typeof(SecurityIdentifier));
+                bool defaultOwner = identity.Owner != null && identity.Owner.Equals(owner);
+                int explicitCount = security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count;
+                if (!defaultOwner || security.AreAccessRulesProtected || explicitCount != 0)
+                    throw new UnsupportedCleanupFileException("Startup shortcut ownership or explicit permissions are unsupported. " +
+                        "Default owner matches: " + defaultOwner + "; current user owns file: " + identity.User.Equals(owner) +
+                        "; protected DACL: " + security.AreAccessRulesProtected + "; explicit rules: " + explicitCount +
+                        "; inherited rules: " + security.GetAccessRules(false, true, typeof(SecurityIdentifier)).Count + ".");
                 var allowed = new[] { identity.User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) };
-                var raw = new RawSecurityDescriptor(stream.GetAccessControl().GetSecurityDescriptorBinaryForm(), 0);
+                var raw = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
                 if (raw.DiscretionaryAcl == null || raw.DiscretionaryAcl.Count == 0) throw new UnsupportedCleanupFileException("Startup shortcut has no supported access list.");
                 foreach (GenericAce entry in raw.DiscretionaryAcl)
                 {
@@ -287,17 +295,26 @@ namespace Wsm
                         throw new UnsupportedCleanupFileException("Startup shortcut permissions include unsupported access.");
                 }
             }
-            return descriptor;
+            return security.GetSecurityDescriptorSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
         }
-        private static CleanupFileIdentity StartupIdentity(SafeFileHandle handle, FileStream stream, string path, CancellationToken cancel, out string hash)
+        private static CleanupFileIdentity StartupIdentity(SafeFileHandle handle, FileStream stream, string path, CancellationToken cancel, out string hash,
+            string stage = null)
         {
-            var identity = Inspect(handle, path);
-            if (identity.Size <= 0 || identity.Size > StartupFileLimit) throw new UnsupportedCleanupFileException("Startup shortcut size is outside the supported bounds.");
-            identity.SecurityDescriptor = StartupSecurity(stream);
-            stream.Position = 0;
-            hash = HashStream(stream, identity.Size, cancel);
-            if (!identity.Matches(Inspect(handle, path)) || identity.SecurityDescriptor != StartupSecurity(stream)) throw new IOException("Startup shortcut changed during review.");
-            return identity;
+            try
+            {
+                var identity = Inspect(handle, path);
+                if (identity.Size <= 0 || identity.Size > StartupFileLimit) throw new UnsupportedCleanupFileException("Startup shortcut size is outside the supported bounds.");
+                identity.SecurityDescriptor = StartupSecurity(stream);
+                stream.Position = 0;
+                hash = HashStream(stream, identity.Size, cancel);
+                if (!identity.Matches(Inspect(handle, path)) || identity.SecurityDescriptor != StartupSecurity(stream)) throw new IOException("Startup shortcut changed during review.");
+                return identity;
+            }
+            catch (UnsupportedCleanupFileException error)
+            {
+                if (stage == null) throw;
+                throw new UnsupportedCleanupFileException(stage + ": " + error.Message);
+            }
         }
         private static CleanupFileIdentity ReadStartupFile(string path, CancellationToken cancel, out string hash)
         {
@@ -578,7 +595,7 @@ namespace Wsm
                     using (var file = new FileStream(handle, FileAccess.ReadWrite))
                     {
                         string hash;
-                        var identity = StartupIdentity(handle, file, from, cancel, out hash);
+                        var identity = StartupIdentity(handle, file, from, cancel, out hash, "Initial exclusive shortcut review");
                         if (!StartupMatches(current.Identity, current.Hash, identity, hash) || (!finalize && PathPresent(to))) throw new IOException("Startup shortcut changed or target already exists.");
                         file.Flush(true);
                         var record = new StartupRecord { Version = 1, Id = id, Sid = CurrentSid(), Root = scope.Root, RootEvidence = scope.Evidence,
@@ -593,7 +610,7 @@ namespace Wsm
                             using (var intentFile = restore ? OpenStartupIntent(intent, record, journalHash, cancel) : null)
                             using (var targetDirectory = finalize ? null : scope.OpenRenameTarget(restore))
                             {
-                                if ((!finalize && PathPresent(to)) || (finalize && PathPresent(held)) || !StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash), hash))
+                                if ((!finalize && PathPresent(to)) || (finalize && PathPresent(held)) || !StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash, "Shortcut review before known-folder recheck"), hash))
                                     throw new IOException("Startup shortcut changed before the native rename.");
                                 if (currentKnownFolder != null && currentKnownFolder() != scope.Root) throw new IOException("The current user's Startup folder changed.");
                                 // A callback or an unrelated same-user process can change a directory's reparse metadata in place.
@@ -604,7 +621,7 @@ namespace Wsm
                                     scope.Verify();
                                     scope.VerifyBackup();
                                     if (targetDirectory != null) scope.VerifyRenameTarget(targetDirectory, restore);
-                                    if (!StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash), hash))
+                                    if (!StartupMatches(record.Identity, record.Hash, StartupIdentity(handle, file, from, cancel, out hash, "Final shortcut review before native move"), hash))
                                         throw new IOException("Startup shortcut changed before the native rename.");
                                     ExplicitPrivateFileSecurity(journalFile);
                                     if (intentFile != null) ExplicitPrivateFileSecurity(intentFile);
@@ -612,7 +629,7 @@ namespace Wsm
                                     if (!finalize) RenameStartupRelative(handle, targetDirectory, Path.GetFileName(to));
                                 }
                                 file.Flush(true);
-                                var moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash);
+                                var moved = StartupIdentity(handle, file, to, CancellationToken.None, out hash, "Shortcut review after native move");
                                 if (!StartupMatches(record.Identity, record.Hash, moved, hash)) throw new IOException("The quarantined shortcut requires recovery review.");
                                 if (restore)
                                     using (var marker = WritePrivateRecord(Path.Combine(scope.Backup, id + ".restored"), new StartupIntent { Version = 1, Id = id, JournalHash = journalHash, Kind = "Restored" }, true)) { }

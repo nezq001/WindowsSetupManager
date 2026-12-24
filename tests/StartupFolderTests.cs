@@ -144,6 +144,11 @@ internal static class StartupFolderTests
         string startup = Path.Combine(scope, "Startup"), app = Path.Combine(scope, "WindowsSetupManager"),
             backup = Path.Combine(app, "StartupFolderBackups");
         Directory.CreateDirectory(startup);
+        var startupAcl = Directory.GetAccessControl(startup);
+        foreach (var principal in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+            startupAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(principal, null), FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        Directory.SetAccessControl(startup, startupAcl);
         string link = Path.Combine(startup, "example.lnk"), url = Path.Combine(startup, "example.url"), script = Path.Combine(startup, "example.cmd");
         string hard = Path.Combine(startup, "hard.lnk"), alternate = Path.Combine(startup, "stream.url"), empty = Path.Combine(startup, "empty.lnk"),
             symlink = Path.Combine(startup, "symbolic.lnk"), nested = Path.Combine(startup, "nested"), nestedLink = Path.Combine(nested, "nested.lnk"),
