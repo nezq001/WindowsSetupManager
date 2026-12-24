@@ -1,6 +1,6 @@
-# Windows Setup Manager • архитектура
+# Архитектура Winluma
 
-Целевая платформа — Windows 11 x64. Интерфейс WPF, системный слой C# 5 и .NET Framework 4.8 используют компоненты Windows. На этой машине есть компилятор Framework и WPF, но нет Rust SDK, современного .NET SDK и инструментария Slint. Выбор WPF позволяет собрать и запустить приложение на Windows, использовать UI Automation, системное масштабирование и управляемые WMI/COM API без поставки второго runtime. Производительность сравнения с Rust не измерялась.
+Приложение для Windows 11 x64 использует WPF, C# 5, .NET Framework 4.8 и системные WMI/COM API. Установщик собирается в Inno Setup. [Настройка сборки](../CONTRIBUTING.md).
 
 ## Границы доверия
 
@@ -21,7 +21,7 @@ UnifiedDriverScan параллельно получает PnP-инвентари
 
 ## Пакетное обновление и восстановление alpha.7
 
-Брокер принимает список отпечатков выбранных совместимых узлов. Общая межпроцессная блокировка охватывает проверку, резервирование, подготовку пакетов WSM, привязку и откат. После подтверждения брокер читает точное исходное расположение пакета через SetupGetInfDriverStoreLocation, копирует дерево в защищённый каталог ProgramData и проверяет список файлов, размеры и SHA-256. Запись завершения публикуется только после проверки всех копий. В журнале каждая транзакция содержит GUID копии. Если исходный пакет отсутствует, брокер может восстановить его через SetupCopyOEMInf с повторным поиском подписанного совместимого узла. Возвращённое Windows имя INF сохраняется отдельным полем до DiInstallDevice. Старые записи без ссылки на резервную копию продолжают использовать исходный узел Driver Store.
+Брокер принимает список отпечатков выбранных совместимых узлов. Общая межпроцессная блокировка охватывает проверку, резервирование, подготовку пакетов Winluma, привязку и откат. После подтверждения брокер читает точное исходное расположение пакета через SetupGetInfDriverStoreLocation, копирует дерево в защищённый каталог ProgramData и проверяет список файлов, размеры и SHA-256. Запись завершения публикуется только после проверки всех копий. В журнале каждая транзакция содержит GUID копии. Если исходный пакет отсутствует, брокер может восстановить его через SetupCopyOEMInf с повторным поиском подписанного совместимого узла. Возвращённое Windows имя INF сохраняется отдельным полем до DiInstallDevice. Старые записи без ссылки на резервную копию продолжают использовать исходный узел Driver Store.
 
 ## Единая очередь загрузки и обновления alpha.8
 
@@ -33,7 +33,7 @@ UnifiedDriverScan параллельно получает PnP-инвентари
 
 ## Services and storage alpha.11
 
-The native service manager opens the SCM for inventory and uses exact optional-service identities for configuration writes. Service startup type is the sole changed field; the original configuration and expected target are durably recorded in HKLM before the write. A machine-wide mutex serializes Winquora's service transactions. Restoration validates the original or expected changed state, and preserves conflict records when an independent administrator changes the configuration. The ordinary UI is read-only; an administrator may launch the installed app explicitly to make these changes.
+The native service manager opens the SCM for inventory and uses exact optional-service identities for configuration writes. Service startup type is the sole changed field; the original configuration and expected target are durably recorded in HKLM before the write. A machine-wide mutex serializes Winluma's service transactions. Restoration validates the original or expected changed state, and preserves conflict records when an independent administrator changes the configuration. The ordinary UI is read-only; an administrator may launch the installed app explicitly to make these changes.
 
 Storage cleanup is a standard-user operation. Preview reads a bounded set of current-user files under two fixed local roots and records hash, file identity and supported metadata. Native handles protect the file and directory path during compression, SHA-256 verification, journal flush and deletion. A private backup directory and per-user mutex protect the operation. Restore verifies the recorded identity, refuses existing destinations with different content or metadata, recreates the original only after verification, and records finalization. The separate large-file analyzer reads metadata from an explicitly selected local folder and has no file removal entry point.
 

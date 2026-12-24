@@ -1,4 +1,6 @@
-# Development progress
+# Development archive
+
+These notes describe earlier builds under their original names. See [current priorities](NEXT_ACTIONS.md) and the [roadmap](ROADMAP.md).
 
 ## 0.1.0-alpha.10 — development preview
 
@@ -7,7 +9,7 @@
 - Added real local assessment with device problems, security, startup, storage and offline update cache results plus review actions.
 - Added tweak filtering and persisted favorites, current-user Run startup backup and restoration, and 17 optional AppX entries with identity and removal checks.
 - Preserved alpha.9 reversible 20-setting profiles and existing Driver Center unified queue, signed package validation, prerequisites, backup and rollback.
-- Local packaging, isolated tests, UI and read-only engine smoke passed. Refer to [TEST_RESULTS.md](TEST_RESULTS.md) and [NEXT_ACTIONS.md](NEXT_ACTIONS.md) for release evidence and continuation.
+- Local packaging, isolated tests, UI and read-only engine smoke passed. Refer to [TEST_RESULTS.md](../testing/TEST_RESULTS.md) and [NEXT_ACTIONS.md](NEXT_ACTIONS.md) for release evidence and continuation.
 
 The repository is the authoritative continuation point. No background development is assumed after the active session.
 
@@ -15,7 +17,7 @@ Release `v0.1.0-alpha.10` published as a prerelease. The hosted build and publis
 
 ## 0.1.0-alpha.11 — in development
 
-Owner requested autonomous development through 07:00 MSK (04:00 UTC on 24 December 2026), focused on reversible Windows service management and disk cleanup. All actual host data, settings and device bindings remain untouched during engineering; tests use uniquely named isolated fixtures or disposable GitHub-hosted Windows.
+Work focused on reversible service operations and storage cleanup.
 
 - Upgraded and pinned official Node 24 GitHub Actions, disabled persisted checkout credentials, added hosted read-only engine/UI smoke. Baseline workflow [51448003686](https://github.com/nezq001/WindowsSetupManager/actions/runs/51448003686) passed.
 - New maintenance modules in progress: conservative service startup configuration and recovery, explicit file selection with compressed verified backups, history, rollback, and cancellable operation UI.
@@ -146,7 +148,7 @@ Alpha.22 passed 20 × 1,031 explicit PASS checks (20,620 total, no skips) and th
 
 ## Alpha.23 published; alpha.24 recovery hardening
 
-The first alpha.23 acceptance runs held publication when Windows re-inherited access rules during native Startup Folder renames. The replacement v2 journal retains exact original and parent security evidence, verifies compatible held ACL and records its observation, and restores and verifies the exact original inherited descriptor before completion. The [alpha.23 release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.23) passed [native x64 and mandatory client restore-point acceptance](https://github.com/nezq001/WindowsSetupManager/actions/runs/51486222660), with cross-process standard-user shortcut disable, conflict refusal, restoration, exact bytes, times and original ACL. Both downloaded packages match SHA-256. The [hosted screenshot](docs/screenshots/startup-folder-light.png) shows synthetic entries. Additional Windows 11 client, stress and Server compatibility runs are underway.
+The first alpha.23 acceptance runs held publication when Windows re-inherited access rules during native Startup Folder renames. The replacement v2 journal retains exact original and parent security evidence, verifies compatible held ACL and records its observation, and restores and verifies the exact original inherited descriptor before completion. The [alpha.23 release](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.23) passed [native x64 and mandatory client restore-point acceptance](https://github.com/nezq001/WindowsSetupManager/actions/runs/51486222660), with cross-process standard-user shortcut disable, conflict refusal, restoration, exact bytes, times and original ACL. Both downloaded packages match SHA-256. The [hosted screenshot](../screenshots/startup-folder-light.png) shows synthetic entries. Additional Windows 11 client, stress and Server compatibility runs are underway.
 
 Alpha.24 integrates scheduled task startup inventory, a read-only native NTFS dirty-flag query, explicit completion of interrupted cleanup restoration, distinction for a subsequently missing restored original, strict legacy-compatible cleanup/service journal reading, and own-process-only runtime service control. The first integrated local regression passed 1,177 explicit checks. The current PC remains untouched outside isolated development fixtures and read-only observations; release acceptance will use guarded disposable Windows runners.
 
@@ -158,7 +160,7 @@ Alpha.25 adds explicitly opt-in old application minidump cleanup with exact prev
 
 ## Alpha.25 published; alpha.26 durable recovery and storage analysis
 
-The [alpha.25 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.25) passed the full [release gate](https://github.com/nezq001/WindowsSetupManager/actions/runs/51490457250) following a launcher-evidence correction for the alternate-credential standard-user lab. The released packages were downloaded and checked. Actual public crash dump cleanup/backup/restore, DISM flags-only and full scan, SFC /verifyonly and mandatory client restore point all passed. The [Windows 11 ARM64 probe](https://github.com/nezq001/WindowsSetupManager/actions/runs/51490456896) passed the actual native maintenance and repair diagnostics. The [integrity card screenshot](docs/screenshots/integrity-light.png) is explicitly synthetic fixture data.
+The [alpha.25 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.25) passed the full [release gate](https://github.com/nezq001/WindowsSetupManager/actions/runs/51490457250) following a launcher-evidence correction for the alternate-credential standard-user lab. The released packages were downloaded and checked. Actual public crash dump cleanup/backup/restore, DISM flags-only and full scan, SFC /verifyonly and mandatory client restore point all passed. The [Windows 11 ARM64 probe](https://github.com/nezq001/WindowsSetupManager/actions/runs/51490456896) passed the actual native maintenance and repair diagnostics. The [integrity card screenshot](../screenshots/integrity-light.png) is explicitly synthetic fixture data.
 
 Alpha.26 strengthens large-file metadata scans with handle-relative native directory enumeration and attribute-only opens, exact volume and path identity, observed file allocation/coverage and multi-linked path counts. Cleanup plan export uses the same reviewed selection. Private records use native relative create, durable staging, readback and no-replace publication. Explicit recovery of legacy empty markers, missing-parent reporting and SFC uncertain-exit interlock are integrated. The first full regression including marker tests passed 1,268 explicit checks. Published alpha.23/24 upgrade fixtures for actual legacy Startup Folder and torn cleanup markers are compile-verified and queued for hosted acceptance.
 
@@ -176,7 +178,7 @@ Alpha.30 creates new root-relative archive handles in the pinned private backup 
 
 The [alpha.29 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.29) passed every release gate. Both retrieved artifacts match their SHA-256 manifest. The archived x64 and Windows 11 ARM64 logs show cancellation before publication kept the backup and cancellation after publication let the exact original reach a durable completion record. Twenty repeated suites and both Windows Server compatibility jobs succeeded.
 
-The [alpha.30 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) passed the x64 release pipeline, Windows 11 ARM64 diagnostics, the nine-job published upgrade matrix and both Server compatibility jobs. Verified archives on both local destinations were explicitly private under the actual fixture account. Twenty repeated suites passed 26,180 checks with no skips. Both official release hashes matched after download. The [cleanup preview](docs/screenshots/storage-cleanup-preview-light.png) is a visually reviewed capture of synthetic selection on hosted Windows.
+The [alpha.30 prerelease](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.30) passed the x64 release pipeline, Windows 11 ARM64 diagnostics, the nine-job published upgrade matrix and both Server compatibility jobs. Verified archives on both local destinations were explicitly private under the actual fixture account. Twenty repeated suites passed 26,180 checks with no skips. Both official release hashes matched after download. The [cleanup preview](../screenshots/storage-cleanup-preview-light.png) is a visually reviewed capture of synthetic selection on hosted Windows.
 
 A manual published-package workflow now pins both approved hashes before launching the official installer and portable application on a disposable Windows 11 ARM64 client. The existing x64 build-based installer verification still compares the installed and portable components with their build artifacts.
 
