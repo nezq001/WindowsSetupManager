@@ -65,6 +65,12 @@ internal static class StorageCleanupTests
         internal readonly List<StorageCleanupScanProgress> Reports = new List<StorageCleanupScanProgress>();
         public void Report(StorageCleanupScanProgress report) { Reports.Add(report); }
     }
+    private sealed class BatchRecorder : IProgress<StorageCleanupBatchVerificationProgress>
+    {
+        private readonly Action<StorageCleanupBatchVerificationProgress> report;
+        internal BatchRecorder(Action<StorageCleanupBatchVerificationProgress> report) { this.report = report; }
+        public void Report(StorageCleanupBatchVerificationProgress value) { report(value); }
+    }
     private static void RejectCategories(Action action, string label)
     {
         try { action(); }
@@ -227,6 +233,140 @@ internal static class StorageCleanupTests
         Check(retained.State == "Restored" && retained.CanVerifyBackup &&
             StorageCleanup.VerifyBackup(scope, retained, CancellationToken.None).ArchiveVerified &&
             File.ReadAllBytes(source).SequenceEqual(expected), "retained finalized backup remains independently verifiable");
+    }
+    private static void TestBatchVerification(string scope, string backupDirectory)
+    {
+        string prefix = Path.Combine(scope, "Temp", "batch-verification-fixture-" + Guid.NewGuid().ToString("N"));
+        string first = prefix + "-a.bin", second = prefix + "-b.bin", tamperedPath = prefix + "-tampered.bin",
+            missingPath = prefix + "-missing.bin", legacyPath = prefix + "-legacy.bin";
+        string[] paths = { first, second, tamperedPath, missingPath, legacyPath };
+        byte[] expected = Enumerable.Repeat((byte)'b', 16384).ToArray();
+        foreach (string path in paths) { File.WriteAllBytes(path, expected); Age(path); }
+        var preview = StorageCleanup.Preview(scope, CancellationToken.None, null, new[] { "Temp" });
+        var cleanup = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => paths.Contains(c.Path)), CancellationToken.None);
+        Check(cleanup.Items.Length == paths.Length && cleanup.Items.All(i => i.State == "Removed" && i.SessionId == cleanup.SessionId),
+            "batch integrity fixture archives share one cleanup session");
+        Func<StorageCleanupHistoryItem[]> selection = () =>
+        {
+            var history = StorageCleanup.History(scope);
+            return paths.Select(path => history.Single(i => i.SessionId == cleanup.SessionId && i.Path == path)).ToArray();
+        };
+        var originalRows = selection();
+        var tampered = File.ReadAllBytes(originalRows[2].BackupPath);
+        tampered[4] ^= 1;
+        File.WriteAllBytes(originalRows[2].BackupPath, tampered);
+        File.Delete(originalRows[3].BackupPath);
+        string legacyJournal = Path.Combine(backupDirectory, originalRows[4].ItemId + ".json");
+        var serializer = new JavaScriptSerializer();
+        var legacy = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(legacyJournal));
+        legacy.Remove("BackupHash");
+        File.WriteAllText(legacyJournal, serializer.Serialize(legacy));
+        File.WriteAllText(first, "batch source conflict fixture");
+        var reviewed = selection();
+        var ids = reviewed.Select(i => i.ItemId).ToArray();
+        reviewed[2].ArchiveVerified = true; // caller evidence must never be trusted.
+        reviewed[2].RawArchiveHashVerified = true;
+        reviewed[2].VerifiedUtc = DateTime.UtcNow;
+        var evidence = Directory.GetFiles(backupDirectory).OrderBy(path => path).Select(path =>
+            new { Path = path, Bytes = File.ReadAllBytes(path) }).ToArray();
+        var reports = new List<StorageCleanupBatchVerificationProgress>();
+        var result = StorageCleanup.VerifyBackupBatch(scope, reviewed, CancellationToken.None, new BatchRecorder(progress =>
+        {
+            reports.Add(progress);
+            if (progress.CompletedCount == 1)
+            {
+                // Changes to the caller DTO after validation must not change
+                // the next reviewed item, its identity or the verification order.
+                reviewed[1].ItemId = Guid.NewGuid().ToString("N");
+                reviewed[1].Path = missingPath;
+                reviewed[1].Identity.Size = 1;
+            }
+        }));
+        var expectedStates = new[] { StorageCleanupBatchVerificationState.RawAndPayloadVerified,
+            StorageCleanupBatchVerificationState.RawAndPayloadVerified, StorageCleanupBatchVerificationState.Failed,
+            StorageCleanupBatchVerificationState.Unavailable, StorageCleanupBatchVerificationState.PayloadOnlyVerified };
+        Check(result.SessionId == cleanup.SessionId && result.SelectedCount == 5 && result.CompletedCount == 5 && !result.IsCancelled &&
+            result.Items.Select(i => i.ItemId).SequenceEqual(ids) && result.Items.Select(i => i.State).SequenceEqual(expectedStates),
+            "batch freezes reviewed identities and distinguishes verified, tampered, missing and legacy archives");
+        Check(reports.Count == 5 && reports.Select(p => p.CompletedCount).SequenceEqual(Enumerable.Range(1, 5)) &&
+            reports.All(p => p.SelectedCount == 5) && reports.Select(p => p.Item.ItemId).SequenceEqual(ids),
+            "batch progress reports each completed reviewed item exactly once");
+        Check(result.Items[0].HistoryItem.State == "Conflict" && result.Items[0].VerifiedUtc.HasValue &&
+            result.Items[2].VerifiedUtc == null && result.Items[2].Message.Contains("Compressed backup hash changed") &&
+            result.Items[3].VerifiedUtc == null && result.Items[4].VerifiedUtc.HasValue,
+            "batch integrity outcomes preserve original conflict and provide observed verification evidence only");
+        var fresh = selection();
+        // A stale reviewed identity is a reported failure, while other members
+        // remain verifiable and the journal-derived path is still authoritative.
+        fresh[1].Hash = new string('0', 64);
+        var stale = StorageCleanup.VerifyBackupBatch(scope, fresh.Take(2), CancellationToken.None, null);
+        Check(stale.CompletedCount == 2 && stale.Items[0].State == StorageCleanupBatchVerificationState.RawAndPayloadVerified &&
+            stale.Items[1].State == StorageCleanupBatchVerificationState.Failed && stale.Items[1].HistoryItem == null,
+            "stale reviewed journal produces a per-item failure without discarding other outcomes");
+        fresh = selection();
+        int rejected = 0;
+        foreach (var invalid in new[] {
+            new StorageCleanupHistoryItem[0],
+            new[] { fresh[0], fresh[0] },
+            new[] { fresh[0], new StorageCleanupHistoryItem { SessionId = Guid.NewGuid().ToString("N"), ItemId = Guid.NewGuid().ToString("N") } },
+            new[] { new StorageCleanupHistoryItem { SessionId = cleanup.SessionId, ItemId = "invalid" } }
+        })
+            try { StorageCleanup.VerifyBackupBatch(scope, invalid, CancellationToken.None, null); }
+            catch (ArgumentException) { rejected++; }
+        Check(rejected == 4, "empty, duplicate, mixed-session and invalid-ID batches rejected");
+        string syntheticSession = Guid.NewGuid().ToString("N");
+        var oversized = Enumerable.Range(0, 2001).Select(i => new StorageCleanupHistoryItem {
+            SessionId = syntheticSession, ItemId = Guid.NewGuid().ToString("N") }).ToArray();
+        try
+        {
+            StorageCleanup.VerifyBackupBatch(scope, oversized, CancellationToken.None, null);
+            throw new InvalidOperationException("Oversized verification batch accepted.");
+        }
+        catch (ArgumentException) { Check(true, "verification batch cap rejects more than 2000 unique records"); }
+        using (var cancel = new CancellationTokenSource())
+        {
+            cancel.Cancel();
+            int progressCalls = 0;
+            var cancelled = StorageCleanup.VerifyBackupBatch(scope, oversized.Take(2000), cancel.Token,
+                new BatchRecorder(p => progressCalls++));
+            Check(cancelled.IsCancelled && cancelled.SelectedCount == 2000 && cancelled.CompletedCount == 0 &&
+                cancelled.Items.Length == 2000 && cancelled.Items.All(i => i.State == StorageCleanupBatchVerificationState.Cancelled &&
+                    i.HistoryItem == null && !i.VerifiedUtc.HasValue) && progressCalls == 0,
+                "pre-cancelled maximum-size batch returns bounded placeholders without reads or progress");
+        }
+        using (var cancel = new CancellationTokenSource())
+        {
+            var cancelled = StorageCleanup.VerifyBackupBatch(scope, fresh, cancel.Token,
+                new BatchRecorder(p => cancel.Cancel()));
+            Check(cancelled.IsCancelled && cancelled.CompletedCount == 1 && cancelled.Items.Length == 5 &&
+                cancelled.Items[0].State == StorageCleanupBatchVerificationState.RawAndPayloadVerified &&
+                cancelled.Items.Skip(1).All(i => i.State == StorageCleanupBatchVerificationState.Cancelled && i.HistoryItem == null &&
+                    !i.VerifiedUtc.HasValue), "batch cancellation after first result preserves completed evidence and stops further checks");
+        }
+        CancelWhileProcessLockHeld(token =>
+        {
+            var cancelled = StorageCleanup.VerifyBackupBatch(scope, fresh, token, null);
+            return cancelled.IsCancelled && cancelled.CompletedCount == 0 &&
+                cancelled.Items.All(i => i.State == StorageCleanupBatchVerificationState.Cancelled && i.HistoryItem == null);
+        }, "batch cancellation during first archive lock returns only cancelled outcomes");
+        int observerCalls = 0;
+        var observerFailure = StorageCleanup.VerifyBackupBatch(scope, fresh, CancellationToken.None, new BatchRecorder(p =>
+        {
+            observerCalls++;
+            throw new InvalidOperationException("private progress observer failure");
+        }));
+        Check(observerFailure.ProgressUnavailable && !observerFailure.IsCancelled && observerCalls == 1 &&
+            observerFailure.CompletedCount == 5 && observerFailure.Items.Select(i => i.State).SequenceEqual(expectedStates),
+            "failed progress observer cannot discard verification results or stop requested checks");
+        var observerCancel = StorageCleanup.VerifyBackupBatch(scope, fresh, CancellationToken.None,
+            new BatchRecorder(p => { throw new OperationCanceledException(); }));
+        Check(observerCancel.IsCancelled && observerCancel.CompletedCount == 1 &&
+            observerCancel.Items.Skip(1).All(i => i.State == StorageCleanupBatchVerificationState.Cancelled),
+            "cancelling progress observer stops further archive reads");
+        Check(Directory.GetFiles(backupDirectory).OrderBy(path => path).SequenceEqual(evidence.Select(i => i.Path)) &&
+            evidence.All(i => File.ReadAllBytes(i.Path).SequenceEqual(i.Bytes)) &&
+            File.ReadAllText(first) == "batch source conflict fixture" && paths.Skip(1).All(path => !File.Exists(path)),
+            "all batch outcomes and cancellations leave archive, journal and source contents unchanged");
     }
     private static void TestMinimumAge(string scope, string backupDirectory)
     {
@@ -524,6 +664,55 @@ internal static class StorageCleanupTests
             Check(!limited.IsAvailable && limited.Records.Length == 1 && limited.Revision == null &&
                 limited.Message.Contains("limit"), "bounded exclusion record enumeration fails closed at limit");
             StorageCleanup.RemoveExclusion(scope, remaining.Records.Single(r => r.Id == first.Id));
+
+            foreach (string kind in new[] { "duplicate path", "unknown field", "wrong timestamp type" })
+            {
+                var strictPreview = StorageCleanup.Preview(scope, CancellationToken.None);
+                var strict = StorageCleanup.Exclude(scope, strictPreview, strictPreview.Candidates.Single(c => c.Path == other));
+                string json = File.ReadAllText(strict.RecordPath);
+                if (kind == "duplicate path") json = json.Substring(0, json.Length - 1) + ",\"RelativePath\":" + serializer.Serialize("nested\\keep.bin") + "}";
+                else if (kind == "unknown field") json = json.Substring(0, json.Length - 1) + ",\"Unexpected\":true}";
+                else
+                {
+                    var fields = serializer.Deserialize<Dictionary<string, object>>(json);
+                    fields["AddedUtc"] = "2020-01-01T00:00:00Z";
+                    json = serializer.Serialize(fields);
+                }
+                File.WriteAllText(strict.RecordPath, json);
+                var invalid = StorageCleanup.Exclusions(scope, CancellationToken.None);
+                var invalidRow = invalid.Records.Single(r => r.Id == strict.Id);
+                Check(!invalid.IsAvailable && invalidRow.State == "Unavailable" && invalidRow.CanRemove && invalidRow.Path == strict.RecordPath,
+                    "strict malformed exclusion is unavailable: " + kind);
+                var before = Directory.GetFiles(root).OrderBy(p => p).ToArray();
+                try
+                {
+                    StorageCleanup.Apply(scope, strictPreview, strictPreview.Candidates.Where(c => c.Path == similar), CancellationToken.None);
+                    throw new InvalidOperationException("Malformed exclusion accepted.");
+                }
+                catch (InvalidOperationException error)
+                { Check(error.Message.Contains("could not be verified") && File.Exists(similar) && Directory.GetFiles(root).OrderBy(p => p).SequenceEqual(before), "strict malformed exclusion blocks cleanup: " + kind); }
+                StorageCleanup.RemoveExclusion(scope, invalidRow);
+                Check(StorageCleanup.Exclusions(scope, CancellationToken.None).IsAvailable && !File.Exists(strict.RecordPath), "reviewed malformed record recovery: " + kind);
+            }
+
+            var racePreview = StorageCleanup.Preview(scope, CancellationToken.None);
+            var raceCandidate = racePreview.Candidates.Single(c => c.Path == similar);
+            StorageCleanupExclusion inserted = null;
+            var raceResult = StorageCleanup.Apply(scope, racePreview, new[] { raceCandidate, racePreview.Candidates.Single(c => c.Path == otherCategory) },
+                CancellationToken.None, path =>
+                {
+                    if (inserted == null) inserted = StorageCleanup.Exclude(scope, racePreview, raceCandidate);
+                    return 1024L * 1024 * 1024;
+                });
+            var raceItem = raceResult.Items.Single();
+            Check(raceResult.StoppedForExclusionChange && raceResult.SelectedCount == 2 && raceResult.RemovedBytes == 0 &&
+                raceItem.State == "BackupReady" && raceItem.ArchivePresent && File.Exists(raceItem.BackupPath) &&
+                File.ReadAllText(similar) == new string('k', 16384) && File.ReadAllText(otherCategory) == new string('k', 16384),
+                "new exclusion during archive preparation retains original and stops remaining cleanup");
+            var retained = StorageCleanup.History(scope).Single(i => i.ItemId == raceItem.ItemId);
+            Check(retained.State == "BackupReady" && StorageCleanup.VerifyBackup(scope, retained, CancellationToken.None).ArchiveVerified,
+                "final exclusion gate retains durable verified recovery evidence");
+            StorageCleanup.RemoveExclusion(scope, inserted);
 
             var traversalPreview = StorageCleanup.Preview(scope, CancellationToken.None);
             var traversalRecord = StorageCleanup.Exclude(scope, traversalPreview, traversalPreview.Candidates.Single(c => c.Path == other));
@@ -1345,6 +1534,7 @@ internal static class StorageCleanupTests
                 NoRecoveryActions(orphanRow), "archive without journal remains visible without recovery actions");
             TestHistoryCancellation(scope, historyRoot);
             TestArchiveVerification(scope, historyRoot);
+            TestBatchVerification(scope, historyRoot);
             TestMinimumAge(scope, historyRoot);
             TestPersistentExclusions(scope);
             TestExternalDestination(scope, historyRoot);

@@ -27,3 +27,7 @@ The optional **Include recorded local file paths** checkbox is unchecked initial
 ## Verification
 
 RecoveryOverviewTests provides fake independent journal providers. Cases cover profile candidate/history separation, completed records, driver verified observations and conflict, startup backups, service runtime interlocks and unverified/unknown observations, cleanup archive-vs-restore review and orphan entries, provider failure isolation, cancellation and report privacy with and without explicit path inclusion. The test suite invokes neither module mutations nor real journal providers. Existing module-specific tests remain responsible for their rollback behavior.
+
+## Windows System Restore
+
+The Recovery page also contains the independent [Windows restore point card](SYSTEM_RESTORE.md). Its inventory and creation results have local UI scope. Creating a point requires an administrator Windows client, explicit confirmation of a unique plan, and an exact new provider record to establish success. Winquora's per-operation journals and file archives continue to support targeted recovery.

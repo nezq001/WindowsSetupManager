@@ -1,9 +1,10 @@
-param([Parameter(Mandatory)][ValidateSet('11','15')][string]$Release)
+param([Parameter(Mandatory)][ValidateSet('11','15','20')][string]$Release)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'GitHub-hosted runner required' }
 $hash = @{
     '11' = '6abca47016b0f80668121555bf2e81568a6e58af13c155cc7774816a5be9e173'
     '15' = '3d6c8dddaceb13a60a3160c0ef45871f24a51222ce3aeef561c49c9164254b31'
+    '20' = 'f812d779c1e936a89ed8de362a6f861f8086156df0eee2b65035daf2465aaaa0'
 }
 $id = [Guid]::NewGuid().ToString('N')
 $name = 'wsmci' + $id.Substring(0,12)
@@ -22,6 +23,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../build/WindowsSetupManager.ex
 foreach ($dir in @($old,$new)) {
     $flags = @()
     if ($dir.Name -eq 'legacy') { $flags += '/define:LEGACY' }
+    if ($dir.Name -eq 'legacy' -and $Release -eq '20') { $flags += '/define:LEGACY20' }
     $app = Join-Path $dir.FullName 'WindowsSetupManager.exe'
     $runner = Join-Path $dir.FullName 'CleanupUpgradeLab.exe'
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @flags "/r:$app" "/out:$runner" (Join-Path $PSScriptRoot 'CleanupUpgradeLab.cs')
@@ -62,6 +64,12 @@ try {
             if ($process.ExitCode -ne 0) { throw "Cleanup upgrade failed in $($dir.Name) with $($process.ExitCode)" }
             $marker = if ($dir.Name -eq 'legacy') { "PASS alpha.$Release created its own cleanup journal and archive." } else { "PASS alpha.$Release backup restored with exact bytes and timestamps." }
             if (!$output.Contains($marker)) { throw "Cleanup upgrade verification marker missing for $($dir.Name)" }
+            if ($dir.Name -eq 'candidate' -and !$output.Contains("PASS alpha.$Release original private backup root supports candidate exclusion creation and removal.")) {
+                throw 'Upgraded private exclusion store verification marker missing'
+            }
+            if ($dir.Name -eq 'candidate' -and $Release -eq '20' -and !$output.Contains('PASS alpha.20 published exclusion record reopened and removed by the candidate.')) {
+                throw 'Published exclusion record compatibility marker missing'
+            }
         } finally { $process.Dispose() }
     }
 } finally {

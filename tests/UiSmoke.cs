@@ -634,8 +634,105 @@ namespace Wsm.Tests
             return snapshot;
         }
 
+        private static void CleanupBatchVerification(bool english)
+        {
+            string session=Guid.NewGuid().ToString("N");
+            var removed=new StorageCleanupHistoryItem{SessionId=session,ItemId=Guid.NewGuid().ToString("N"),State="Removed",Path="fixture-original-a",BackupPath="fixture-backup-a"};
+            var offline=new StorageCleanupHistoryItem{SessionId=session,ItemId=Guid.NewGuid().ToString("N"),State="BackupUnavailable",Path="fixture-original-b",ArchiveVolumeUnavailable=true};
+            var released=new StorageCleanupHistoryItem{SessionId=session,ItemId=Guid.NewGuid().ToString("N"),State="Released",Path="fixture-released"};
+            var rows=new[]{removed,offline,released};
+            var selected=(StorageCleanupHistoryItem[])typeof(Shell).GetMethod("CleanupBatchCandidates",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{rows});
+            Assert(selected.SequenceEqual(new[]{removed,offline}),"Session verification omitted unavailable retained archive or included released record.");
+            var history=new StackPanel();Call("RenderCleanupHistorySession",history,rows);
+            Assert(Descendants<Button>(history).Single(b=>Equals(b.Content,english?"Verify session backups…":"Проверить копии сеанса…")).IsEnabled,
+                "Session archive verification should be enabled for valid retained records.");
+            var verified=HealthFixture<StorageCleanupBatchVerificationItem>(new Dictionary<string,object>{
+                {"ItemId",removed.ItemId},{"Path",removed.Path},{"State",StorageCleanupBatchVerificationState.RawAndPayloadVerified},{"Message","fixture verified"}});
+            var unavailable=HealthFixture<StorageCleanupBatchVerificationItem>(new Dictionary<string,object>{
+                {"ItemId",offline.ItemId},{"Path",offline.Path},{"State",StorageCleanupBatchVerificationState.Unavailable},{"Message","fixture unavailable"}});
+            var result=HealthFixture<StorageCleanupBatchVerificationResult>(new Dictionary<string,object>{
+                {"SessionId",session},{"Items",new[]{verified,unavailable}},{"SelectedCount",2},{"CompletedCount",2},{"IsCancelled",true}});
+            var pending=new TaskCompletionSource<StorageCleanupBatchVerificationResult>();
+            var source=new CancellationTokenSource();
+            typeof(Shell).GetField("cleanupBatchRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("cleanupBatchCancellation",Private).SetValue(window,source);
+            Call("Go","storage");Pump();var panel=Field<StackPanel>("body");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Scan files":"Сканировать файлы")).IsEnabled,
+                "Session verification did not gate concurrent cleanup scan.");
+            Call("CompleteCleanupBatchVerification",pending.Task,source);
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel session verification":"Отменить проверку сеанса"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(source.IsCancellationRequested,"Session verification cancel did not signal the batch.");
+            pending.SetResult(result);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<Task<StorageCleanupBatchVerificationResult>>("cleanupBatchRead")==null&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(removed.Path)&&t.Text.Contains(offline.Path)&&
+                    t.Text.Contains(english?"Session verification cancelled.":"Проверка сеанса отменена.")),
+                "Cancelled session verification did not display completed per-item results.");
+            typeof(Shell).GetField("cleanupBatchResult",Private).SetValue(window,null);
+        }
+
+        private static void RestorePointSelection(bool english)
+        {
+            Call("Go","recovery");Pump();var panel=Field<StackPanel>("body");
+            string refresh=english?"Refresh restore points":"Обновить точки восстановления";
+            string create=english?"Create restore point…":"Создать точку восстановления…";
+            Assert(Field<Task<RestorePointInventory>>("restorePointRead")==null&&
+                Descendants<Button>(panel).Single(b=>Equals(b.Content,refresh)).IsEnabled&&
+                !Descendants<Button>(panel).Single(b=>Equals(b.Content,create)).IsEnabled,"Restore point inventory must start explicitly and gate creation.");
+            var point=new RestorePointInfo();
+            foreach(var item in new Dictionary<string,object>{{"Sequence",42u},{"Description","Fixture restore point"},{"CreatedUtc",new DateTime(2026,1,2,3,4,5,DateTimeKind.Utc)},
+                {"RawCreationTime","20260102030405.000000+000"},{"PointType",12u},{"EventType",100u}})
+                typeof(RestorePointInfo).GetProperty(item.Key).SetValue(point,item.Value,null);
+            var inventory=new RestorePointInventory();
+            foreach(var item in new Dictionary<string,object>{{"Status",RestorePointInventoryStatus.Complete},{"ClientWindows",true},{"Administrator",true},{"Points",new[]{point}},{"ObservedUtc",new DateTime(2026,1,2,4,0,0,DateTimeKind.Utc)}})
+                typeof(RestorePointInventory).GetProperty(item.Key).SetValue(inventory,item.Value,null);
+            typeof(Shell).GetField("restorePointInventory",Private).SetValue(window,inventory);
+            Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Single(b=>Equals(b.Content,create)).IsEnabled&&
+                Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("Fixture restore point")&&t.Text.Contains("42")),"Complete eligible restore point inventory omitted exact records or creation gate.");
+            if(english&&!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("WINQUORA_CAPTURE_RESTOREPOINT"))){
+                var heading=Descendants<TextBlock>(panel).Single(t=>t.Text=="Windows restore points");
+                var viewport=Field<ScrollViewer>("scroll");
+                window.UpdateLayout();
+                viewport.ScrollToVerticalOffset(Math.Max(0,heading.TranslatePoint(new Point(0,0),panel).Y-12));
+                Pump();
+                CaptureHostedView("WINQUORA_CAPTURE_RESTOREPOINT","System Restore point fixture");
+                viewport.ScrollToTop();
+            }
+            typeof(RestorePointInventory).GetProperty("Status").SetValue(inventory,RestorePointInventoryStatus.Partial,null);
+            Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,create)).IsEnabled,"Partial restore point inventory permits creation.");
+            var result=new RestorePointCreationResult();
+            typeof(RestorePointCreationResult).GetProperty("Status").SetValue(result,RestorePointCreationStatus.Unconfirmed,null);
+            typeof(RestorePointCreationResult).GetProperty("Description").SetValue(result,"Fixture unconfirmed request",null);
+            typeof(RestorePointCreationResult).GetProperty("ProviderCode").SetValue(result,0u,null);
+            string report=(string)typeof(Shell).GetMethod("FormatRestorePointCreation",Private).Invoke(window,new object[]{result});
+            Assert(report.Contains(english?"Restore point creation unconfirmed.":"Создание точки не подтверждено.")&&report.Contains("Fixture unconfirmed request"),
+                "Provider success without readback falsely confirms creation.");
+            typeof(Shell).GetField("restorePointInventory",Private).SetValue(window,null);
+            var pending=new TaskCompletionSource<RestorePointInventory>();
+            var source=new CancellationTokenSource();
+            typeof(Shell).GetField("restorePointRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("restorePointCancellation",Private).SetValue(window,source);
+            Call("Go","recovery");Pump();panel=Field<StackPanel>("body");
+            Call("CompleteRestorePointRead",pending.Task,source);
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Cancel restore point read":"Отменить чтение точек"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(source.IsCancellationRequested,"Restore point read cancellation did not signal the provider.");
+            typeof(RestorePointInventory).GetProperty("Status").SetValue(inventory,RestorePointInventoryStatus.Cancelled,null);
+            pending.SetResult(inventory);Pump();panel=Field<StackPanel>("body");
+            Assert(Field<Task<RestorePointInventory>>("restorePointRead")==null&&!Descendants<Button>(panel).Single(b=>Equals(b.Content,create)).IsEnabled,
+                "Cancelled restore point inventory permits creation or retained its pending task.");
+            typeof(Shell).GetField("restorePointInventory",Private).SetValue(window,null);
+        }
+
         private static void CleanupExclusionsSelection(bool english)
         {
+            var interrupted=HealthFixture<StorageCleanupResult>(new Dictionary<string,object>{
+                {"StoppedForExclusionChange",true},{"Items",new StorageCleanupHistoryItem[0]},{"SelectedCount",2}});
+            var interruptedReport=(string)typeof(Shell).GetMethod("FormatCleanupResult",Private).Invoke(window,new object[]{interrupted});
+            Assert(interruptedReport.Contains(english?"further removal stopped":"дальнейшее удаление остановлено"),
+                "Cleanup result does not identify the final exclusion-revision stop.");
             var file=CleanupFixture("winquora-exclusion-fixture.tmp","Temp",4096);
             var preview=(StorageCleanupPreview)Activator.CreateInstance(typeof(StorageCleanupPreview),Private,null,new object[]{new[]{file}},null);
             typeof(StorageCleanupPreview).GetProperty("TotalBytes").SetValue(preview,4096L,null);
@@ -1041,6 +1138,8 @@ namespace Wsm.Tests
                     CleanupCategoryAndCancellation(english);
                     CleanupMinimumAgeSelection(english);
                     CleanupExclusionsSelection(english);
+                    RestorePointSelection(english);
+                    CleanupBatchVerification(english);
                     CleanupBackupVerification(english);
                     StorageHealthSelection(english);
                     ServiceInventory(english);

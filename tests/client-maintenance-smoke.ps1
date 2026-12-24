@@ -16,6 +16,7 @@ internal static class ClientMaintenance
         ServiceEventDiagnosticsTests.Run();
         ServiceDependencyOverviewTests.Run();
         ServiceRecoveryReviewTests.Run();
+        ServiceTriggerOverviewTests.Run();
         StorageCleanupTests.Run();
         StorageVolumeTests.Run();
         StorageHealthTests.Run();
@@ -23,13 +24,14 @@ internal static class ClientMaintenance
         LargeFileAnalyzerTests.Run();
         FileSystemCheckTests.Run();
         RecoveryOverviewTests.Run();
+        SystemRestorePointsTests.Run();
         Console.WriteLine("PASS client-emulation maintenance suite completed.");
         return 0;
     }
 }
 '@ | Set-Content -LiteralPath $entry -Encoding UTF8
 $logic = @(Get-ChildItem (Join-Path $root 'core\*.cs'),(Join-Path $root 'engine\*.cs') | ForEach-Object FullName)
-$tests = @('ServiceManagerTests.cs','ServiceRuntimeTests.cs','ServiceEventDiagnosticsTests.cs','ServiceDependencyOverviewTests.cs','ServiceRecoveryReviewTests.cs','StorageCleanupTests.cs','StorageVolumeTests.cs','StorageHealthTests.cs','StorageEventTests.cs','LargeFileAnalyzerTests.cs','FileSystemCheckTests.cs','RecoveryOverviewTests.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$tests = @('ServiceManagerTests.cs','ServiceRuntimeTests.cs','ServiceEventDiagnosticsTests.cs','ServiceDependencyOverviewTests.cs','ServiceRecoveryReviewTests.cs','ServiceTriggerOverviewTests.cs','StorageCleanupTests.cs','StorageVolumeTests.cs','StorageHealthTests.cs','StorageEventTests.cs','LargeFileAnalyzerTests.cs','FileSystemCheckTests.cs','RecoveryOverviewTests.cs','SystemRestorePointsTests.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $binary = Join-Path $work 'ClientMaintenance.exe'
 & $compiler /nologo /platform:x64 /langversion:5 /utf8output /codepage:65001 "/out:$binary" /r:System.Management.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll $logic $tests $entry
 if ($LASTEXITCODE -ne 0) { throw 'Client maintenance fixture compilation failed' }

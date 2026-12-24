@@ -220,3 +220,23 @@ Independent [maintenance stress campaign 51458897705](https://github.com/nezq001
 - Full versioned build and packaging passed with 927 explicit PASS lines, including 186 storage cleanup/exclusion and 20 service trigger checks. Four unprivileged symbolic-link fixture skips are explicit; hosted privilege must run these cases. Setup reports alpha.20 and the portable application entry matches the build executable SHA-256.
 - All 17 bilingual UI pages and all 12 read-only diagnostic sections passed. UI fixtures cover exact-path exclusion management, stale or unavailable revision gating, cancellable list reads, preservation of restoration access and trigger diagnostics for protected services. The local native EventLog trigger probe reported an available empty trigger configuration. No raw trigger conditions or event contents were printed.
 - The expanded guarded hosted labs compiled locally. They exercise actual standard-user persistent exclusions, regenerated files, stale selections and corrupt private metadata resolution, plus an exact synthetic native SCM trigger creation, read-only inspection and removal on an inert disposable service. Owner PC mutations were not performed.
+
+### Published alpha.20 and Windows 11 client emulation
+
+- [CI run 51476592782](https://github.com/nezq001/WindowsSetupManager/actions/runs/51476592782) passed the full release gate. The real standard-user fixture persisted an exact exclusion, rejected a stale preview, protected a regenerated file, rejected stale removal, and explicitly resolved a malformed private record. The inert hosted SCM fixture returned the exact synthetic trigger action, type and GUID, then restored its empty trigger configuration.
+- [Published prerelease v0.1.0-alpha.20](https://github.com/nezq001/WindowsSetupManager/releases/tag/v0.1.0-alpha.20) downloaded and verified against SHA-256.
+- Setup a62f38ffc9c00ee21d6c8c3660b9a7f80b01539f273e47481229f829f8d2246d.
+- Portable f812d779c1e936a89ed8de362a6f861f8086156df0eee2b65035daf2465aaaa0.
+- Independent [Windows 11 ARM64 client probe 51475951587](https://github.com/nezq001/WindowsSetupManager/actions/runs/51475951587) completed successfully on alpha.19. The isolated maintenance suite logged 631 explicit PASS lines and zero skips. The x64 application compiled and ran under client emulation, 12 read-only reports and all 17 bilingual UI pages passed; two physical disks had associated reliability counters. The separate native checkpoint capability job succeeded. This supplements native x64 Windows Server runner coverage; it does not certify x64 hardware or driver binding on consumer Windows.
+- [Alpha.20 stress 51477090244](https://github.com/nezq001/WindowsSetupManager/actions/runs/51477090244) and [compatibility 51477095160](https://github.com/nezq001/WindowsSetupManager/actions/runs/51477095160) are running against the published source.
+
+### Alpha.20 stress and compatibility
+
+- [Stress 51477090244](https://github.com/nezq001/WindowsSetupManager/actions/runs/51477090244) passed. Downloaded 20 iteration logs each contain 926 explicit PASS lines, totaling 18,520, with zero skips. The actual persistent-exclusion and separate-volume replacement lab passed under the isolated standard-user account.
+- [Compatibility matrix 51477095160](https://github.com/nezq001/WindowsSetupManager/actions/runs/51477095160) passed on Windows Server 2022 and 2025. Both checksum artifacts downloaded. The native SCM trigger fixture, private cleanup exclusions and prior rollback/volume checks passed in both environments.
+
+## 0.1.0-alpha.21 — local candidate verification
+
+- Complete versioned build and packaging passed 981 explicit PASS checks, including 210 cleanup/exclusion/session-verification assertions and 30 System Restore point tests. Four unprivileged symbolic-link fixture skips are explicit; the hosted privilege gate runs them.
+- All 17 bilingual UI pages and 12 diagnostic sections passed. The UI fixtures exercise manual restore-point discovery, complete/partial/cancelled eligibility, an unconfirmed provider-success result, batch archive verification and cancellation, and the final exclusion-revision stop message. On the owner PC, a read-only System Restore inventory observed a client Windows session without elevated rights and unavailable provider access; no point creation was attempted.
+- Public System Restore, cleanup, SCM, and legacy-upgrade fixture sources compiled without execution on the workstation. Actual pinned published alpha.11, alpha.15 and alpha.20 portable applications were independently hash-verified and the matching cleanup upgrade fixtures compiled against their assemblies. Native client creation and the newly expanded hosted labs are pending.

@@ -81,10 +81,12 @@ public partial class Shell : Window {
             if(storageHealthCancellation!=null)storageHealthCancellation.Cancel();
             if(storageEventCancellation!=null)storageEventCancellation.Cancel();
             if(recoveryReadCancellation!=null)recoveryReadCancellation.Cancel();
+            if(restorePointCancellation!=null)restorePointCancellation.Cancel();
             if(cleanupHistoryCancellation!=null)cleanupHistoryCancellation.Cancel();
             if(cleanupDestinationCancellation!=null)cleanupDestinationCancellation.Cancel();
             if(cleanupExclusionsCancellation!=null)cleanupExclusionsCancellation.Cancel();
             if(cleanupReleaseReviewCancellation!=null)cleanupReleaseReviewCancellation.Cancel();
+            if(cleanupBatchCancellation!=null)cleanupBatchCancellation.Cancel();
             if(fileSystemCheckCancellation!=null)fileSystemCheckCancellation.Cancel();
             foreach(var c in cancellation.Values)c.Cancel();
         };
@@ -154,8 +156,8 @@ public partial class Shell : Window {
         if(statusText==null||progress==null)return;
         bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
             (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
-            (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||
-            (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
+            (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
+            (cleanupExclusionsRead!=null&&!cleanupExclusionsRead.IsCompleted)||(cleanupBatchRead!=null&&!cleanupBatchRead.IsCompleted)||(storageHealthRead!=null&&!storageHealthRead.IsCompleted)||
             fileSystemCheckCancellation!=null||serviceRuntimeCancellation!=null||serviceEventCancellation!=null||serviceRecoveryReviewCancellation!=null||serviceTriggerCancellation!=null||storageEventCancellation!=null||busy;
         statusText.Text=running?T("Выполняется операция Windows…","Windows operation in progress…"):T("Локальная обработка данных","Local data processing");
         if(statusChip!=null){

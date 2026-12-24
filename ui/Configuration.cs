@@ -52,6 +52,7 @@ public partial class Shell {
     private void Recovery(){
         Heading(T("Восстановление","Recovery"),T("Откат изменений, сохранённых в журналах Winquora.","Restore changes recorded in Winquora's journals."));
         RenderRecoveryOverview();
+        RenderSystemRestorePointPanel();
         var row=new WrapPanel();body.Children.Add(row);bool english=en;
         row.Children.Add(Btn(T("Откатить последний профиль","Undo latest profile transaction"),delegate{
             string title=T("Откат последней операции","Undo latest transaction");

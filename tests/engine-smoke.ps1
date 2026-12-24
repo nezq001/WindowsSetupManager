@@ -44,6 +44,11 @@ class ReadOnlyProbe {
             storageEvents.Events.Any(e=>e.Level<1||e.Level>3||e.TimeUtc<storageEvents.WindowStartUtc||e.TimeUtc>storageEvents.WindowEndUtc))return 11;
         Console.WriteLine("storage events: {0} reviewed, {1} matched, status={2}, partial={3}",storageEvents.Reviewed,
             storageEvents.Events.Length,storageEvents.Status,storageEvents.IsPartial);
+        var restorePoints=SystemRestorePoints.Read(System.Threading.CancellationToken.None);
+        if(restorePoints.Points==null||restorePoints.Points.Length>1024||
+            (restorePoints.CanPrepare&&(!restorePoints.ClientWindows||!restorePoints.Administrator||restorePoints.Status!=RestorePointInventoryStatus.Complete)))return 13;
+        Console.WriteLine("system restore inventory: {0} points, status={1}, client={2}, administrator={3}",restorePoints.Points.Length,
+            restorePoints.Status,restorePoints.ClientWindows,restorePoints.Administrator);
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}
         try { SystemEngine.ManagePackage("outside-allowlist","install",true); return 4; } catch(ArgumentException) {}

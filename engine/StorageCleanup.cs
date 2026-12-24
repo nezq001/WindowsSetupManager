@@ -177,6 +177,7 @@ namespace Wsm
         public bool UsesSeparateVolume { get; internal set; }
         public string DestinationRoot { get; internal set; }
         public bool IsCancelled { get; internal set; }
+        public bool StoppedForExclusionChange { get; internal set; }
         public int SelectedCount { get; internal set; }
     }
     public sealed class CleanupFileIdentity
@@ -666,9 +667,15 @@ namespace Wsm
                                 Identity = candidate.Identity, Hash = candidate.Hash, State = "Skipped" };
                             if (volume != null) { item.ArchiveVolumeId = volume.VolumeId; item.ArchiveVolumeSerial = volume.SerialNumber; }
                             SetArchiveLocation(scope, item, volume, access);
+                            bool continueBatch = true;
                             if (!localSpace) item.Message = "Insufficient or unavailable local journal workspace.";
-                            else RemoveOne(scope, item, preview, cancel, availableSpace);
+                            else continueBatch = RemoveOne(scope, item, preview, cancel, availableSpace);
                             items.Add(item);
+                            if (!continueBatch)
+                            {
+                                result.StoppedForExclusionChange = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -685,10 +692,10 @@ namespace Wsm
             }
             return result;
         }
-        private static void RemoveOne(string scope, StorageCleanupHistoryItem item, StorageCleanupPreview preview,
+        private static bool RemoveOne(string scope, StorageCleanupHistoryItem item, StorageCleanupPreview preview,
             CancellationToken cancel, Func<string, long> availableSpace)
         {
-            bool ready = false;
+            bool ready = false, exclusionsChanged = false;
             string stage = "source allowlist", discardFailure = null;
             try
             {
@@ -814,6 +821,15 @@ namespace Wsm
                                             if (createdArchiveSecurity == null) PrivateFileSecurity(archive);
                                             else if (ExplicitPrivateFileSecurity(archive) != createdArchiveSecurity)
                                                 throw new IOException("Archive permissions changed after creation.");
+                                            stage = "final exclusion verification";
+                                            var finalExclusions = ReadExclusions(scope, cancel);
+                                            if (!finalExclusions.IsAvailable || !ValidHash(finalExclusions.Revision) ||
+                                                !String.Equals(preview.ExclusionRevision, finalExclusions.Revision, StringComparison.Ordinal) ||
+                                                ExcludedPaths(finalExclusions).Contains(item.Path))
+                                            {
+                                                exclusionsChanged = true;
+                                                throw new IOException("Cleanup exclusions changed or became unavailable. Original and verified backup retained.");
+                                            }
                                             cancel.ThrowIfCancellationRequested();
                                             stage = "source native removal";
                                             MarkDelete(handle);
@@ -851,11 +867,12 @@ namespace Wsm
             catch (Exception e)
             {
                 if (!Expected(e) && !(e is OperationCanceledException)) throw;
-                item.State = ready ? "Uncertain" : "Skipped";
+                item.State = ready ? (exclusionsChanged ? "BackupReady" : "Uncertain") : "Skipped";
                 item.CanRestore = ready;
                 item.Message = stage + ": " + OperationError(e);
                 if (discardFailure != null) item.Message += " Incomplete archive cleanup: " + discardFailure;
             }
+            return !exclusionsChanged;
         }
         private static string OperationError(Exception error)
         {

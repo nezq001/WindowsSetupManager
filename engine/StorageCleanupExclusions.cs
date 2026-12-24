@@ -221,6 +221,12 @@ namespace Wsm
                     if (record == null || !ValidId(record.Id) || !String.Equals(record.Id, row.Id, StringComparison.OrdinalIgnoreCase) ||
                         record.AddedUtc.Kind != DateTimeKind.Utc || record.AddedUtc < DateTime.FromFileTimeUtc(0))
                         throw new IOException("Invalid exclusion record.");
+                    // Existing records are emitted by the same canonical writer.
+                    // Exact bytes reject duplicate/unknown properties and
+                    // silently coerced types instead of accepting last-value wins.
+                    byte[] canonical = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(record));
+                    if (!bytes.SequenceEqual(canonical))
+                        throw new IOException("Exclusion record does not match its canonical stored format.");
                     row.Path = ResolveExclusionPath(scope, record.Category, record.RelativePath);
                     row.Category = record.Category;
                     row.AddedUtc = record.AddedUtc;

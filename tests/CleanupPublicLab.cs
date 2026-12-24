@@ -39,6 +39,17 @@ internal static class CleanupPublicLab
         public void Report(StorageCleanupScanProgress value){Last=value;}
     }
 
+    private sealed class BatchVerificationProgress : IProgress<StorageCleanupBatchVerificationProgress>
+    {
+        internal int Last;
+        internal CancellationTokenSource CancelAfterFirst;
+        public void Report(StorageCleanupBatchVerificationProgress value)
+        {
+            Last=value.CompletedCount;
+            if(Last==1&&CancelAfterFirst!=null)CancelAfterFirst.Cancel();
+        }
+    }
+
     private static void ThumbnailFixture(string local,Guid id,byte[] expected)
     {
         string explorer=Path.Combine(local,"Microsoft","Windows","Explorer");
@@ -162,6 +173,60 @@ internal static class CleanupPublicLab
                 "explicit re-reviewed malformed metadata removal resolves cleanup availability without changing protected or sibling file");
         }finally{
             foreach(var path in new[]{protectedPath,sibling})if(File.Exists(path))File.Delete(path);
+            Directory.Delete(folder);
+        }
+    }
+
+    private static void BatchIntegrityFixture(string local,Guid id,byte[] original)
+    {
+        string folder=Path.Combine(local,"Temp","winquora-batch-integrity-"+id.ToString("N"));
+        Directory.CreateDirectory(folder);
+        string[] paths=Enumerable.Range(0,3).Select(index=>Path.Combine(folder,"archive-"+index+".tmp")).ToArray();
+        try{
+            foreach(string path in paths){
+                File.WriteAllBytes(path,original);
+                File.SetCreationTimeUtc(path,DateTime.UtcNow.AddDays(-100));
+                File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-100));
+            }
+            var preview=StorageCleanup.Preview(CancellationToken.None);
+            var selection=paths.Select(path=>preview.Candidates.Single(c=>c.Path==path)).ToArray();
+            var removed=StorageCleanup.Apply(preview,selection,CancellationToken.None).Items;
+            Check(removed.Length==3&&removed.All(item=>item.State=="Removed")&&removed.Select(item=>item.SessionId).Distinct().Count()==1,
+                "three synthetic sources archived in one reviewed cleanup session");
+            var history=paths.Select(path=>StorageCleanup.History().Single(item=>item.Path==path)).ToArray();
+            var journals=history.Select(item=>Path.Combine(StorageCleanup.BackupDirectory,item.ItemId+".json")).ToArray();
+            var journalBytes=journals.Select(File.ReadAllBytes).ToArray();
+            var archives=history.Select(item=>File.ReadAllBytes(item.BackupPath)).ToArray();
+            byte[] changed=(byte[])archives[1].Clone();changed[4]^=1;
+            string held=history[2].BackupPath+".held-"+id.ToString("N");
+            File.WriteAllBytes(history[1].BackupPath,changed);
+            File.Move(history[2].BackupPath,held);
+            try{
+                var progress=new BatchVerificationProgress();
+                var batch=StorageCleanup.VerifyBackupBatch(history,CancellationToken.None,progress);
+                Check(!batch.IsCancelled&&batch.CompletedCount==3&&progress.Last==3&&batch.Items.Length==3&&
+                    batch.Items[0].State==StorageCleanupBatchVerificationState.RawAndPayloadVerified&&
+                    batch.Items[1].State==StorageCleanupBatchVerificationState.Failed&&batch.Items[2].State==StorageCleanupBatchVerificationState.Unavailable,
+                    "native session verification reports valid, same-length raw hash tamper and missing archive independently");
+                Check(paths.All(path=>!File.Exists(path))&&File.ReadAllBytes(history[0].BackupPath).SequenceEqual(archives[0])&&
+                    File.ReadAllBytes(history[1].BackupPath).SequenceEqual(changed)&&File.Exists(held)&&
+                    journals.Select((path,index)=>File.ReadAllBytes(path).SequenceEqual(journalBytes[index])).All(same=>same),
+                    "session integrity verification leaves sources, journals, present archives and withheld archive unchanged");
+                using(var cancellation=new CancellationTokenSource()){
+                    var cancelled=StorageCleanup.VerifyBackupBatch(history,cancellation.Token,new BatchVerificationProgress{CancelAfterFirst=cancellation});
+                    Check(cancelled.IsCancelled&&cancelled.CompletedCount==1&&cancelled.Items[0].State==StorageCleanupBatchVerificationState.RawAndPayloadVerified&&
+                        cancelled.Items.Skip(1).All(item=>item.State==StorageCleanupBatchVerificationState.Cancelled),
+                        "session verification cancellation preserves first completed evidence and stops remaining native reads");
+                }
+            }finally{
+                File.WriteAllBytes(history[1].BackupPath,archives[1]);
+                File.Move(held,history[2].BackupPath);
+            }
+            var fresh=paths.Select(path=>StorageCleanup.History().Single(item=>item.Path==path)).ToArray();
+            Check(fresh.All(item=>StorageCleanup.Restore(item).State=="Restored")&&paths.All(path=>File.ReadAllBytes(path).SequenceEqual(original)),
+                "all disposable session sources restored exactly after original archives are returned");
+        }finally{
+            foreach(string path in paths)if(File.Exists(path))File.Delete(path);
             Directory.Delete(folder);
         }
     }
@@ -370,6 +435,7 @@ internal static class CleanupPublicLab
         }
         ThumbnailFixture(local,id,expected);
         ExclusionFixture(local,id,expected);
+        BatchIntegrityFixture(local,id,expected);
         StartupFixture(id);
         Console.WriteLine("PASS hosted standard-user cleanup: disposable file fixture finalized");
         return 0;
