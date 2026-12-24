@@ -16,11 +16,21 @@ if($proc.ExitCode -or (Get-Item $app).VersionInfo.ProductVersion -ne '1.2.0' -or
 pnputil.exe /add-driver "$PSScriptRoot\new\netkvm.inf" /install
 if($LASTEXITCODE){throw "VM NIC $LASTEXITCODE"}
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-for($i=0;$i -lt 24;$i++){
+for($i=0;$i -lt 8;$i++){
     try {
-        $latest=Invoke-RestMethod 'https://api.github.com/repositories/1509151846/releases/latest' -MaximumRedirection 0 -TimeoutSec 15
+        $latest=Invoke-RestMethod 'https://api.github.com/repositories/1509151846/releases/latest' -UserAgent 'Winluma/1.2.0' -MaximumRedirection 0 -TimeoutSec 15
         break
-    } catch { Write-Lab $_.Exception.Message; Start-Sleep 5 }
+    } catch {
+        $response=$_.Exception.Response
+        if($response -and [int]$response.StatusCode -in 403,429){
+            $left=$response.Headers['X-RateLimit-Remaining']
+            $reset=$response.Headers['X-RateLimit-Reset']
+            Write-Lab "GitHub rejected API request remaining=$left reset=$reset"
+            $delay=[long]$reset-[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+5
+            if($left -ne '0' -or $delay -lt 1 -or $delay -gt 1100){throw}
+            Start-Sleep -Seconds $delay
+        } else { Write-Lab $_.Exception.Message; Start-Sleep 5 }
+    }
 }
 if($latest.html_url -cne 'https://github.com/nezq001/Winluma/releases/tag/v1.2.0'){throw 'Expected v1.2.0 as latest stable'}
 Write-Lab "API $($latest.html_url)"

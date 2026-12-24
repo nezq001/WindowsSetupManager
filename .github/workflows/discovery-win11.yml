@@ -17,6 +17,15 @@ jobs:
           WINLUMA_TEST_SOURCE: 'true'
         run: |
           set -euo pipefail
+          # Check the same anonymous API quota used by the shipped UI.
+          curl -fsS -A Winluma/1.2.0 -D "$RUNNER_TEMP/headers" https://api.github.com/rate_limit -o "$RUNNER_TEMP/quota"
+          jq '.resources.core' "$RUNNER_TEMP/quota"
+          remaining=$(jq -r '.resources.core.remaining' "$RUNNER_TEMP/quota")
+          reset=$(jq -r '.resources.core.reset' "$RUNNER_TEMP/quota")
+          if (( remaining < 12 && reset > $(date +%s) + 2000 )); then
+            echo "Anonymous API quota too low for this run"
+            exit 1
+          fi
           release=https://github.com/nezq001/Winluma/releases/download
           mkdir -p "$RUNNER_TEMP/candidate"
           cd "$RUNNER_TEMP/candidate"
