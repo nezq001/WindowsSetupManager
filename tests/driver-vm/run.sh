@@ -19,10 +19,11 @@ prepare() {
   local virtio='https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio'
   fetch "$windows_iso" "$work/windows.iso" & local iso_pid=$!
   if [[ "${MODE:-}" == clean || "${MODE:-}" == upgrade ]]; then
-    cp "$RUNNER_TEMP/candidate"/WindowsSetupManager-{Setup-x64.exe,Portable-x64.zip} "$work/"
+    cp "$RUNNER_TEMP/candidate"/Winluma-{Setup-x64.exe,Portable-x64.zip} "$work/"
     cp tests/driver-vm/published.ps1 "$work/media/"
     if [[ "$MODE" == upgrade ]]; then cp tests/driver-vm/previous.exe "$work/media/"; fi
-    sed -n '1p;4,5p' tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
+    head -n 1 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
+    tr -d '\r' < "$RUNNER_TEMP/candidate/SHA256SUMS.txt" >> "$out/media-sha256.txt"
     wait "$iso_pid"
     (cd "$work" && sha256sum -c "$out/media-sha256.txt")
   elif [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then
@@ -184,7 +185,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
-if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
+if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-120-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi
 for ((attempt=0; attempt<225; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then
