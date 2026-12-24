@@ -26,18 +26,24 @@ public partial class Shell {
         } catch(Exception) {}
         return 0;
     }
+    private int releaseChannelRevision;
     private void SetUpdateSetting(string name,long value) {
-        try { using(var key=Registry.CurrentUser.CreateSubKey(PrefKey)) key.SetValue(name,value,RegistryValueKind.QWord); }
+        try {
+            using(var key=Registry.CurrentUser.CreateSubKey(PrefKey)) key.SetValue(name,value,RegistryValueKind.QWord);
+            if(name=="Beta" || (name=="CheckDays" && value==0 && checkingRelease)) {
+                releaseChannelRevision++;
+                releaseStatus=null;
+            }
+        }
         catch(Exception e) { releaseStatus=e.Message; }
         if(current=="settings") Render();
     }
     internal void CheckAtStartup(object sender,EventArgs args) {
         ContentRendered-=CheckAtStartup;
-        long days=UpdateSetting("CheckDays");
-        if(days!=1 && days!=7) return;
-        long last=UpdateSetting(UpdateSetting("Beta")==1?"LastBeta":"LastStable");
-        long now=DateTime.UtcNow.Ticks;
-        if(last<=0 || last>now || now-last>=TimeSpan.FromDays(days).Ticks) CheckRelease(true);
+        var now=DateTime.UtcNow;
+        var next=ReleaseSchedule.Next(UpdateSetting("CheckDays"),
+            UpdateSetting(ReleaseSchedule.Key(UpdateSetting("Beta")==1)),now);
+        if(next.HasValue && next.Value<=now) CheckRelease(true);
     }
     private void UpdatePreferences() {
         var panel=new StackPanel();
@@ -54,6 +60,7 @@ public partial class Shell {
         row.Children.Add(Btn(T("Включая beta и RC","Include beta and RC"),()=>SetUpdateSetting("Beta",1),beta));
         panel.Children.Add(row);
         row=new WrapPanel();
+        panel.Children.Add(Txt(ReleaseSchedule.Describe(en,days,UpdateSetting(ReleaseSchedule.Key(beta)),DateTime.UtcNow),13,Muted,false));
         var check=Btn(T("Проверить обновления Winluma","Check for Winluma updates"),()=>CheckRelease(false),true);
         check.IsEnabled=!checkingRelease;
         row.Children.Add(check);
@@ -65,26 +72,35 @@ public partial class Shell {
         if(releaseStatus!=null) panel.Children.Add(Txt(releaseStatus,13,Muted,false));
         body.Children.Add(Surface(panel));
     }
+    private bool IsCurrentReleaseCheck(int revision,bool beta,bool automatic) {
+        return !closed && revision==releaseChannelRevision && beta==(UpdateSetting("Beta")==1)
+            && (!automatic || UpdateSetting("CheckDays")!=0);
+    }
     private async void CheckRelease(bool automatic) {
         if(checkingRelease) return;
         checkingRelease=true;
+        int revision=releaseChannelRevision;
         bool english=en,beta=UpdateSetting("Beta")==1;
         releaseStatus=T("Проверка GitHub Releases…","Checking GitHub Releases…");
         if(current=="settings") Render();
         try {
             string target=null;
             string result=await Task.Run(()=>ReleaseEngine.Check(english,beta,out target));
-            if(closed || beta!=(UpdateSetting("Beta")==1) || (automatic && UpdateSetting("CheckDays")==0)) {
+            if(!IsCurrentReleaseCheck(revision,beta,automatic)) {
                 releaseStatus=null;
                 return;
             }
             releaseStatus=target==null?result:"Winluma "+target;
-            SetUpdateSetting(beta?"LastBeta":"LastStable",DateTime.UtcNow.Ticks);
+            SetUpdateSetting(ReleaseSchedule.Key(beta),DateTime.UtcNow.Ticks);
             if(target!=null || !automatic) {
                 ReportDialog(T("Обновления Winluma","Winluma updates"),result);
                 if(target!=null && HasUpdater && !closed) StartUpdater(target);
             }
         } catch(Exception e) {
+            if(!IsCurrentReleaseCheck(revision,beta,automatic)) {
+                releaseStatus=null;
+                return;
+            }
             releaseStatus=e.GetBaseException().Message;
             if(!closed && !automatic) MessageBox.Show(this,releaseStatus,Title,MessageBoxButton.OK,MessageBoxImage.Warning);
         }

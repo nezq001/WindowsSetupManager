@@ -61,6 +61,16 @@ internal static class CoreTests
             Check(ProfileEngine.Current("extensions",true)=="Windows default","recover interrupted transaction");
             using(var k=Registry.CurrentUser.OpenSubKey(keyPath,true)) k.SetValue("Hidden","text");
             Reject<InvalidDataException>(()=>ProfileEngine.Preview(keys,true),"registry type mismatch");
+            var nowUtc=new DateTime(2026,12,24,10,0,0,DateTimeKind.Utc);
+            Check(ReleaseSchedule.Key(true)=="LastBeta" && ReleaseSchedule.Key(false)=="LastStable","independent update channels");
+            Check(ReleaseSchedule.Next(0,0,nowUtc)==null && ReleaseSchedule.Next(99,0,nowUtc)==null,"disabled or invalid interval");
+            Check(ReleaseSchedule.Next(1,0,nowUtc)==nowUtc && ReleaseSchedule.Next(7,Int64.MaxValue,nowUtc)==nowUtc,"first check or clock moved back");
+            Check(ReleaseSchedule.Next(1,nowUtc.AddDays(-1).Ticks,nowUtc)==nowUtc &&
+                  ReleaseSchedule.Next(1,nowUtc.AddDays(-1).Ticks+1,nowUtc)==nowUtc.AddTicks(1),"exact daily boundary");
+            Check(ReleaseSchedule.Next(7,nowUtc.AddDays(-2).Ticks,nowUtc)==nowUtc.AddDays(5) &&
+                  ReleaseSchedule.Next(7,nowUtc.AddDays(-8).Ticks,nowUtc)==nowUtc,"weekly check interval");
+            Check(ReleaseSchedule.Describe(false,0,0,nowUtc).Contains("выключена") &&
+                  ReleaseSchedule.Describe(true,7,0,nowUtc).Contains("at startup"),"localized schedule summary");
             Check(ReleaseEngine.CompareStable("v10.0.0","2.99.99")>0 && ReleaseEngine.CompareStable("0.1.0+build.2","v0.1.0")==0,"stable SemVer precedence");
             Check(ReleaseEngine.CompareVersions("1.1.0","1.1.0-rc.9")>0 &&
                   ReleaseEngine.CompareVersions("1.1.0-rc.1","1.1.0-beta.10")>0 &&

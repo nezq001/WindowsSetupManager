@@ -1570,6 +1570,10 @@ namespace Wsm.Tests
                     if(page=="settings" && ReleaseEngine.Version.StartsWith("1.",StringComparison.Ordinal))
                         Assert(Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text.Contains(ReleaseEngine.Version)),
                             "Installed version missing from preferences.");
+                    if(page=="settings")
+                        Assert(Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>
+                            t.Text.Contains("Last successful check") || t.Text.Contains("Последняя успешная проверка")),
+                            "Missing update history in settings.");
                     var active = Field<Dictionary<string,CancellationTokenSource>>("cancellation");
                     foreach (var item in active.Where(kv => kv.Key.StartsWith(page + "/")).ToArray()) item.Value.Cancel();
                 }
