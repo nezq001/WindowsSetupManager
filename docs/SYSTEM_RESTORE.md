@@ -1,7 +1,5 @@
 # Windows restore points
 
-[Recovery card using isolated fixture data](screenshots/system-restore-light.png).
-
 The Recovery page includes a separate **Windows restore points** card. Select **Refresh restore points** to read the local Windows `SystemRestore` provider. The report lists published sequence numbers, descriptions and creation times and distinguishes a complete, partial, unavailable or cancelled read. Descriptions and timestamps remain local. This card is independent of Winluma's service, profile, driver, startup and file journals.
 
 ## Create a restore point

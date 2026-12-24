@@ -20,6 +20,13 @@
 
 ![Обзор системы в разрабатываемой версии Winluma](docs/screenshots/dashboard.png)
 
+<p align="center">
+  <a href="docs/screenshots/drivers.png"><img alt="Драйверы" src="docs/screenshots/drivers.png" width="32%"></a>
+  <a href="docs/screenshots/profiles.png"><img alt="Профили" src="docs/screenshots/profiles.png" width="32%"></a>
+  <a href="docs/screenshots/tweaks.png"><img alt="Настройки Windows" src="docs/screenshots/tweaks.png" width="32%"></a>
+</p>
+<p align="center"><a href="docs/screenshots/drivers.png">Драйверы</a> · <a href="docs/screenshots/profiles.png">Профили</a> · <a href="docs/screenshots/tweaks.png">Настройки Windows</a></p>
+
 <a id="features"></a>
 
 ## Возможности
