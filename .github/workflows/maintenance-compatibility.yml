@@ -24,6 +24,9 @@ jobs:
       - name: Native service recovery on a disposable fixture
         shell: powershell
         run: ./tests/service-lab.ps1
+      - name: Read-only scheduled Startup task inventory on inert fixture
+        shell: powershell
+        run: ./tests/scheduled-task-lab.ps1
       - name: Standard-user cleanup and recovery
         shell: powershell
         run: ./tests/cleanup-user-lab.ps1

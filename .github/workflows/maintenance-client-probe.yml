@@ -81,6 +81,9 @@ jobs:
       - name: Verify disposable SCM service fixture including trigger readback
         shell: powershell
         run: ./tests/service-lab.ps1
+      - name: Verify read-only scheduled Startup inventory on inert disabled task
+        shell: powershell
+        run: ./tests/scheduled-task-lab.ps1
       - name: Verify isolated standard user cleanup and restoration
         shell: powershell
         run: ./tests/cleanup-user-lab.ps1

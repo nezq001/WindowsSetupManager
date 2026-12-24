@@ -1078,7 +1078,7 @@ namespace Wsm
         private static StorageCleanupHistoryItem PreparationHistory(string scope, string id, string path,
             CleanupDestinationAccess access, Func<FileSystemCheckSnapshot[]> volumes)
         {
-            var preparation = new JavaScriptSerializer().Deserialize<ExternalPreparation>(ReadPrivateRecord(path));
+            var preparation = ReadCanonicalRecord<ExternalPreparation>(ReadPrivateRecord(path));
             if (preparation == null || !String.Equals(id, preparation.ItemId, StringComparison.OrdinalIgnoreCase) ||
                 !ValidId(preparation.SessionId) || preparation.VolumeId == Guid.Empty)
                 throw new IOException("Invalid external backup preparation.");
@@ -1176,6 +1176,11 @@ namespace Wsm
                     throw new InvalidOperationException("The reviewed cleanup backup has changed. Refresh the history.");
                 Reconcile(scope, item);
                 if (!item.CanRestore) return item;
+                if (requested.State == "RestorePending" && item.State != "RestorePending")
+                {
+                    item.Message = "The restored file observation changed. Refresh the history before choosing another recovery action.";
+                    return item;
+                }
                 try
                 {
                     using (var archiveGuard = OpenArchiveGuard(item))
@@ -1185,12 +1190,10 @@ namespace Wsm
                     {
                         string archiveHash;
                         var verifiedArchive = VerifyArchive(item, archiveHandle, archive, out archiveHash);
-                        if (PathPresent(item.Path))
+                        if (!PathPresent(item.Path))
                         {
-                            if (!OriginalMatches(item)) throw new IOException("A different file already exists at the original path.");
-                        }
-                        else
-                        {
+                            if (requested.State == "RestorePending" || item.State == "RestorePending")
+                                throw new IOException("The previously observed restored file is absent. Refresh the recovery history.");
                             string temporary = Path.Combine(Path.GetDirectoryName(item.Path), ".wsm-restore-" + Guid.NewGuid().ToString("N"));
                             using (SafeFileHandle handle = OpenNative(temporary, Read | Write | Delete, 0, CreateNew, OpenReparse))
                             using (var output = new FileStream(handle, FileAccess.ReadWrite))
@@ -1226,11 +1229,16 @@ namespace Wsm
                                 }
                             }
                         }
-                        if (!OriginalMatches(item)) throw new IOException("Restored file readback differs from the backup.");
-                        VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
-                        item.State = "Restored";
-                        item.CanRestore = false;
-                        WriteMarker(scope, item, "restored");
+                        // Keep the observed original and archive read-locked through the durable
+                        // completion marker. This also finalizes a crash after original creation.
+                        using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
+                        using (var original = new FileStream(originalHandle, FileAccess.Read))
+                        {
+                            VerifyRestoredOriginal(item, originalHandle, original);
+                            VerifyArchiveUnchanged(item, archiveHandle, archive, verifiedArchive);
+                            EnsureCurrentArchiveVolume(item);
+                            WriteMarker(scope, item, "restored");
+                        }
                         Reconcile(scope, item);
                     }
                 }
@@ -1287,8 +1295,10 @@ namespace Wsm
                     {
                         if (OriginalMatches(item, cancel))
                         {
-                            item.State = MarkerExists(scope, item, "removed") ? "Restored" : "BackupReady";
-                            item.CanRestore = item.State != "Restored";
+                            item.State = MarkerExists(scope, item, "removed") ? "RestorePending" : "BackupReady";
+                            item.CanRestore = true;
+                            if (item.State == "RestorePending")
+                                item.Message = "The original matches the recorded backup. Explicitly verify both files to finalize restoration.";
                         }
                         else { item.State = "Conflict"; item.CanRestore = true; }
                     }
@@ -1437,6 +1447,15 @@ namespace Wsm
                     var archiveIdentity = ArchiveIdentity(item, archiveHandle, archive);
                     item.CanVerifyBackup = true;
                     item.State = intent != null ? "ReleasePending" : "Restored";
+                    bool originalPresent;
+                    try { originalPresent = PathPresent(item.Path); }
+                    catch (DirectoryNotFoundException) { originalPresent = false; }
+                    if (!originalPresent)
+                    {
+                        if (intent == null) item.State = "RestoredOriginalMissing";
+                        item.Message = "Restoration was recorded, but the original is now absent. The archive is retained for review.";
+                        return;
+                    }
                     using (var parents = new DirectoryGuard(Path.GetDirectoryName(item.Path)))
                     using (var originalHandle = OpenOrdinary(item.Path, Read, ShareRead))
                     using (var original = new FileStream(originalHandle, FileAccess.Read))
@@ -1670,7 +1689,7 @@ namespace Wsm
             if (size <= 0 || size > 32768) throw new IOException("Invalid backup release intent.");
             ReleaseEvidence evidence;
             using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, true))
-                evidence = new JavaScriptSerializer().Deserialize<ReleaseEvidence>(reader.ReadToEnd());
+                evidence = ReadCanonicalRecord<ReleaseEvidence>(reader.ReadToEnd());
             if (evidence == null || evidence.ItemId != item.ItemId || evidence.SessionId != item.SessionId ||
                 evidence.Path != item.Path || evidence.Original == null || evidence.Archive == null ||
                 evidence.Archive.Size != item.BackupBytes || evidence.Original.Size != item.SizeBytes ||
@@ -2056,15 +2075,59 @@ namespace Wsm
             using (var handle = OpenOrdinary(path, Read, ShareRead))
             using (var stream = new FileStream(handle, FileAccess.Read))
             {
-                if (Inspect(handle, path).Size > 32768) throw new IOException("Invalid cleanup journal.");
+                long size = Inspect(handle, path).Size;
+                if (size <= 0 || size > 32768) throw new IOException("Invalid cleanup journal.");
                 PrivateFileSecurity(stream);
-                using (var reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
+                var bytes = new byte[(int)size];
+                int offset = 0;
+                while (offset < bytes.Length)
+                {
+                    int read = stream.Read(bytes, offset, bytes.Length - offset);
+                    if (read == 0) throw new IOException("Incomplete cleanup journal.");
+                    offset += read;
+                }
+                if (stream.ReadByte() != -1) throw new IOException("Cleanup journal changed during read.");
+                return new UTF8Encoding(false, true).GetString(bytes);
             }
+        }
+        private static T ReadCanonicalRecord<T>(string json) where T : class
+        {
+            var serializer = new JavaScriptSerializer();
+            var record = serializer.Deserialize<T>(json);
+            if (record == null || !StrictJournalJson.Equivalent(json, serializer.Serialize(record)))
+                throw new IOException("Invalid or noncanonical cleanup journal.");
+            return record;
+        }
+
+        // Exact layouts emitted by alpha.11, alpha.12–14, and alpha.15 onward.
+        // Reconstruct historical layout from typed values, including nested identity,
+        // to reject duplicate keys, unknown fields, ambiguous types and changed casing.
+        private static readonly string[][] LegacyJournalFields = {
+            new[] { "SessionId", "ItemId", "Path", "Category", "BackupPath", "State", "Message", "SizeBytes", "BackupBytes",
+                "CreatedUtc", "CanRestore", "Hash", "Identity" },
+            new[] { "SessionId", "ItemId", "Path", "Category", "BackupPath", "State", "Message", "SizeBytes", "BackupBytes",
+                "CreatedUtc", "CanRestore", "CanReviewRelease", "CanReleaseBackup", "ArchivePresent", "ArchiveReleasedBytes",
+                "FreeBytesBefore", "FreeBytesAfter", "Hash", "BackupHash", "Identity" }
+        };
+        private static StorageCleanupHistoryItem ReadCanonicalJournal(string json)
+        {
+            var serializer = new JavaScriptSerializer();
+            var item = serializer.Deserialize<StorageCleanupHistoryItem>(json);
+            if (item == null) throw new IOException("Invalid cleanup journal.");
+            string canonical = serializer.Serialize(item);
+            if (StrictJournalJson.Equivalent(json, canonical) && ValidHash(item.BackupHash)) return item;
+            var fields = serializer.Deserialize<Dictionary<string, object>>(canonical);
+            foreach (var layout in LegacyJournalFields)
+            {
+                string projected = "{" + String.Join(",", layout.Select(key => serializer.Serialize(key) + ":" + serializer.Serialize(fields[key]))) + "}";
+                if (StrictJournalJson.Equivalent(json, projected) && (!layout.Contains("BackupHash") || ValidHash(item.BackupHash))) return item;
+            }
+            throw new IOException("Invalid or noncanonical cleanup journal.");
         }
         private static StorageCleanupHistoryItem ReadJournal(string scope, string path, CleanupDestinationAccess access,
             Func<FileSystemCheckSnapshot[]> volumes = null)
         {
-            var item = new JavaScriptSerializer().Deserialize<StorageCleanupHistoryItem>(ReadPrivateRecord(path));
+            var item = ReadCanonicalJournal(ReadPrivateRecord(path));
             if (item == null || !ValidId(item.ItemId) || !ValidId(item.SessionId) ||
                 !String.Equals(path, JournalPath(scope, item), StringComparison.OrdinalIgnoreCase) ||
                 item.Identity == null || String.IsNullOrEmpty(item.Identity.SecurityDescriptor) || item.SizeBytes <= 0 || item.SizeBytes > MaxFileBytes ||

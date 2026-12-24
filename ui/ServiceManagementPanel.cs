@@ -278,7 +278,7 @@ namespace Wsm
         {
             var configuration=entry.Configuration;
             var observation=entry.RuntimeObservation;
-            return entry.Supported&&configuration!=null&&configuration.Mode!=ServiceStartupMode.Disabled&&
+            return entry.Supported&&ServiceRuntimeManager.OwnProcess(configuration)&&configuration.Mode!=ServiceStartupMode.Disabled&&
                 String.IsNullOrEmpty(configuration.LoadGroup)&&entry.Dependents!=null&&entry.Dependents.Length==0&&
                 entry.RuntimeUnavailable==null&&observation!=null&&
                 (observation.State==ServiceRuntimeState.Stopped||
@@ -317,6 +317,7 @@ namespace Wsm
                             "A previous recovery request was not confirmed. Restore the original state in Windows Services and refresh the list."):
                         T("Целевое состояние не было зафиксировано в резервной копии. Восстановите исходное состояние в оснастке Windows и обновите список.",
                             "The target observation was not recorded in the backup. Restore the original state in Windows Services and refresh the list.")):
+                    state=="Unavailable"?T("Общий процесс службы не позволяет подтвердить её экземпляр. Восстановите исходное состояние вручную в оснастке Windows, затем обновите список.","The shared service host cannot identify the individual service instance. Restore the original state manually in Windows Services, then refresh the list."):
                     state=="Changed"?T("Состояние соответствует ожидаемому изменению. Можно проверить возможность восстановления.","The state matches the expected change. Recovery conditions can be checked."):
                     T("Конфликт конфигурации, процесса или состояния. Резервная копия сохранена.","Configuration, process or state conflict. Recovery backup retained.");
                 panel.Children.Add(Txt(message,13,Muted,false));
@@ -348,7 +349,9 @@ namespace Wsm
                     if(PreviewConfirm(title,summary,action)){bool english=en;RunServiceRuntimeAction(title,true,
                         cancellation=>ServiceRuntimeManager.Apply(entry.Configuration,entry.RuntimeObservation,target,english,cancellation));}
                 },false);button.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(button);
-            }else if(!String.IsNullOrEmpty(entry.RuntimeUnavailable))
+            }else if(!ServiceRuntimeManager.OwnProcess(entry.Configuration))
+                panel.Children.Add(Txt(T("Управление состоянием доступно только для служб с собственным процессом.","Runtime controls require a service with its own process."),13,Muted,false));
+            else if(!String.IsNullOrEmpty(entry.RuntimeUnavailable))
                 panel.Children.Add(Txt(T("Запуск и остановка недоступны: ","Start and stop unavailable: ")+entry.RuntimeUnavailable,13,Muted,false));
         }
 

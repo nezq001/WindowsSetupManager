@@ -112,12 +112,14 @@ namespace Wsm
 
         public static string Maintain(string id, bool en)
         {
-            if (id == "maint.protection" || id == "maint.services")
+            if (id == "maint.protection" || id == "maint.services" || id == "maint.tasks")
             {
-                bool services = id == "maint.services";
-                string exe = SystemFile(services ? "mmc.exe" : "SystemPropertiesProtection.exe");
+                bool managementConsole = id == "maint.services" || id == "maint.tasks";
+                string exe = SystemFile(managementConsole ? "mmc.exe" : "SystemPropertiesProtection.exe");
                 if (!File.Exists(exe)) throw new FileNotFoundException(exe);
-                var start = new ProcessStartInfo(exe, services ? "\"" + SystemFile("services.msc") + "\"" : "")
+                string snapIn=managementConsole?SystemFile(id=="maint.services"?"services.msc":"taskschd.msc"):null;
+                if(snapIn!=null&&!File.Exists(snapIn))throw new FileNotFoundException(snapIn);
+                var start = new ProcessStartInfo(exe, managementConsole ? "\"" + snapIn + "\"" : "")
                 { WorkingDirectory = Environment.SystemDirectory, UseShellExecute = true };
                 using (Process.Start(start)) {}
                 return T(en, "Запрошено открытие системного окна Windows.", "Requested the Windows management window.");

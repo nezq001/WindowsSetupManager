@@ -220,13 +220,18 @@ namespace Wsm
                     }
                     if(observed!=null)item.ObservedState=observed.State;
                     if(current==null||observed==null){item.Status=ServiceRecoveryReviewStatus.ObservationUnavailable;return;}
-                    item.RunningIdentityDiffersOrUnavailable=backup.Target==ServiceRuntimeState.Running&&
+                    item.RunningIdentityDiffersOrUnavailable=ServiceRuntimeManager.OwnProcess(current)&&backup.Target==ServiceRuntimeState.Running&&
                         backup.VerifiedTarget!=null&&observed.State==ServiceRuntimeState.Running&&
                         !backup.VerifiedTarget.SameRunningInstance(observed);
                     item.ObservedRecoveryStatus=ServiceRuntimeManager.RecoveryStatus(backup,current,observed);
                     if(item.ObservedRecoveryStatus=="Conflict"){item.Status=ServiceRecoveryReviewStatus.Conflict;return;}
                     if(item.ObservedRecoveryStatus=="Unverified"){item.Status=ServiceRecoveryReviewStatus.Unverified;return;}
                     if(item.ObservedRecoveryStatus=="Pending"){item.Status=ServiceRecoveryReviewStatus.Pending;return;}
+                    if(item.ObservedRecoveryStatus=="Unavailable"){
+                        item.Status=ServiceRecoveryReviewStatus.Blocked;
+                        item.Detail="Shared-process runtime recovery requires manual review; a host process identity cannot verify the individual service instance.";
+                        return;
+                    }
                     if(Interlocked(item))return;
                     if(item.ObservedRecoveryStatus=="Original"){
                         var confirmedConfiguration=service.Read();

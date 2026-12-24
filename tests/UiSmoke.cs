@@ -378,6 +378,14 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,layoutLabel)&&b.IsEnabled&&
                 System.Windows.Automation.AutomationProperties.GetName(b).StartsWith(layoutLabel+" ",StringComparison.Ordinal)),
                 "Ready local volume lacks accessible read-only disk layout entry point.");
+            var dirtyFixture=HealthFixture<StorageVolumeInfo>(new Dictionary<string,object>{
+                {"Name",@"T:\"},{"Kind",DriveType.Fixed},{"Format","NTFS"},{"TotalBytes",1073741824L},
+                {"FreeBytes",536870912L},{"AvailableBytes",536870912L}});
+            var dirtyRow=new StackPanel();Call("AddVolumeDirtyCheck",dirtyRow,dirtyFixture);
+            string dirtyLabel=english?"Filesystem dirty flag":"Флаг состояния файловой системы";
+            Assert(Descendants<Button>(dirtyRow).Single(b=>Equals(b.Content,dirtyLabel)).IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(Descendants<Button>(dirtyRow).Single())==dirtyLabel+@" T:\",
+                "Eligible NTFS fixture lacks the exact accessible read-only dirty flag action.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Analyze large files":"Анализ больших файлов")),"Missing read-only large-file tool.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Storage events":"События накопителей")),"Missing read-only storage event diagnostics.");
             var categoryButtons=Descendants<Button>(panel).Where(b=>Equals(b.Content,english?"Select category":"Выбрать категорию")).ToArray();
@@ -443,6 +451,12 @@ namespace Wsm.Tests
             var releaseButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")).ToArray();
             Assert(releaseButtons.Length==1&&releaseButtons[0].IsEnabled==StorageCleanup.CanMutate,"Only a finalized redundant backup should offer archive release with the correct elevation gate.");
             Assert(Descendants<Button>(historyPanel).Count(b=>Equals(b.Content,english?"Restore…":"Восстановить…"))==1,"Only the removed fixture should offer restoration.");
+            var finalizePanel=new StackPanel();
+            Call("RenderCleanupHistorySession",finalizePanel,new[]{new StorageCleanupHistoryItem{State="RestorePending",Path=first.Path,BackupPath=first.Path+".gz",CanRestore=true},
+                new StorageCleanupHistoryItem{State="RestoredOriginalMissing",Path=second.Path,BackupPath=second.Path+".gz"}});
+            Assert(Descendants<Button>(finalizePanel).Count(b=>Equals(b.Content,english?"Finalize restore…":"Завершить восстановление…"))==1&&
+                !Descendants<Button>(finalizePanel).Any(b=>Equals(b.Content,english?"Restore…":"Восстановить…")||Equals(b.Content,english?"Release restored backup…":"Удалить архив восстановления…")),
+                "Interrupted cleanup restoration offers only finalization and the finalized missing original offers no file mutation.");
             var verifyButtons=Descendants<Button>(historyPanel).Where(b=>Equals(b.Content,english?"Verify backup…":"Проверить копию…")).ToArray();
             Assert(verifyButtons.Length==2&&verifyButtons.All(b=>b.IsEnabled)&&verifyButtons.All(b=>
                 System.Windows.Automation.AutomationProperties.GetName(b).Contains("winquora-ui-fixture-")),
@@ -577,6 +591,79 @@ namespace Wsm.Tests
                 "Cancelled archive review accepted late verification or retained its pending request.");
             Assert(keys.All(key=>option(key).IsEnabled)&&age().IsEnabled&&scan().IsEnabled,"Scan filters did not become available after cancelling review.");
             typeof(Shell).GetField("cleanupReleaseReviewNote",Private).SetValue(window,null);
+        }
+
+        private static void ScheduledStartupTaskSelection(bool english)
+        {
+            string title=english?"Scheduled Startup tasks":"Задачи автозагрузки Windows";
+            string readLabel=english?"Read Startup tasks":"Прочитать задачи автозагрузки";
+            string cancelLabel=english?"Cancel task read":"Отменить чтение задач";
+            string openLabel=english?"Open Task Scheduler":"Открыть Планировщик заданий";
+            Func<Border> card=()=>Field<StackPanel>("body").Children.OfType<Border>().Single(x=>Descendants<TextBlock>(x).Any(t=>t.Text==title));
+            Call("Go","startup");Pump();
+            Assert(Field<Task<ScheduledStartupInventory>>("startupTaskRead")==null&&
+                Descendants<Button>(card()).Single(b=>Equals(b.Content,readLabel)).IsEnabled&&
+                Descendants<Button>(card()).Single(b=>Equals(b.Content,openLabel)).IsEnabled,
+                "Scheduled task inventory must read and open Task Scheduler only on explicit request.");
+            var boot=HealthFixture<ScheduledStartupTrigger>(new Dictionary<string,object>{{"Kind","BootTrigger"},{"Enabled",true}});
+            var logon=HealthFixture<ScheduledStartupTrigger>(new Dictionary<string,object>{{"Kind","LogonTrigger"},{"Enabled",true},{"LogonUser",ScheduledTaskPrincipal.CurrentUser}});
+            var action=HealthFixture<ScheduledStartupAction>(new Dictionary<string,object>{{"Kind","Exec"},{"ExecPath",@"C:\fixture\app.exe"}});
+            var entries=Enumerable.Range(0,10).Select(i=>HealthFixture<ScheduledStartupEntry>(new Dictionary<string,object>{
+                {"Path",@"\Fixture\Task"+i.ToString("D2")},{"Name","Task"+i.ToString("D2")},
+                {"Classification",i==9?ScheduledStartupClassification.Unclassified:ScheduledStartupClassification.BootOrLogon},
+                {"Enabled",i!=9},{"State",3},{"LastRunLocal",new DateTime(2026,1,2,3,4,5)},
+                {"NextRunLocal",new DateTime(2026,1,3,4,5,6)},{"LastResult",7u},
+                {"Principal",i==0?ScheduledTaskPrincipal.CurrentUser:i==9?ScheduledTaskPrincipal.Unknown:ScheduledTaskPrincipal.System},
+                {"RunLevel","LeastPrivilege"},{"Triggers",new[]{i==0?logon:boot}},{"Actions",new[]{action}},{"Incomplete",i==9}
+            })).ToArray();
+            var snapshot=HealthFixture<ScheduledStartupInventory>(new Dictionary<string,object>{
+                {"Status",ScheduledStartupStatus.Partial},{"ObservedUtc",DateTime.UtcNow},{"FoldersReviewed",4},{"TasksReviewed",13},
+                {"OtherTasks",3},{"UnclassifiedTasks",2},{"IncompleteTasks",3},{"InaccessibleFolders",1},{"LimitReached",true},{"Entries",entries}});
+            typeof(Shell).GetField("startupTaskSnapshot",Private).SetValue(window,snapshot);
+            Call("Go","startup");Pump();var view=card();
+            Func<string,bool> text=value=>Descendants<TextBlock>(view).Any(t=>t.Text.Contains(value));
+            Assert(text(english?"Inventory is partial.":"Список неполный.")&&
+                text(english?"Folders reviewed: 4 · Tasks reviewed: 13 · Other tasks: 3":"Проверено папок: 4 · Проверено задач: 13 · Прочие задачи: 3")&&
+                text(english?"Unclassified: 2 · Incomplete entries: 3 · Inaccessible folders: 1":"Неклассифицированные: 2 · Неполные записи: 3 · Недоступные папки: 1")&&
+                text(english?"The read reached a limit. Coverage is incomplete.":"Достигнут предел чтения. Покрытие неполное."),
+                "Scheduled task inventory omitted partial or observed counts.");
+            Assert(text(entries[0].Path)&&text(english?"Enabled: Yes":"Включена: Да")&&text(english?"State (Windows code): 3":"Состояние (код Windows): 3")&&
+                text(english?"Principal: Current user":"Учетная запись: Текущий пользователь")&&text("LogonTrigger")&&
+                text(@"Exec · C:\fixture\app.exe")&&text("0x00000007")&&text("2026-01-02 03:04:05"),
+                "Scheduled task UI omitted exact task identity, observed state, principal, trigger or executable path.");
+            Assert(!text("Arguments:")&&!text("Аргументы:"),"Scheduled task UI exposes action arguments.");
+            Assert(text(english?"Matching: 10 of 10 · Page 1/2":"Совпадений: 10 из 10 · Страница 1/2")&&
+                text(entries[7].Path)&&!text(entries[8].Path),"Scheduled startup task first page is not bounded.");
+            var next=Descendants<Button>(view).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==(english?"Next tasks":"Следующие задачи"));
+            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Assert(text(entries[8].Path)&&text(entries[9].Path)&&!text(entries[0].Path)&&
+                text(english?"Matching: 10 of 10 · Page 2/2":"Совпадений: 10 из 10 · Страница 2/2"),"Task pagination omitted the final entries.");
+            var searchBox=Descendants<TextBox>(view).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==
+                (english?"Search tasks by name or path":"Поиск задачи по имени или пути"));
+            searchBox.Text="task00";Pump();
+            Assert(text(entries[0].Path)&&!text(entries[8].Path)&&
+                text(english?"Matching: 1 of 10 · Page 1/1":"Совпадений: 1 из 10 · Страница 1/1")&&
+                Object.ReferenceEquals(searchBox,Descendants<TextBox>(view).Single()),"Task path/name filtering lost focus or matching identity.");
+            Assert(Descendants<Button>(view).Count()==4,"Read-only task card exposes an unexpected action.");
+            typeof(Shell).GetField("startupTaskSnapshot",Private).SetValue(window,null);
+            typeof(Shell).GetField("startupTaskQuery",Private).SetValue(window,"");
+            var pending=new TaskCompletionSource<ScheduledStartupInventory>();var source=new CancellationTokenSource();
+            typeof(Shell).GetField("startupTaskRead",Private).SetValue(window,pending.Task);
+            typeof(Shell).GetField("startupTaskCancellation",Private).SetValue(window,source);
+            Call("Go","startup");Pump();Call("Go","startup");Pump();view=card();
+            Assert(Object.ReferenceEquals(Field<Task<ScheduledStartupInventory>>("startupTaskRead"),pending.Task)&&
+                !Descendants<Button>(view).Single(b=>Equals(b.Content,readLabel)).IsEnabled,"Pending task inventory was duplicated.");
+            Call("CompleteStartupTaskRead",pending.Task,source);
+            Descendants<Button>(view).Single(b=>Equals(b.Content,cancelLabel)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(source.IsCancellationRequested,"Scheduled task cancellation did not signal the reader.");
+            typeof(ScheduledStartupInventory).GetProperty("Status").SetValue(snapshot,ScheduledStartupStatus.Cancelled,null);
+            pending.SetResult(snapshot);Pump();view=card();
+            Assert(Field<Task<ScheduledStartupInventory>>("startupTaskRead")==null&&Field<CancellationTokenSource>("startupTaskCancellation")==null&&
+                Descendants<TextBlock>(view).Any(t=>t.Text==(english?"Task read cancelled.":"Чтение задач отменено."))&&
+                Descendants<Button>(view).Single(b=>Equals(b.Content,readLabel)).IsEnabled,
+                "Cancelled task inventory did not retain status and restore refresh availability.");
+            typeof(Shell).GetField("startupTaskSnapshot",Private).SetValue(window,null);
+            typeof(Shell).GetField("startupTaskNote",Private).SetValue(window,null);
         }
 
         private static void StartupFolderSelection(bool english)
@@ -1176,7 +1263,7 @@ namespace Wsm.Tests
         private static void RuntimeServiceSelection(bool english)
         {
             var config=new ServiceSnapshot{Name="MapsBroker",DisplayName="Fixture only",BinaryPath=@"C:\Windows\System32\svchost.exe",
-                Account="LocalSystem",LoadGroup="",Dependencies=new string[0],ServiceType=0x20,ErrorControl=1,Mode=ServiceStartupMode.Manual};
+                Account="LocalSystem",LoadGroup="",Dependencies=new string[0],ServiceType=0x10,ErrorControl=1,Mode=ServiceStartupMode.Manual};
             var stopped=new ServiceRuntimeObservation{State=ServiceRuntimeState.Stopped};
             var running=new ServiceRuntimeObservation{State=ServiceRuntimeState.Running,CanStop=true,ProcessId=1,ProcessCreationFileTime=1};
             var entry=new ServiceEntry{Name=config.Name,DisplayName=config.DisplayName,State="Stopped",Supported=true,Configuration=config,
@@ -1220,6 +1307,16 @@ namespace Wsm.Tests
             Assert(button(startupRestore),"Observed original startup configuration permits journal finalization.");
             entry.Backup=null;entry.Dependents=new[]{"FixtureDependent"};detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
             Assert(!button(start)&&!button(stop)&&!button(review),"Dependent services suppress runtime changes while no journal is recorded.");
+            entry.Dependents=new string[0];config.ServiceType=0x20;entry.Configuration=config;entry.RuntimeObservation=running;entry.State="Running";
+            detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(start)&&!button(stop),"Shared service hosts cannot be controlled by runtime actions.");
+            entry.RuntimeBackup=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=config,Original=stopped,
+                Target=ServiceRuntimeState.Running,VerifiedTarget=running};
+            detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(!button(restore)&&button(review),"Legacy shared-host target exposes review without inverse control.");
+            entry.RuntimeObservation=stopped;entry.State="Stopped";detail.Children.Clear();Call("ShowServiceDetail",detail,entry,true);
+            Assert(button(restore)&&!button(start)&&!button(stop),"Legacy shared-host observed original permits explicit journal finalization.");
+            entry.RuntimeBackup=null;
             entry.Supported=false;entry.Error="Fixture journal unavailable";detail.Children.Clear();Call("ShowServiceDetail",detail,entry,false);
             Assert(button(review)&&!button(start)&&!button(stop),"A supported catalog name with an unreadable journal retains read-only review under normal rights.");
         }
@@ -1293,6 +1390,7 @@ namespace Wsm.Tests
                     CleanupMinimumAgeSelection(english);
                     CleanupCandidateFiltering(english);
                     StartupFolderSelection(english);
+                    ScheduledStartupTaskSelection(english);
                     CleanupScanBreakdown(english);
                     CleanupExclusionsSelection(english);
                     RestorePointSelection(english);

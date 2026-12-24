@@ -518,6 +518,10 @@ namespace Wsm
                 state=RecoveryStatus.Unresolved;
                 detail=T("Служба меняет состояние. Дождитесь устойчивого состояния и обновите перечень.",
                     "The service is transitioning. Wait for a stable state and refresh.");
+            }else if(entry.RuntimeBackupStatus=="Unavailable"&&!ServiceRuntimeManager.OwnProcess(entry.Configuration)){
+                state=RecoveryStatus.Unavailable;
+                detail=T("Запись относится к общей служебной группе. Исходное состояние можно проверить через Windows и явно завершить журнал после его восстановления.",
+                    "The record belongs to a shared service host. Review the original state in Windows and explicitly finalize the journal after it has been restored.");
             }else if(entry.RuntimeBackupStatus=="Changed"){
                 bool blocked=entry.RuntimeUnavailable!=null||entry.Dependents==null||entry.Dependents.Length!=0||
                     !String.IsNullOrEmpty(entry.Configuration.LoadGroup)||entry.Configuration.Mode==ServiceStartupMode.Disabled||
@@ -568,6 +572,16 @@ namespace Wsm
                         T("Файл восстановлен; архив присутствует","File restored; archive present");
                     detail=T("Проверка оригинала и архива для удаления резервной копии выполняется отдельно в модуле очистки.",
                         "Review the original and archive separately in Storage cleanup before releasing the backup.");
+                }else if(entry.State=="RestorePending"&&entry.CanRestore&&entry.ArchivePresent){
+                    state=RecoveryStatus.FinalizeReview;
+                    observation=T("Исходный файл совпадает с копией; завершение не записано","Original matches backup; completion is unrecorded");
+                    detail=T("Проверьте файл и архив и явно завершите восстановление в журнале очистки.",
+                        "Verify the original and archive and explicitly finalize the restore in cleanup history.");
+                }else if(entry.State=="RestoredOriginalMissing"){
+                    state=RecoveryStatus.Unresolved;
+                    observation=T("Восстановление записано; исходный файл сейчас отсутствует","Restore recorded; original currently absent");
+                    detail=T("Архив сохранён для проверки; завершённый откат автоматически не повторяется.",
+                        "The retained archive is available for verification; completed restore is not automatically repeated.");
                 }else if(entry.CanRestore&&entry.ArchivePresent&&(entry.State=="Removed"||entry.State=="Uncertain"||entry.State=="BackupReady")){
                     state=RecoveryStatus.RollbackReview;
                     observation=entry.State=="Removed"?T("Файл удалён; архив присутствует","File removed; archive present"):

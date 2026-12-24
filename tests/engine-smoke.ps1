@@ -57,6 +57,11 @@ class ReadOnlyProbe {
         var startupFolder=StartupFolderManager.List(System.Threading.CancellationToken.None);
         if(startupFolder.Entries==null||(!startupFolder.IsAvailable&&startupFolder.Entries.Any(e=>e.CanDisable||e.CanRestore)))return 17;
         Console.WriteLine("startup folder: {0} entries, available={1}, limited={2}",startupFolder.Entries.Length,startupFolder.IsAvailable,startupFolder.IsLimited);
+        var startupTasks=ScheduledStartupTasks.Read(System.Threading.CancellationToken.None);
+        if(startupTasks.Entries==null||startupTasks.TasksReviewed>2048||startupTasks.FoldersReviewed>512||
+            startupTasks.Entries.Length+startupTasks.OtherTasks!=startupTasks.TasksReviewed)return 18;
+        Console.WriteLine("startup tasks: {0} entries, {1} reviewed tasks, {2} folders, status={3}",startupTasks.Entries.Length,
+            startupTasks.TasksReviewed,startupTasks.FoldersReviewed,startupTasks.Status);
         var trimVolume=StorageVolumeInventory.Read(System.Threading.CancellationToken.None).FirstOrDefault(VolumeTrimDiagnostics.Eligible);
         if(trimVolume!=null){
             var trim=VolumeTrimDiagnostics.Read(trimVolume,System.Threading.CancellationToken.None);
@@ -66,6 +71,13 @@ class ReadOnlyProbe {
             if(layout.Extents==null||layout.Extents.Length>256||
                 (layout.Status==VolumeExtentStatus.Reported)!=(layout.Extents.Length>0))return 16;
             Console.WriteLine("volume disk extents: status={0}, extents={1}, disk numbers={2}",layout.Status,layout.Extents.Length,layout.Extents.Select(e=>e.DiskNumber).Distinct().Count());
+        }
+        var dirtyVolume=StorageVolumeInventory.Read(System.Threading.CancellationToken.None).FirstOrDefault(VolumeDirtyDiagnostics.Eligible);
+        if(dirtyVolume!=null){
+            var dirty=VolumeDirtyDiagnostics.Read(dirtyVolume,System.Threading.CancellationToken.None);
+            if((dirty.Status==VolumeDirtyStatus.Reported)!=dirty.Dirty.HasValue)return 19;
+            Console.WriteLine("filesystem dirty flag: status={0}, indicator={1}, native error={2}",dirty.Status,
+                dirty.Dirty.HasValue?dirty.Dirty.Value.ToString():"unavailable",dirty.NativeError);
         }
         try { SystemEngine.Read("home",true,new System.Threading.CancellationToken(true)); return 8; } catch(OperationCanceledException) {}
         try { SystemEngine.Run("not-permitted",true); return 3; } catch(ArgumentException) {}

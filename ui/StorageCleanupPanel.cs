@@ -204,7 +204,9 @@ namespace Wsm
             {
                 case "Removed": return T("Удалён, сохранена копия", "Removed, backup retained");
                 case "BackupReady": return T("Резервная копия готова", "Backup ready");
+                case "RestorePending": return T("Восстановление требует завершения", "Restore completion pending");
                 case "Restored": return T("Восстановлен", "Restored");
+                case "RestoredOriginalMissing": return T("Восстановление записано, файл отсутствует", "Restore recorded, original missing");
                 case "Released": return T("Восстановлен, архив удалён", "Restored, archive released");
                 case "ReleasePending": return T("Удаление архива требует проверки", "Archive release needs review");
                 case "BackupUnavailable": return T("Резервная копия недоступна", "Backup unavailable");
@@ -1482,7 +1484,8 @@ namespace Wsm
                     }
                     if (item.CanRestore && item.State != "BackupUnavailable" && !item.ArchiveVolumeUnavailable)
                     {
-                        var restore = Btn(T("Восстановить…", "Restore…"), () => ConfirmCleanupRestore(new[] { item }), false);
+                        var restore = Btn(item.State == "RestorePending" ? T("Завершить восстановление…", "Finalize restore…") : T("Восстановить…", "Restore…"),
+                            () => ConfirmCleanupRestore(new[] { item }), false);
                         restore.IsEnabled = cleanupScan == null && !CleanupArchiveWorkRunning() && cleanupDestinationRead == null && StorageCleanup.CanMutate;
                         restore.HorizontalAlignment = HorizontalAlignment.Left;
                         restore.Margin = new Thickness(0, 4, 0, 0);
@@ -1510,18 +1513,19 @@ namespace Wsm
             if (cleanupScan != null || CleanupArchiveWorkRunning() || cleanupDestinationRead != null || !StorageCleanup.CanMutate || items.Length == 0 ||
                 items.Any(item => !item.CanRestore || item.State == "BackupUnavailable" || item.ArchiveVolumeUnavailable)) return;
             var detail = new StringBuilder();
-            detail.AppendLine(T("Восстановление вернёт файлы по исходным путям, если пути и резервные копии пройдут проверку. Существующие файлы не будут перезаписаны.",
-                "Restore returns files to their original paths after validating the paths and backups. Existing files will never be overwritten."));
+            detail.AppendLine(T("Восстановление вернёт файлы по исходным путям, если пути и резервные копии пройдут проверку. Для уже совпадающего оригинала незавершённая операция может быть подтверждена без изменения файла. Существующие файлы не будут перезаписаны.",
+                "Restore returns files to their original paths after validating the paths and backups. A pending restore can be finalized without changing an already matching original. Existing files will never be overwritten."));
             foreach (var item in items)
             {
                 detail.AppendLine();
-                detail.AppendLine(T("Восстановить: ", "Restore: ") + item.Path);
+                detail.AppendLine((item.State == "RestorePending" ? T("Проверить и завершить: ", "Verify and finalize: ") : T("Восстановить: ", "Restore: ")) + item.Path);
                 detail.AppendLine(T("Из копии: ", "From backup: ") + item.BackupPath);
                 string archiveVolume = CleanupArchiveVolumeText(item);
                 if (!String.IsNullOrEmpty(archiveVolume)) detail.AppendLine(archiveVolume);
             }
-            string title = T("Подтвердить восстановление", "Confirm restore");
-            if (!PreviewConfirm(title, detail.ToString(), T("Восстановить", "Restore"))) return;
+            bool finalizeOnly = items.All(item => item.State == "RestorePending");
+            string title = finalizeOnly ? T("Подтвердить завершение восстановления", "Confirm restore finalization") : T("Подтвердить восстановление", "Confirm restore");
+            if (!PreviewConfirm(title, detail.ToString(), finalizeOnly ? T("Завершить", "Finalize") : T("Восстановить", "Restore"))) return;
             cleanupPreview = null;
             cleanupSelected.Clear();
             cleanupScanNote = T("Выполните новое сканирование после восстановления.", "Scan again after restoring files.");

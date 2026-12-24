@@ -56,6 +56,7 @@ internal static class RecoveryOverviewTests
     private static ServiceEntry RuntimeService(string name,string observation)
     {
         var config=Configuration(name,ServiceStartupMode.Manual);
+        config.ServiceType=0x10;
         var stopped=new ServiceRuntimeObservation{State=ServiceRuntimeState.Stopped};
         var running=Running();
         var backup=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=config,Original=stopped,
@@ -197,6 +198,10 @@ internal static class RecoveryOverviewTests
             storage.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==2,
             "storage restore review, archive review, conflict, unavailable, completed and unresolved");
         Check(storage.Items.Count(i=>!i.Recorded)==1,"archive without readable session is not counted as a recorded transaction");
+        var pendingRestore=Empty();pendingRestore.Storage=()=>new[]{Storage("RestorePending",true,false,true),Storage("RestoredOriginalMissing",false,false,true)};
+        var pendingStorage=Section(RecoveryOverview.Read(pendingRestore,CancellationToken.None),RecoveryModule.StorageCleanup);
+        Check(pendingStorage.Items.Count(i=>i.Status==RecoveryStatus.FinalizeReview)==1&&pendingStorage.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==1,
+            "cleanup interruption and finalized missing original have distinct recovery statuses");
         var detached=Storage("Removed",true,true,true);detached.ArchiveVolumeId=Guid.NewGuid();detached.ArchiveVolumeUnavailable=true;
         var detachedReleased=Storage("Released",false,false,false);detachedReleased.ArchiveVolumeUnavailable=true;
         var external=Empty();external.Storage=()=>new[]{detached,detachedReleased};
@@ -239,6 +244,10 @@ internal static class RecoveryOverviewTests
             checks.Items.Count(i=>i.Status==RecoveryStatus.Conflict)==2&&
             checks.Items.Count(i=>i.Status==RecoveryStatus.Unresolved)==3,
             "service unavailable observations, blocked runtime rollback, natural finalization and interlocked journals");
+        var shared=RuntimeService("Fax","Changed");shared.Configuration.ServiceType=0x20;shared.RuntimeBackup.Configuration.ServiceType=0x20;
+        providers=Empty();providers.Services=token=>new[]{shared};
+        Check(Section(RecoveryOverview.Read(providers,CancellationToken.None),RecoveryModule.Services).Items.Single().Status==RecoveryStatus.Unavailable,
+            "legacy shared-host target remains manual recovery in overview");
 
         providers=Empty();
         providers.ProfileHistory=()=>{throw new IOException(OriginalPath+" "+Secret);};

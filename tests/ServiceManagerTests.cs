@@ -251,6 +251,18 @@ internal static class ServiceManagerTests
         Check(encoded.Contains("\"CreatedUtcTicks\":"+exact.ToString(CultureInfo.InvariantCulture))&&
             !encoded.Contains("\"CreatedUtc\":")&&record.Matches(decoded)&&decoded.CreatedUtc.Value.Ticks==exact&&
             decoded.CreatedUtc.Value.Kind==DateTimeKind.Utc,"startup creation ticks survive exact numeric JSON serialization");
+        Check(record.Matches(ServiceManager.RegistryServiceBackups.Decode(encoded,original.Name)),"canonical startup journal roundtrip");
+        var old1=json.Serialize(new {Version=1,record.Id,record.Original,record.Target});
+        var old2=json.Serialize(new {Version=2,record.Id,record.Original,record.Target,VerifiedTarget=true,RestorePending=false});
+        Check(ServiceManager.RegistryServiceBackups.Decode(old1,original.Name).Version==1&&
+            ServiceManager.RegistryServiceBackups.Decode(old2,original.Name).VerifiedTarget,"actual historical startup writer shapes accepted");
+        Reject(()=>ServiceManager.RegistryServiceBackups.Decode(encoded.Replace("\"VerifiedTarget\":false","\"VerifiedTarget\":true,\"VerifiedTarget\":false"),original.Name),
+            "duplicate startup verification flag rejected");
+        Reject(()=>ServiceManager.RegistryServiceBackups.Decode(encoded.Replace("\"ServiceType\":32","\"ServiceType\":\"32\""),original.Name),
+            "nested startup scalar coercion rejected");
+        Reject(()=>ServiceManager.RegistryServiceBackups.Decode(encoded.Replace("\"Delayed\":true","\"Delayed\":true,\"Delayed\":true"),original.Name),
+            "duplicate nested startup configuration field rejected");
+        Reject(()=>ServiceManager.RegistryServiceBackups.Decode(encoded.Insert(encoded.Length-1,",\"extra\":0"),original.Name),"unknown startup field rejected");
         var verified=decoded.WithVerifiedTarget();
         var pending=verified.WithRestorePending();
         Check(verified.CreatedUtcTicks==exact&&pending.CreatedUtcTicks==exact&&

@@ -37,6 +37,12 @@ The engine uses the fixed read-only `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS` query
 - [IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_volume_get_volume_disk_extents)
 - [DISK_EXTENT](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-disk_extent)
 
+## NTFS dirty flag
+
+Choose **Filesystem dirty flag** for a ready local NTFS volume to read the Windows dirty-bit observation. Winquora obtains a read-only filesystem-volume handle and calls `FSCTL_IS_VOLUME_DIRTY`. It accepts exactly the returned DWORD, reports the dirty bit and raw hexadecimal flags, and verifies the mounted-volume identity before and after the native call. Access denied, unsupported and cancelled queries are shown separately from a reported clear flag. The query does not mark, lock, dismount or repair the volume. A complete filesystem integrity check is available separately.
+
+- [FSCTL_IS_VOLUME_DIRTY](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/fsctl-is-volume-dirty)
+
 Microsoft's documented Windows interfaces
 
 - [MSFT_PhysicalDisk](https://learn.microsoft.com/en-us/windows-hardware/drivers/storage/msft-physicaldisk)

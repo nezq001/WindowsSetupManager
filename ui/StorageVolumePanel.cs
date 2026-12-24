@@ -59,6 +59,7 @@ namespace Wsm
                     AddReadOnlyFileSystemCheck(row,volume);
                     AddVolumeTrimCheck(row,volume);
                     AddVolumeExtentCheck(row,volume);
+                    AddVolumeDirtyCheck(row,volume);
                     rows.Children.Add(new Border{Child=row,Width=296,Background=Bg,BorderBrush=Line,BorderThickness=new Thickness(1),
                         CornerRadius=new CornerRadius(6),Padding=new Thickness(10),Margin=new Thickness(0,6,8,4)});
                 }

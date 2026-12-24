@@ -37,6 +37,10 @@ internal static class FileSystemLab
             layout.Status==VolumeExtentStatus.MoreData)&&(layout.Status==VolumeExtentStatus.Reported)==(layout.Extents.Length>0),
             "native disk extent observation binds exact hosted volume and reports complete or unavailable layout");
         Console.WriteLine("Native volume disk extents: "+layout.Status+"; extents: "+layout.Extents.Length+"; disk numbers: "+layout.Extents.Select(e=>e.DiskNumber).Distinct().Count());
+        var dirty=VolumeDirtyDiagnostics.Read(volume,CancellationToken.None);
+        Check(dirty.VolumeId==preview.VolumeId&&dirty.Status==VolumeDirtyStatus.Reported&&dirty.Dirty.HasValue&&dirty.Flags.HasValue,
+            "native read-only dirty flag query binds the exact hosted NTFS volume and returns a DWORD");
+        Console.WriteLine("Native filesystem dirty flag: "+dirty.Dirty.Value+"; flags: 0x"+dirty.Flags.Value.ToString("X8"));
         var result=FileSystemCheck.Run(preview,CancellationToken.None);
         Console.WriteLine("Native process outcome: "+result.Outcome+"; raw exit code: "+
             (result.ExitCode.HasValue?result.ExitCode.Value.ToString():"unavailable")+

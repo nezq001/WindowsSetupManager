@@ -98,7 +98,7 @@ internal static class ServiceRuntimeTests
     private static ServiceSnapshot Configuration(string name,string[] dependencies)
     {
         return new ServiceSnapshot{Name=name,DisplayName="Fixture "+name,BinaryPath=@"C:\Windows\fixture.exe",
-            Account="LocalSystem",LoadGroup="",Dependencies=dependencies,ServiceType=0x20,
+            Account="LocalSystem",LoadGroup="",Dependencies=dependencies,ServiceType=0x10,
             Mode=ServiceStartupMode.Manual,ErrorControl=1};
     }
     private static ServiceRuntimeObservation Stopped(){return new ServiceRuntimeObservation{State=ServiceRuntimeState.Stopped};}
@@ -482,6 +482,21 @@ internal static class ServiceRuntimeTests
         store.AfterBeginRestore=null;
         Check(store.Record==null&&service.Observation.State==ServiceRuntimeState.Stopped,"legacy verified runtime backup can be restored");
 
+        var shared=Configuration("MapsBroker",new[]{"RpcSs"});shared.ServiceType=0x20;
+        service.Configuration=shared;service.Observation=Stopped();before=service.Transitions;
+        Reject(()=>Apply(backend,store,service.Observation,ServiceRuntimeState.Running),"shared process start refused");
+        service.Observation=running;
+        Reject(()=>Apply(backend,store,running,ServiceRuntimeState.Stopped),"shared process stop refused");
+        Check(store.Record==null&&service.Transitions==before,"shared process controls refused before journal creation");
+        store.Record=new ServiceRuntimeBackup{Version=1,Id=Guid.NewGuid().ToString("N"),Configuration=shared,
+            Original=Stopped(),Target=ServiceRuntimeState.Running,VerifiedTarget=running};
+        ServiceRuntimeManager.ValidateBackup(store.Record,shared.Name);
+        Check(Status(backend,store)=="Unavailable","legacy shared-host target cannot verify service generation");
+        Reject(()=>Restore(backend,store),"legacy shared-host target inverse refused");
+        Check(store.Record!=null&&service.Transitions==before,"legacy shared journal retained without control");
+        service.Observation=Stopped();Restore(backend,store);
+        Check(store.Record==null&&service.Transitions==before,"explicit exact-original shared journal finalization requires no SCM control");
+        service.Configuration=original;
         TimestampFixtures(backend,store,original);
 
         // Native read-only SCM probe. No runtime control rights are requested.
@@ -510,6 +525,18 @@ internal static class ServiceRuntimeTests
         Check(encoded.Contains("\"CreatedUtcTicks\":"+exact.ToString(CultureInfo.InvariantCulture))&&
             !encoded.Contains("\"CreatedUtc\":")&&record.Matches(decoded)&&decoded.CreatedUtc.Value.Ticks==exact&&
             decoded.CreatedUtc.Value.Kind==DateTimeKind.Utc,"runtime creation ticks survive exact numeric JSON serialization");
+        Check(record.Matches(ServiceRuntimeManager.RegistryRuntimeBackups.Decode(encoded,original.Name)),"canonical runtime journal roundtrip");
+        var old1=json.Serialize(new {Version=1,record.Id,record.Configuration,record.Original,record.Target,VerifiedTarget=running});
+        var old2=json.Serialize(new {Version=2,record.Id,record.Configuration,record.Original,record.Target,VerifiedTarget=running,RestorePending=false});
+        Check(ServiceRuntimeManager.RegistryRuntimeBackups.Decode(old1,original.Name).Version==1&&
+            ServiceRuntimeManager.RegistryRuntimeBackups.Decode(old2,original.Name).VerifiedTarget!=null,"actual historical runtime writer shapes accepted");
+        Reject(()=>ServiceRuntimeManager.RegistryRuntimeBackups.Decode(encoded.Replace("\"RestorePending\":false","\"RestorePending\":true,\"RestorePending\":false"),original.Name),
+            "duplicate runtime reverse flag rejected");
+        Reject(()=>ServiceRuntimeManager.RegistryRuntimeBackups.Decode(encoded.Replace("\"ServiceType\":16","\"ServiceType\":\"16\""),original.Name),
+            "nested runtime scalar coercion rejected");
+        Reject(()=>ServiceRuntimeManager.RegistryRuntimeBackups.Decode(encoded.Replace("\"CanStop\":false","\"CanStop\":false,\"CanStop\":false"),original.Name),
+            "duplicate runtime observation field rejected");
+        Reject(()=>ServiceRuntimeManager.RegistryRuntimeBackups.Decode(encoded.Insert(encoded.Length-1,",\"extra\":0"),original.Name),"unknown runtime field rejected");
         var verified=decoded.WithVerifiedTarget(running);
         var pending=verified.WithRestorePending();
         Check(verified.CreatedUtcTicks==exact&&pending.CreatedUtcTicks==exact&&

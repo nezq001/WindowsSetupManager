@@ -22,6 +22,31 @@ internal static class StorageCleanupTests
     }
     private static void Age(string path)
     { SetAge(path, 30, 30); }
+    private static string Alpha11Journal(string raw)
+    {
+        var serializer = new JavaScriptSerializer();
+        var fields = serializer.Deserialize<Dictionary<string, object>>(raw);
+        var layout = new[] { "SessionId", "ItemId", "Path", "Category", "BackupPath", "State", "Message", "SizeBytes", "BackupBytes",
+            "CreatedUtc", "CanRestore", "Hash", "Identity" };
+        return "{" + String.Join(",", layout.Select(key => serializer.Serialize(key) + ":" + serializer.Serialize(fields[key]))) + "}";
+    }
+    private static void TestStrictJournalShape()
+    {
+        string expected = "{\"a\":1,\"nested\":{\"first\":true,\"second\":[0,\"text\"]}}";
+        Check(StrictJournalJson.Equivalent("{\"nested\":{\"second\":[0,\"text\"],\"first\":true},\"a\":1}", expected),
+            "journal shape accepts property reordering at all depths");
+        Check(!StrictJournalJson.Equivalent("{\"a\":1,\"a\":1}", "{\"a\":1}") &&
+            !StrictJournalJson.Equivalent("{\"a\":1,\"\\u0061\":1}", "{\"a\":1}"),
+            "literal and escaped duplicate keys rejected");
+        Check(!StrictJournalJson.Equivalent("{\"a\":\"1\"}", "{\"a\":1}") &&
+            !StrictJournalJson.Equivalent("{\"A\":1}", "{\"a\":1}") &&
+            !StrictJournalJson.Equivalent("{\"a\":1,\"other\":null}", "{\"a\":1}"),
+            "journal scalar types, exact field casing and known fields enforced");
+        Check(!StrictJournalJson.Equivalent("{\"a\":[1,2]}", "{\"a\":[2,1]}") &&
+            !StrictJournalJson.Equivalent("{\"a\":1}{}", "{\"a\":1}") &&
+            !StrictJournalJson.Equivalent("{\"\\q\":1}", "{\"q\":1}"),
+            "array order, trailing data and invalid escapes rejected");
+    }
     private static void SetAge(string path, int createdDays, int modifiedDays)
     {
         DateTime now = DateTime.UtcNow;
@@ -202,14 +227,21 @@ internal static class StorageCleanupTests
             unavailable.Path == journalPath && unavailable.BackupPath == history.BackupPath,
             "journal unreadable after review returns safe unavailable record");
         File.WriteAllBytes(journalPath, journalBytes);
-        var legacy = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(journalPath));
-        legacy.Remove("BackupHash");
-        // A hand-edited journal must not be able to supply verification evidence.
-        legacy["CanVerifyBackup"] = true;
-        legacy["ArchiveVerified"] = true;
-        legacy["RawArchiveHashVerified"] = true;
-        legacy["VerifiedUtc"] = DateTime.UtcNow;
-        File.WriteAllText(journalPath, serializer.Serialize(legacy));
+        string validJournal = File.ReadAllText(journalPath);
+        string duplicatePath = validJournal.Substring(0, validJournal.Length - 1) + ",\"Path\":" + serializer.Serialize(source + ".substituted") + "}";
+        string duplicateIdentity = validJournal.Replace("\"Identity\":{", "\"Identity\":{\"Size\":1,");
+        string coercedSize = validJournal.Replace("\"SizeBytes\":" + history.SizeBytes, "\"SizeBytes\":\"" + history.SizeBytes + "\"");
+        string forgedFlags = validJournal.Substring(0, validJournal.Length - 1) + ",\"ArchiveVerified\":true,\"RawArchiveHashVerified\":true}";
+        foreach (string malformed in new[] { duplicatePath, duplicateIdentity, coercedSize, forgedFlags })
+        {
+            Check(malformed != validJournal, "malformed journal fixture differs from canonical bytes");
+            File.WriteAllText(journalPath, malformed);
+            var rejected = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
+            Check(rejected.State == "Uncertain" && NoRecoveryActions(rejected) && rejected.Path == journalPath &&
+                !File.Exists(source) && !File.Exists(source + ".substituted") && File.Exists(history.BackupPath),
+                "duplicate, coerced or unknown journal field cannot authorize recovery");
+        }
+        File.WriteAllText(journalPath, Alpha11Journal(validJournal));
         try
         {
             StorageCleanup.VerifyBackup(scope, corrupted, CancellationToken.None);
@@ -222,7 +254,7 @@ internal static class StorageCleanupTests
         var legacyHistory = StorageCleanup.History(scope).Single(i => i.ItemId == history.ItemId);
         Check(legacyHistory.BackupHash == null && legacyHistory.CanVerifyBackup && !legacyHistory.ArchiveVerified &&
             !legacyHistory.RawArchiveHashVerified && !legacyHistory.VerifiedUtc.HasValue,
-            "legacy journal is compatible and persisted verification flags are ignored");
+            "exact alpha.11 journal layout is compatible with fresh verification evidence only");
         var legacyVerified = StorageCleanup.VerifyBackup(scope, legacyHistory, CancellationToken.None);
         Check(legacyVerified.ArchiveVerified && !legacyVerified.RawArchiveHashVerified && legacyVerified.VerifiedUtc.HasValue,
             "legacy archive without stored raw hash verifies exact decompressed payload only");
@@ -250,7 +282,18 @@ internal static class StorageCleanupTests
         Func<StorageCleanupHistoryItem[]> selection = () =>
         {
             var history = StorageCleanup.History(scope);
-            return paths.Select(path => history.Single(i => i.SessionId == cleanup.SessionId && i.Path == path)).ToArray();
+            return paths.Select(path =>
+            {
+                var matches = history.Where(i => i.SessionId == cleanup.SessionId && i.Path == path).ToArray();
+                if (matches.Length != 1)
+                {
+                    var id = cleanup.Items.Single(i => i.Path == path).ItemId;
+                    var observed = history.SingleOrDefault(i => i.ItemId == id);
+                    throw new InvalidOperationException("Batch fixture journal observation changed: " + Path.GetFileName(path) +
+                        "; state=" + (observed == null ? "absent" : observed.State) + "; detail=" + (observed == null ? "" : observed.Message));
+                }
+                return matches[0];
+            }).ToArray();
         };
         var originalRows = selection();
         var tampered = File.ReadAllBytes(originalRows[2].BackupPath);
@@ -258,10 +301,7 @@ internal static class StorageCleanupTests
         File.WriteAllBytes(originalRows[2].BackupPath, tampered);
         File.Delete(originalRows[3].BackupPath);
         string legacyJournal = Path.Combine(backupDirectory, originalRows[4].ItemId + ".json");
-        var serializer = new JavaScriptSerializer();
-        var legacy = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(legacyJournal));
-        legacy.Remove("BackupHash");
-        File.WriteAllText(legacyJournal, serializer.Serialize(legacy));
+        File.WriteAllText(legacyJournal, Alpha11Journal(File.ReadAllText(legacyJournal)));
         File.WriteAllText(first, "batch source conflict fixture");
         var reviewed = selection();
         var ids = reviewed.Select(i => i.ItemId).ToArray();
@@ -1247,6 +1287,7 @@ internal static class StorageCleanupTests
     }
     internal static void Run()
     {
+        TestStrictJournalShape();
         string scope = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cleanup-fixture-" + Guid.NewGuid().ToString("N"));
         string temp = Path.Combine(scope, "Temp"), shader = Path.Combine(scope, "D3DSCache");
         Directory.CreateDirectory(temp);
@@ -1477,7 +1518,8 @@ internal static class StorageCleanupTests
             File.Delete(eligible);
             RejectRelease(() => StorageCleanup.ReleaseRestoredBackup(scope, reviewed), "missing restored original blocks release");
             Check(File.Exists(history.BackupPath), "backup retained after original missing");
-            Check(!StorageCleanup.History(scope).Single().CanRestore && StorageCleanup.Restore(scope,history).State=="Restored" && !File.Exists(eligible),"finalized rollback cannot recreate an externally deleted file");
+            Check(!StorageCleanup.History(scope).Single().CanRestore && StorageCleanup.Restore(scope,history).State=="RestoredOriginalMissing" && !File.Exists(eligible),
+                "finalized rollback explicitly reports a missing original and cannot recreate it");
             using (var locked = new FileStream(sibling, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 var skipped = StorageCleanup.Apply(scope, preview, preview.Candidates.Where(c => c.Path == sibling), CancellationToken.None);
@@ -1489,6 +1531,34 @@ internal static class StorageCleanupTests
             var secondReview = StorageCleanup.History(scope).Single(i => i.Path == sibling);
             var secondRestored = StorageCleanup.Restore(scope, secondReview);
             Check(secondRestored.State == "Restored", "second isolated backup restored: " + secondRestored.Message);
+            string restoredMarker = Path.ChangeExtension(secondRestored.BackupPath, ".restored");
+            File.Delete(restoredMarker); // simulate interruption after exact original creation, before completion marker.
+            var pending = StorageCleanup.History(scope).Single(i => i.Path == sibling);
+            Check(pending.State == "RestorePending" && pending.CanRestore && pending.CanVerifyBackup && !pending.CanReviewRelease &&
+                !File.Exists(restoredMarker), "interrupted restoration exposes explicit finalization and retains archive");
+            string withheldOriginal = sibling + ".withheld";
+            File.Move(sibling, withheldOriginal);
+            var staleFinalization = StorageCleanup.Restore(scope, pending);
+            Check(staleFinalization.State == "Removed" && !File.Exists(sibling) && !File.Exists(restoredMarker),
+                "stale finalize-only approval cannot recreate a now missing original");
+            File.Move(withheldOriginal, sibling);
+            byte[] secondBytes = File.ReadAllBytes(secondRestored.BackupPath), changedArchive = (byte[])secondBytes.Clone();
+            changedArchive[4] ^= 1;
+            File.WriteAllBytes(secondRestored.BackupPath, changedArchive);
+            Check(StorageCleanup.Restore(scope, pending).State == "Conflict" && !File.Exists(restoredMarker) && File.Exists(sibling),
+                "finalization rejects same-length archive tamper and keeps original unchanged");
+            File.WriteAllBytes(secondRestored.BackupPath, secondBytes);
+            byte[] sourceBytes = File.ReadAllBytes(sibling);
+            var sourceCreation = File.GetCreationTimeUtc(sibling);
+            var sourceModified = File.GetLastWriteTimeUtc(sibling);
+            using (var heldOriginal = new FileStream(sibling, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var finalized = StorageCleanup.Restore(scope, pending);
+                Check(finalized.State == "Restored" && finalized.CanReviewRelease && File.Exists(restoredMarker) &&
+                    heldOriginal.Length == sourceBytes.Length && File.ReadAllBytes(sibling).SequenceEqual(sourceBytes) &&
+                    File.GetCreationTimeUtc(sibling) == sourceCreation && File.GetLastWriteTimeUtc(sibling) == sourceModified,
+                    "explicit finalization writes only marker while original is held against replacement or writes");
+            }
             secondReview = StorageCleanup.ReviewRestoredBackup(scope, StorageCleanup.History(scope).Single(i => i.Path == sibling));
             string intent = Path.ChangeExtension(secondReview.BackupPath, ".release-intent");
             File.WriteAllText(intent, new JavaScriptSerializer().Serialize(secondReview.Review));

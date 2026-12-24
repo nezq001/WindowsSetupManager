@@ -129,6 +129,10 @@ namespace Wsm
             if(observation.State==backup.Original.State)return "Original";
             if(Pending(observation.State))return "Pending";
             if(observation.State!=backup.Target)return "Conflict";
+            // Shared-host PID and creation time cannot identify a service instance.
+            // Legacy shared-process intents remain visible, with finalization only
+            // when the exact original configuration and state are observed.
+            if(!OwnProcess(configuration))return "Unavailable";
             if(backup.Target==ServiceRuntimeState.Running && backup.VerifiedTarget!=null &&
                 !backup.VerifiedTarget.SameRunningInstance(observation))return "Conflict";
             // An unverified forward target or a previous incomplete inverse
@@ -137,7 +141,15 @@ namespace Wsm
             return "Changed";
         }
 
+        internal static bool OwnProcess(ServiceSnapshot configuration)
+        {
+            return configuration!=null&&configuration.ServiceType==0x10;
+        }
         private static bool ReversibleConfiguration(ServiceSnapshot configuration)
+        {
+            return OwnProcess(configuration)&&LegacyReversibleConfiguration(configuration);
+        }
+        private static bool LegacyReversibleConfiguration(ServiceSnapshot configuration)
         {
             return ServiceManager.Supported(configuration) && configuration.Mode!=ServiceStartupMode.Disabled &&
                 String.IsNullOrEmpty(configuration.LoadGroup);
@@ -154,7 +166,7 @@ namespace Wsm
                 (backup.RestorePending&&(backup.Version!=2||backup.VerifiedTarget==null)) ||
                 !ServiceManager.ValidCreationTicks(backup.CreatedUtcTicks) ||
                 !Guid.TryParseExact(backup.Id,"N",out id) || id==Guid.Empty ||
-                !ReversibleConfiguration(backup.Configuration) ||
+                !LegacyReversibleConfiguration(backup.Configuration) ||
                 !String.Equals(name,backup.Configuration.Name,StringComparison.OrdinalIgnoreCase) ||
                 !ActionableObservation(backup.Original) || backup.Target!=Opposite(backup.Original.State) ||
                 (backup.VerifiedTarget!=null && (!ActionableObservation(backup.VerifiedTarget) || backup.VerifiedTarget.State!=backup.Target)))
@@ -248,7 +260,7 @@ namespace Wsm
             var backup=store.Load(name);
             ValidateBackup(backup,name);
             if(!backup.Matches(preview))throw new InvalidOperationException("Service runtime backup changed. Refresh the list.");
-            using(var service=backend.OpenRuntime(name,true)){
+            using(var service=backend.OpenRuntime(name,intent==ServiceRestoreIntent.ReverseVerifiedTarget)){
                 var configuration=service.Read();
                 var observed=service.Observe();
                 string status=RecoveryStatus(backup,configuration,observed);
@@ -293,7 +305,7 @@ namespace Wsm
         {
             cancellation.ThrowIfCancellationRequested();
             if(!ReversibleConfiguration(configuration) || !ActionableObservation(observation))
-                throw new InvalidOperationException("Runtime controls require an enabled allowlisted service in stable running or stopped state, with observable stop capability when running.");
+                throw new InvalidOperationException("Runtime controls require an enabled own-process allowlisted service in stable running or stopped state, with observable stop capability when running.");
             CheckCurrent(service,configuration,observation);
             CheckDependents(service);
             var dependencies=CheckDependencies(backend,configuration,cancellation);
@@ -406,6 +418,26 @@ namespace Wsm
             private const string JournalPath=@"SOFTWARE\WindowsSetupManager\ServiceRuntimeTransactions";
             private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=10};}
 
+            internal static ServiceRuntimeBackup Decode(string value,string name)
+            {
+                if(String.IsNullOrEmpty(value)||value.Length>65536)throw new InvalidDataException("Invalid service runtime backup size.");
+                var serializer=Serializer();
+                ServiceRuntimeBackup backup;
+                try{backup=serializer.Deserialize<ServiceRuntimeBackup>(value);}
+                catch(ArgumentException error){throw new InvalidDataException("Invalid service runtime backup JSON.",error);}
+                catch(InvalidOperationException error){throw new InvalidDataException("Invalid service runtime backup JSON.",error);}
+                ValidateBackup(backup,name);
+                bool canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(backup));
+                if(!canonical&&!backup.CreatedUtcTicks.HasValue){
+                    canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(new {backup.Version,backup.Id,backup.Configuration,backup.Original,
+                        backup.Target,backup.VerifiedTarget,backup.RestorePending}));
+                    if(!canonical&&backup.Version==1)
+                        canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(new {backup.Version,backup.Id,backup.Configuration,backup.Original,
+                            backup.Target,backup.VerifiedTarget}));
+                }
+                if(!canonical)throw new InvalidDataException("Noncanonical service runtime backup JSON.");
+                return backup;
+            }
             public ServiceRuntimeBackup Load(string name)
             {
                 if(!ServiceManager.Optional(name))throw new InvalidOperationException("Unsupported service runtime backup name.");
@@ -414,9 +446,7 @@ namespace Wsm
                     if(journal==null || !journal.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))return null;
                     if(journal.GetValueKind(name)!=RegistryValueKind.String)throw new InvalidDataException("Invalid service runtime backup type.");
                     var value=(string)journal.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    var backup=Serializer().Deserialize<ServiceRuntimeBackup>(value);
-                    ValidateBackup(backup,name);
-                    return backup;
+                    return Decode(value,name);
                 }
             }
             public void Save(ServiceRuntimeBackup backup)

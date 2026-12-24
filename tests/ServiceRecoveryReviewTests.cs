@@ -178,6 +178,16 @@ internal static class ServiceRecoveryReviewTests
             result=ServiceRecoveryReview.ReadCore("MapsBroker",backend,backend,startup,runtime,true,cancellation.Token);
             Check(result.Cancelled&&result.Runtime.Status==ServiceRecoveryReviewStatus.Cancelled,"cancellation during SCM read leaves incomplete result");
         }
+        backend.Target.OnRead=null;
+        var shared=config.WithMode(config.Mode);shared.ServiceType=0x20;
+        backend.Target.Current=shared;backend.Target.Observation=Running(4);
+        runtime.Record=Runtime(shared);
+        result=Review(backend,startup,runtime);
+        Check(result.Runtime.Status==ServiceRecoveryReviewStatus.Blocked&&result.Runtime.ObservedRecoveryStatus=="Unavailable"&&
+            !result.Runtime.RunningIdentityDiffersOrUnavailable,"shared-host legacy journal requires manual review even with matching host identity");
+        backend.Target.Observation=Stopped();
+        Check(Review(backend,startup,runtime).Runtime.Status==ServiceRecoveryReviewStatus.FinalizeReviewable,
+            "shared-host original state supports read-only finalization review");
         Check(backend.WritableOpens==0,"all fixture observations opened read-only");
     }
 }

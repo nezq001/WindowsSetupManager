@@ -362,6 +362,26 @@ namespace Wsm
         {
             private const string JournalPath=@"SOFTWARE\WindowsSetupManager\ServiceTransactions";
             private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=8};}
+            internal static ServiceBackup Decode(string value,string name)
+            {
+                if(String.IsNullOrEmpty(value)||value.Length>65536)throw new InvalidDataException("Invalid service backup size.");
+                var serializer=Serializer();
+                ServiceBackup backup;
+                try{backup=serializer.Deserialize<ServiceBackup>(value);}
+                catch(ArgumentException error){throw new InvalidDataException("Invalid service backup JSON.",error);}
+                catch(InvalidOperationException error){throw new InvalidDataException("Invalid service backup JSON.",error);}
+                ValidateBackup(backup,name);
+                bool canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(backup));
+                if(!canonical&&!backup.CreatedUtcTicks.HasValue){
+                    // Exact historical field sets and types; reflection can change member order.
+                    canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(new {backup.Version,backup.Id,backup.Original,backup.Target,
+                        backup.VerifiedTarget,backup.RestorePending}));
+                    if(!canonical&&backup.Version==1)
+                        canonical=StrictJournalJson.Equivalent(value,serializer.Serialize(new {backup.Version,backup.Id,backup.Original,backup.Target}));
+                }
+                if(!canonical)throw new InvalidDataException("Noncanonical service backup JSON.");
+                return backup;
+            }
             public ServiceBackup Load(string name)
             {
                 if(!Optional(name))throw new InvalidOperationException("Unsupported backup name.");
@@ -370,9 +390,7 @@ namespace Wsm
                     if(journal==null || !journal.GetValueNames().Contains(name,StringComparer.OrdinalIgnoreCase))return null;
                     if(journal.GetValueKind(name)!=RegistryValueKind.String)throw new InvalidDataException("Invalid service backup type.");
                     var value=(string)journal.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    var backup=Serializer().Deserialize<ServiceBackup>(value);
-                    ValidateBackup(backup,name);
-                    return backup;
+                    return Decode(value,name);
                 }
             }
             public void Save(ServiceBackup backup)

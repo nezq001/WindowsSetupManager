@@ -128,14 +128,17 @@ namespace Wsm
             int capacity;
             if (controlCode == QueryProperty) { input = NativeQueryBytes(); capacity = OutputCapacity; }
             else if (controlCode == VolumeExtentDiagnostics.QueryExtents) { input = null; capacity = VolumeExtentDiagnostics.OutputCapacity; }
+            else if (controlCode == VolumeDirtyDiagnostics.QueryDirty) { input = null; capacity = sizeof(uint); }
             else throw new ArgumentException("Unsupported read-only volume query.");
-            // Desired access zero: metadata only. No volume lock, write access or TRIM request.
+            // The filesystem control needs a filesystem-volume open; storage
+            // descriptor and extent controls use metadata-only access. Never request write access.
+            uint desiredAccess = controlCode == VolumeDirtyDiagnostics.QueryDirty ? 0x80000000u : 0u;
             uint previous;
             if (!SetThreadErrorMode(GetThreadErrorMode() | 1u | 0x8000u, out previous))
                 return new TrimDescriptorRead { Error = Marshal.GetLastWin32Error() };
             try
             {
-                using (var handle = CreateFileW(NativeVolumePath(volumeId), 0, 1 | 2 | 4, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                using (var handle = CreateFileW(NativeVolumePath(volumeId), desiredAccess, 1 | 2 | 4, IntPtr.Zero, 3, 0, IntPtr.Zero))
                 {
                     if (handle.IsInvalid) return new TrimDescriptorRead { Error = Marshal.GetLastWin32Error() };
                     var output = new byte[capacity];
