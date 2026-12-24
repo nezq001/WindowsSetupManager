@@ -69,6 +69,12 @@ try {
         $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($account.SID,[System.Security.AccessControl.FileSystemRights]::ReadAndExecute,[System.Security.AccessControl.AccessControlType]::Allow))
         Set-Acl -LiteralPath $file -AclObject $fileAcl
     }
+    # Alternate-credential processes deliberately receive their own profile environment.
+    # Bind the hosted launcher, fixture GUID and isolated account SID in a read-only marker.
+    $markerPath = Join-Path $folder 'hosted-fixture.id'
+    $markerBytes = [Text.UTF8Encoding]::new($false).GetBytes("$id|$($account.SID.Value)")
+    $markerFile = [IO.FileStream]::new($markerPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $markerFile.Write($markerBytes,0,$markerBytes.Length); $markerFile.Flush($true) } finally { $markerFile.Dispose() }
     if ($BlockNetwork) {
         if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) { throw 'Unexpected existing fixture firewall rule' }
         New-NetFirewallRule -Name $ruleName -DisplayName 'Disposable Winquora cleanup fixture outbound block' `

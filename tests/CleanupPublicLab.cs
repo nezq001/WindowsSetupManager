@@ -80,10 +80,8 @@ internal static class CleanupPublicLab
 
     private static void CrashDumpFixture(string local,Guid id)
     {
-        // The entrypoint requires a disposable wsmci standard-user profile. This extra guard
-        // prevents even a synthetic CrashDumps inventory from running on a developer's computer.
-        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
-            throw new InvalidOperationException("Hosted disposable crash dump fixture required.");
+        // Main verifies the hosted launcher marker and disposable standard-user profile.
+        // The alternate-credential environment intentionally contains that profile's variables.
         string root=Path.Combine(local,"CrashDumps"),suffix=id.ToString("N");
         bool createdRoot=!Directory.Exists(root);
         Directory.CreateDirectory(root);
@@ -505,6 +503,14 @@ internal static class CleanupPublicLab
             !Path.GetFileName(profile).StartsWith(args[0],StringComparison.OrdinalIgnoreCase)||
             !Path.GetFullPath(local).StartsWith(Path.GetFullPath(profile).TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("A fresh, isolated standard-user profile is required.");
+        string labFolder=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        string marker=Path.Combine(labFolder,"hosted-fixture.id");
+        using(var identity=WindowsIdentity.GetCurrent()){
+            if(!String.Equals(Path.GetFileName(labFolder),"winquora-cleanup-lab-"+id.ToString("N"),StringComparison.OrdinalIgnoreCase)||
+                !File.Exists(marker)||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0||new FileInfo(marker).Length>256||
+                !String.Equals(File.ReadAllText(marker),id.ToString("N")+"|"+identity.User.Value,StringComparison.Ordinal))
+                throw new InvalidOperationException("Hosted disposable fixture launcher evidence required.");
+        }
         if(args.Length==5)return SeparateVolumeFixture(local,id,args[2],args[3]);
         if(startupPhase)return StartupFolderCrossProcessFixture(profile,id,args[2]);
         if(Directory.Exists(StorageCleanup.BackupDirectory))throw new InvalidOperationException("Fresh fixture profile required.");
