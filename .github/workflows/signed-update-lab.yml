@@ -3,6 +3,16 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise startup check and desktop consent against a loopback HTTPS release
+        shell: powershell
+        run: ./tests/driver-vm/desktop-smoke.ps1
   acceptance:
     runs-on: windows-2025
     timeout-minutes: 18

@@ -1,11 +1,11 @@
 $ErrorActionPreference='Stop'
-Confirm-LabGuest
+Confirm-UpdateEnvironment
 $media=$PSScriptRoot
 $lab='C:\WinquoraUpdateLab'
 $install=Split-Path $app
 $pref='HKCU:\Software\WindowsSetupManager\UI'
 $os=Get-CimInstance Win32_OperatingSystem
-Write-Lab "WINDOWS $($os.Caption) build=$($os.BuildNumber) native=$env:PROCESSOR_ARCHITECTURE SecureBoot+TPM"
+Write-Lab "WINDOWS $($os.Caption) build=$($os.BuildNumber) native=$env:PROCESSOR_ARCHITECTURE"
 function Get-LabPin($certificate) {
     $sha=[Security.Cryptography.SHA256]::Create()
     try { [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-','') } finally {$sha.Dispose()}
@@ -69,14 +69,16 @@ Test-OfflineLaunch $app
 New-Item -Path $pref -Force | Out-Null
 Set-ItemProperty $pref Language en
 Write-Lab 'BUILD preparing offline sources'
-Install-Lab "$media\inno.exe" "/DIR=$lab\Inno /NOICONS"
-$env:Path="$lab\Inno;$env:Path"
+if($os.ProductType -eq 1){
+    Install-Lab "$media\inno.exe" "/DIR=$lab\Inno /NOICONS"
+    $env:Path="$lab\Inno;$env:Path"
+}
 Expand-Archive "$media\source.zip" "$lab\src"
 Expand-Archive "$media\portable.zip" "$lab\legacy"
 Set-Location "$lab\src"
 New-Item -ItemType Directory build | Out-Null
 Copy-Item "$lab\legacy\extractor" build -Recurse
-Copy-Item "$media\update-sign.ps1" packaging\authenticode.ps1 -Force
+if($os.ProductType -eq 1){Copy-Item "$media\update-sign.ps1" packaging\authenticode.ps1 -Force}
 $labSigner=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winquora CI Publisher' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
 $cmsCert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Winquora CI Manifest' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable
 $tls=New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable

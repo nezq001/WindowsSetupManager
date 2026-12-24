@@ -145,6 +145,7 @@ if ($env:COMPUTERNAME -ine 'WinquoraLab') { throw 'Designated lab only.' }
 try {
     Confirm-LabGuest
     if (Test-Path "$PSScriptRoot\update.ps1") {
+        function Confirm-UpdateEnvironment { Confirm-LabGuest }
         & "$PSScriptRoot\update.ps1"
         return
     }
