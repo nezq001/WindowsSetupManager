@@ -74,7 +74,7 @@ public partial class Shell {
                     string key=k;string label=ProfileEngine.Label(key,english);
                     buttons.Children.Add(Btn(label,delegate{
                         string title=T("Восстановить настройку?","Restore setting?");
-                        if(Confirm(title,label+"\n"+T("Вернуть значение до последнего применения профиля?","Restore the value from before the last profile transaction?")))RunAction(title,()=>ProfileEngine.UndoOne(key,english));
+                        if(PreviewConfirm(title,label+"\n"+T("Вернуть значение до последнего применения профиля?","Restore the value from before the last profile transaction?"),T("Восстановить настройку","Restore setting")))RunAction(title,()=>ProfileEngine.UndoOne(key,english));
                     },false));
                 }
                 body.Children.Add(Surface(group));

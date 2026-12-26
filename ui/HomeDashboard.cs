@@ -68,6 +68,7 @@ namespace Wsm
             var retry=HomeRetry();retry.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(retry,Dock.Right);heading.Children.Add(retry);
             var description=new StackPanel();
             description.Children.Add(Txt(T("Результаты локальной проверки","Local scan results"),13,Accent,true));
+            if(!String.IsNullOrWhiteSpace(state.Windows))description.Children.Add(Txt(state.Windows,13,Muted,false));
             string status=state.Incomplete?T("Проверка завершена частично","Some checks are unavailable"):
                 T("Локальная проверка завершена","Local scan complete");
             description.Children.Add(Txt(status,19,Fg,true));
@@ -91,7 +92,7 @@ namespace Wsm
             HomeTile(grid,"tweaks",T("Проводник, интерфейс и конфиденциальность","Explorer, interface and privacy"),T("Настроить","Customize"),false);
             HomeTile(grid,"startup",T("Записи автозагрузки — ","Startup entries — ")+CountText(state.StartupEntries),T("Управлять","Manage"),false);
             HomeTile(grid,"storage",(state.FreeGiB.HasValue?state.FreeGiB.Value.ToString("N1")+T(" ГиБ свободно"," GiB free"):CountText(null))+
-                T(" · томов с запасом менее 10% — "," · volumes below 10% free — ")+CountText(state.LowSpaceVolumes),T("Проверить диски","Check storage"),state.LowSpaceVolumes>0);
+                T("\nТомов со свободным местом менее 10% — ","\nVolumes below 10% free — ")+CountText(state.LowSpaceVolumes),T("Проверить диски","Check storage"),state.LowSpaceVolumes>0);
             HomeTile(grid,"apps",T("Можно удалить для текущей учётной записи — ","Removable for this account — ")+CountText(state.OptionalApps),T("Открыть список","Review apps"),false);
             var more=new WrapPanel();
             more.Children.Add(Btn(T("Установить программы","Install software"),()=>Go("software"),false));

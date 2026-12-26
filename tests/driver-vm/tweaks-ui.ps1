@@ -103,10 +103,8 @@ try {
     Invoke-TweakButton $label
     $title='Restore setting?'
     $confirm=Get-TweakDialog $title $null
-    $ok=Wait-Tweak 'confirm restore' {
-        $confirm.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new([AutomationElement]::AutomationIdProperty,'1'))
-    }
-    $ok.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    if([TweakProbe]::Read() -ne ($before -bxor 4)){throw 'Recovery preview modified Sticky Keys'}
+    Invoke-TweakButton 'Restore setting' $confirm
     Close-TweakReport $title 'Original values restored.'
     if([TweakProbe]::Read() -ne $before){throw 'Sticky Keys flags did not round trip'}
 } finally {

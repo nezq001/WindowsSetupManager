@@ -221,7 +221,7 @@ public partial class Shell : Window {
         if(!String.IsNullOrWhiteSpace(search.Text)){SearchResults(search.Text.Trim());return;}
         if(current=="settings"){Preferences();return;}
         if(RenderConfiguration(current))return;
-        Heading(Label(page),current=="home"?Environment.MachineName:null);
+        Heading(current=="home"?T("Состояние компьютера","Computer status"):Label(page),null);
         if(current=="drivers"){DriverPanel();AddReadStatus();return;}
         if(current=="home"){
             if(!welcomed)WelcomePanel();
@@ -252,7 +252,9 @@ public partial class Shell : Window {
         finally{if(pending.ContainsKey(key) && Object.ReferenceEquals(pending[key],work)){pending.Remove(key);cancellation[key].Dispose();cancellation.Remove(key);}}
     }
     private void ShowReport(string report,DateTime stamp){
-        var date=Txt(T("Последняя проверка","Last checked")+"   "+stamp.ToString("HH:mm:ss"),12,Muted,false);date.Margin=new Thickness(1,5,0,12);body.Children.Add(date);
+        if(current!="home"){
+            var date=Txt(T("Последняя проверка","Last checked")+"   "+stamp.ToString("HH:mm:ss"),12,Muted,false);date.Margin=new Thickness(1,5,0,12);body.Children.Add(date);
+        }
         ReportCards(report);
     }
     private void ConfirmAction(SystemAction action){
