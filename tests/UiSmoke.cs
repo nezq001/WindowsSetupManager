@@ -110,12 +110,13 @@ namespace Wsm.Tests
             Assert(list.Items.Count == 2, "Missing local package choices.");
             var checks=Descendants<CheckBox>(panel).Where(c=>c.Tag is DriverCandidate).ToArray();
             Assert(checks.Length==2, "Missing batch checkboxes.");
-            var apply=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные"));
+            var apply=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Back up and install selected drivers":"Сохранить копии и установить драйверы"));
             Assert(!apply.IsEnabled,"Update action enabled for empty selection.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"0 / 20"),"Missing initial selected count.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"original drivers backed up":"резервную копию исходных драйверов")),"Missing backup guarantee in the update panel.");
             checks[0].IsChecked=true;checks[1].IsChecked=true;
             Assert(Field<HashSet<string>>("batchSelection").Count==2&&Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"2 / 20"),"Live selected count did not track checked packages.");
+            Assert(!apply.IsEnabled&&Descendants<TextBlock>(panel).Any(x=>x.Text.StartsWith(english?"Comparison only":"Только для сравнения")),"An unverified selection must explain why installation is disabled.");
             checks[0].IsChecked=false;checks[1].IsChecked=false;
             Assert(!apply.IsEnabled&&Field<HashSet<string>>("batchSelection").Count==0,"Clearing selection did not disable the batch action.");
             list.SelectedIndex = 1;
@@ -180,6 +181,16 @@ namespace Wsm.Tests
         }
         private static void UnifiedDriverSelection(bool english)
         {
+            using(var cancel=new System.Threading.CancellationTokenSource()){
+                cancel.Cancel();
+                bool cancelled=false;
+                var scanner=typeof(Shell).Assembly.GetType("Wsm.UnifiedDriverScan",true);
+                var scan=scanner.GetMethods(System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)
+                    .Single(m=>m.Name=="Scan"&&m.GetParameters().Length==3);
+                try{scan.Invoke(null,new object[]{english,cancel.Token,null});}
+                catch(System.Reflection.TargetInvocationException ex){cancelled=ex.InnerException is OperationCanceledException;}
+                Assert(cancelled,"Cancelled search attempted a new inventory.");
+            }
             var older=new DriverCandidate{Instance="TEST-UPDATE",Name="Confirmed fixture",CurrentInf="oem4.inf",Inf="oem5.inf",CurrentProvider="Fixture",Provider="Fixture",CurrentVersion="1.0",Version="2.0",Rank=0x100};
             var newest=new DriverCandidate{Instance="TEST-UPDATE",Name="Confirmed fixture",CurrentInf="oem4.inf",Inf="oem6.inf",CurrentProvider="Fixture",Provider="Fixture",CurrentVersion="1.0",Version="3.0",Rank=0x200};
             var differentProvider=new DriverCandidate{Instance="TEST-ALTERNATE",Name="Alternative fixture",CurrentInf="oem7.inf",Inf="oem8.inf",CurrentProvider="Microsoft",Provider="Fixture",CurrentVersion="1.0",Version="99.0"};
@@ -206,6 +217,7 @@ namespace Wsm.Tests
             var external=Field<HashSet<UnifiedDriverOffer>>("externalBatchSelection");external.Clear();
             Call("Go","drivers");Pump();
             var panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Search offline":"Поиск без интернета")),"Offline search is missing.");
             string search=english?"Search":"Поиск";
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,search))==1,"Missing or duplicate unified search.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("Offline fixture")),"Missing partial-source error.");
@@ -216,12 +228,12 @@ namespace Wsm.Tests
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Device Manager":"Диспетчер устройств")),"Missing driver recovery route.");
             var externalChecks=Descendants<CheckBox>(panel).Where(c=>c.Tag is UnifiedDriverOffer).ToArray();
             Assert(externalChecks.Length==3&&externalChecks.Any(c=>ReferenceEquals(c.Tag,directVendor))&&!externalChecks.Any(c=>ReferenceEquals(c.Tag,unavailableWua)),"Batch must expose WUA and direct vendor offers, excluding unavailable or portal-only packages.");
-            var selectAvailable=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select available offers":"Выбрать доступные предложения"));
+            var selectAvailable=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select offers for comparison":"Отметить предложения для сравнения"));
             selectAvailable.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             panel=Field<StackPanel>("body");
             Assert(external.SetEquals(new[]{wua,competingWua,directVendor})&&Field<HashSet<string>>("batchSelection").Count==0,"Combined selection ignored source priority or omitted eligible external packages.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"3 / 20"),"Mixed batch count missing.");
-            var select=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select confirmed updates":"Выбрать проверенные обновления"));
+            var select=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select newer versions for comparison":"Отметить новые версии для сравнения"));
             select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             var batch=Field<HashSet<string>>("batchSelection");
             var key=typeof(Shell).Assembly.GetType("Wsm.DriverTicket").GetMethod("Key",BindingFlags.Public|BindingFlags.Static);
@@ -230,7 +242,11 @@ namespace Wsm.Tests
             panel=Field<StackPanel>("body");
             var checks=Descendants<CheckBox>(panel).Where(c=>c.Tag is DriverCandidate).ToArray();
             externalChecks=Descendants<CheckBox>(panel).Where(c=>c.Tag is UnifiedDriverOffer).ToArray();
-            Assert(checks.Count(c=>c.IsChecked==true)==1,"Confirmed checkbox state did not appear.");
+            Assert(checks.Count(c=>c.IsChecked==true)==1,"Comparison selection did not appear.");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Install selected package":"Установить выбранный пакет")).IsEnabled&&
+                !Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Back up and install selected drivers":"Сохранить копии и установить драйверы")).IsEnabled&&
+                Descendants<TextBlock>(panel).Any(x=>x.Text.StartsWith(english?"Comparison only":"Только для сравнения")),
+                "An untested local update must remain review-only for both installation paths.");
             externalChecks.Single(c=>ReferenceEquals(c.Tag,competingWua)).IsChecked=true;
             Assert(checks.Count(c=>c.IsChecked==true)==0&&batch.Count==0&&external.Contains(competingWua),"Selecting an external offer did not uncheck the conflicting local update.");
             checks.Single(c=>ReferenceEquals(c.Tag,older)).IsChecked=true;
@@ -243,31 +259,35 @@ namespace Wsm.Tests
             typeof(Shell).GetField("loadingCandidates",Private).SetValue(window,true);
             Call("Go","drivers");panel=Field<StackPanel>("body");
             Assert(batch.Count==1&&external.Count==1,"Local inventory refresh discarded a checked local or remote update.");
-            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные")).IsEnabled,"Update action enabled during local refresh.");
+            Assert(!Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Back up and install selected drivers":"Сохранить копии и установить драйверы")).IsEnabled,"Update action enabled during local refresh.");
             typeof(Shell).GetField("driverCandidates",Private).SetValue(window,fixture.Local);
             typeof(Shell).GetField("loadingCandidates",Private).SetValue(window,false);
             Call("Go","drivers");panel=Field<StackPanel>("body");
             Assert(Descendants<CheckBox>(panel).Count(c=>c.IsChecked==true)==2,"Selections were not restored after local inventory refresh.");
             var batchId=Guid.NewGuid();
+            var undoId=Guid.NewGuid();
             typeof(Shell).GetField("rollbackOptions",Private).SetValue(window,new[]{
                 new DriverJournalRecord{Selection=newest,BackupId=batchId,Status="PendingRestart",ActiveInf=newest.CurrentInf},
-                new DriverJournalRecord{Selection=differentProvider,BackupId=batchId,Status="Installed",ActiveInf=differentProvider.Inf,RollbackAvailable=true}
+                new DriverJournalRecord{Id=undoId,Selection=differentProvider,BackupId=batchId,Status="Installed",ActiveInf=differentProvider.Inf,RollbackAvailable=true}
             });
             Call("Go","drivers");
             panel=Field<StackPanel>("body");
             Assert(Descendants<TextBlock>(panel).Count(t=>t.Text.Contains(batchId.ToString("N")))==2,"Batch backup location missing from the driver history.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Verification is pending":"Проверка ожидает")),"Pending restart state is missing from the driver history.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Active INF ":"Активный INF ")+differentProvider.Inf),"Missing verified active INF in driver history.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Verify active INFs":"Проверить активные INF")),"History refresh missing.");
+            Assert(Descendants<Button>(panel).Any(b=>(System.Windows.Automation.AutomationProperties.GetName(b)??"").EndsWith(differentProvider.Instance)),"Rollback lacks device identity.");
+            Assert(Descendants<Button>(panel).Count(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="DriverRollback."+undoId.ToString("N"))==1,"Rollback must reference its transaction.");
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,english?"Roll back driver":"Откатить драйвер"))==1,"Rollback offered to a pending restart or missing for a verified driver.");
             typeof(Shell).GetField("driverCandidates",Private).SetValue(window,new DriverCandidate[0]);
             Call("Go","drivers");panel=Field<StackPanel>("body");
-            Assert(Descendants<CheckBox>(panel).Count(c=>c.Tag is UnifiedDriverOffer)==3&&Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Download, verify and update selected":"Загрузить, проверить и обновить выбранные")),"External-only update queue missing when no local alternatives are staged.");
+            Assert(Descendants<CheckBox>(panel).Count(c=>c.Tag is UnifiedDriverOffer)==3&&Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Back up and install selected drivers":"Сохранить копии и установить драйверы")),"External-only update queue missing when no local alternatives are staged.");
             fixture.Offers=fixture.Offers.Concat(Enumerable.Range(0,22).Select(i=>new UnifiedDriverOffer{
                 Title="Extra fixture "+i,Device="Extra",Instance="TEST-EXTRA-"+i,CurrentInf="oem42.inf",CurrentVersion="1.0",Source="Windows Update",Status="wua",
                 WuaKey=Guid.NewGuid().ToString("D")+".1",BatchEligible=true,OriginalKey=new string('d',64)
             })).ToArray();
             Call("Go","drivers");panel=Field<StackPanel>("body");
-            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select available offers":"Выбрать доступные предложения"))
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select offers for comparison":"Отметить предложения для сравнения"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();panel=Field<StackPanel>("body");
             Assert(external.Count==20&&Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Selected ":"Выбрано ")+"20 / 20"),"Combined selection exceeded the queue limit.");
             var excess=Descendants<CheckBox>(panel).First(c=>c.Tag is UnifiedDriverOffer&&c.IsChecked==false);
@@ -311,6 +331,12 @@ namespace Wsm.Tests
             var filtered=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is string).ToArray();
             Assert(filtered.Length==1&&Equals(filtered[0].Tag,"game-mode"),"Tweak filter did not narrow the list.");
             Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Filtering altered the selected settings.");
+            var revealSelection=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Reveal selection":"Показать выбранное"));
+            Assert(revealSelection.Visibility==Visibility.Visible,"Filtered selection needs a reveal action.");
+            revealSelection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var revealed=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is string && c.IsChecked==true).Select(c=>(string)c.Tag);
+            Assert(previous.SetEquals(revealed),"Revealing filtered tweaks lost settings.");
+            typeof(Shell).GetField("selectedTweaksOnly",Private).SetValue(window,false);
             typeof(Shell).GetField("tweakQuery",Private).SetValue(window,String.Empty);
             Call("Go","privacy");panel=Field<StackPanel>("body");
             var privacy=Descendants<CheckBox>(panel).Where(c=>c.Tag is string).ToArray();
@@ -767,6 +793,7 @@ namespace Wsm.Tests
         private static void StartupFolderSelection(bool english)
         {
             Call("Go","startup");Pump();var panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Review startup performance":"Ускорить загрузку Windows")),"Startup review entry missing.");
             string refresh=english?"Read Startup folder":"Прочитать папку автозагрузки";
             Assert(Field<Task<StartupFolderSnapshot>>("startupFolderRead")==null&&
                 Descendants<Button>(panel).Single(b=>Equals(b.Content,refresh)).IsEnabled,
@@ -1579,10 +1606,29 @@ namespace Wsm.Tests
                 }
                 Assert(Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")!=null&&Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"Local home assessment did not finish.");
                 var results=Descendants<TextBlock>(Field<StackPanel>("body")).Select(t=>t.Text).ToArray();
-                Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("devices with problems")||t.Contains("проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
+                Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("Devices with problems")||t.Contains("Проблемных устройств"))&&results.Any(t=>t.Contains("Startup entries")||t.Contains("Записи автозагрузки"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
+                var protection=new HomeAssessment{Windows="Test",DevicesWithProblems=0,MissingDrivers=0,StartupEntries=0,FreeGiB=25,
+                    LowSpaceVolumes=0,CachedUpdates=0,OptionalApps=0,RecentErrors=0,AntivirusHealth=0,FirewallHealth=0};
+                Assert(!protection.Incomplete && protection.AttentionCount==0,"Healthy provider state misclassified.");
+                protection.FirewallHealth=1;
+                Assert(protection.Incomplete,"Unmonitored firewall looks healthy.");
+                protection.FirewallHealth=0;protection.AntivirusHealth=3;
+                Assert(protection.AttentionCount==1,"Snoozed protection omitted.");
+                var assessmentPanel=new StackPanel();
+                Call("ShowHomeState",assessmentPanel,new HomeAssessment{DevicesWithProblems=5,MissingDrivers=2});
+                Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("5 ") && t.Text.Contains(" 2")),
+                    "Device and missing-driver counts must remain distinct.");
+                assessmentPanel.Children.Clear();
+                Call("ShowHomeState",assessmentPanel,new HomeAssessment());
+                Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("Insufficient data")||t.Text.Contains("Недостаточно данных")),
+                    "Unknown diagnostics must never show a healthy PC.");
                 string[] pages = {"profiles","optimization","tweaks","software","recovery","drivers","diagnostics","storage","network","security","apps","startup","services","privacy","repair","settings","home"};
                 foreach (var page in pages)
                 {
+                    var help=typeof(Shell).GetMethod("PageHelp",BindingFlags.Static|BindingFlags.NonPublic);
+                    var ru=(string)help.Invoke(null,new object[]{page,false});
+                    var enHelp=(string)help.Invoke(null,new object[]{page,true});
+                    Assert(ru.Length>30&&enHelp.Length>30&&ru!=enHelp,"Missing contextual help for "+page);
                     Call("Go", page);
                     Pump();
                     window.UpdateLayout();
@@ -1608,6 +1654,24 @@ namespace Wsm.Tests
                     Pump();
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
+                    typeof(Shell).GetField("welcomed",Private).SetValue(window,true);
+                    Call("Go","home");Pump();
+                    clock.Restart();
+                    while(!Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text==(english?"Local scan results":"Результаты локальной проверки"))&&clock.Elapsed.TotalSeconds<120){Pump();Thread.Sleep(80);}
+                    Assert(clock.Elapsed.TotalSeconds<120,"Dashboard did not finish in the selected language.");
+                    CaptureHostedView(english?"WINLUMA_HOME_LIGHT":"WINLUMA_HOME_DARK","home dashboard");
+                    Call("Go","profiles");Pump();
+                    var rowMethod=typeof(Shell).GetMethod("OptionalAppRow",Private);
+                    foreach(string item in new[]{"Clipchamp","Feedback Hub"}){
+                        var opt=new OptionalAppInfo{Label=item,Name=item=="Clipchamp"?"Clipchamp.Clipchamp":"Microsoft.WindowsFeedbackHub",State="Removable",FullName="fixture",Family="fixture"};
+                        var row=(FrameworkElement)rowMethod.Invoke(window,new object[]{opt,english});
+                        Assert(Descendants<TextBlock>(row).Any(x=>x.Text==SystemEngine.OptionalAppPurpose(opt.Name,english)),"Missing package purpose.");
+                        var remove=Descendants<Button>(row).Single();
+                        Assert(System.Windows.Automation.AutomationProperties.GetName(remove).Contains(item),"Ambiguous app removal.");
+                        opt.State="Blocked";
+                        row=(FrameworkElement)rowMethod.Invoke(window,new object[]{opt,english});
+                        Assert(!Descendants<Button>(row).Any(),"Protected app offered removal.");
+                    }
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);

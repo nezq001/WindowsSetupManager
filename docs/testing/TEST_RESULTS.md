@@ -1,5 +1,13 @@
 # Test results
 
+## Driver Center • 1564bf0
+
+[Windows 11 x64 UI acceptance](https://github.com/nezq001/Winluma/actions/runs/51887233098) passed search, preview cancellation, a two-device NetKVM batch with backup, active INF verification after reboot, two individual rollbacks and readback after the second reboot. The signed target was staged before search. [Evidence, checksums and scope](../../tests/driver-lab.md).
+
+## Winluma 1.2.2 preview • 8d4ad1e
+
+[Acceptance record, checksums, screenshots and limitations](READINESS.md). Windows 11 Enterprise LTSC x64 build 26100 passed clean installation, Portable startup, Stable and Beta discovery, setup over public 1.2.1, a two-device VirtIO Net update with reboot and rollback, and the five-Shift shortcut UI round trip. Feedback Hub removal was verified separately on Windows Server. This unsigned build is not cleared for distribution.
+
 ## Winluma 1.2.0 after the repository rename
 
 [Windows 11 x64 acceptance](WINDOWS_11_RELEASES.md) passed four daily startup checks across installed and portable copies on stable and preview channels. The guest used the published files without a GitHub token. The harness waited for the anonymous API quota to reset before opening the applications.

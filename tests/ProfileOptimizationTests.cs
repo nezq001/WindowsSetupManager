@@ -14,7 +14,10 @@ internal static class ProfileOptimizationTests
         internal readonly HashSet<Guid> Plans=new HashSet<Guid>{WindowsProfilePlatform.Balanced,WindowsProfilePlatform.HighPerformance};
         internal readonly Dictionary<VisualSetting,bool> Visual=Enum.GetValues(typeof(VisualSetting)).Cast<VisualSetting>().ToDictionary(k=>k,k=>true);
         internal readonly List<string> Writes=new List<string>();
-        internal bool FailAfterPowerWrite;
+        internal bool FailAfterPowerWrite, IgnoreShortcutWrite;
+        internal int Sticky=0x1ff;
+        public int ReadStickyKeys(){return Sticky;}
+        public void WriteStickyKeys(int flags){Writes.Add("sticky");if(!IgnoreShortcutWrite)Sticky=flags;}
         internal FakePlatform(){Plans.Add(Active);}
         public bool ReadVisual(VisualSetting setting){return Visual[setting];}
         public void WriteVisual(VisualSetting setting,bool value){Writes.Add("visual:"+setting);Visual[setting]=value;}
@@ -107,7 +110,8 @@ internal static class ProfileOptimizationTests
             Check(Raw(@"Control Panel\International\User Profile","HttpAcceptLanguageOptOut")==1&&Raw(explorer,"Start_TrackProgs")==0&&Raw(explorer,"Start_IrisRecommendations")==0,"privacy and recommendations preference round-trip");
             ProfileEngine.Undo(true);
             Check(!Raw(explorer,"Start_TrackProgs").HasValue&&!Raw(explorer,"Start_IrisRecommendations").HasValue,"privacy preferences restored");
-            string forged=Path.Combine(root,"000000000000000005.json");
+            ShortcutRoundTrip(fake);
+            string forged=Path.Combine(root,"000000000000000007.json");
             File.WriteAllText(forged,"{\"CreatedUtc\":\"fixture\",\"Version\":2,\"State\":\"pending\",\"Changes\":[{\"Id\":\"power-balanced\",\"Before\":null,\"BeforeScheme\":\"not-a-guid\",\"Restored\":false}]}");
             Reject<InvalidDataException>(()=>ProfileEngine.Undo(true),"invalid original scheme in journal cannot trigger Windows operation");
         } finally {
@@ -116,6 +120,34 @@ internal static class ProfileOptimizationTests
             Directory.Delete(root,true);
         }
         NativeRoundTrip();
+    }
+
+    private static void ShortcutRoundTrip(FakePlatform fake)
+    {
+        const string key="sticky-keys-shortcut-off";
+        var keys=new[]{key};
+        int original=fake.Sticky,writes=fake.Writes.Count;
+        Check(new[]{"Gaming","Work","Developer","Balanced"}.All(p=>!ProfileEngine.Preset(p).Contains(key)),"shortcut is opt-in");
+        Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"shortcut requires preview");
+        Check(ProfileEngine.Preview(keys,true).Contains("Shortcut on → Shortcut off")&&fake.Writes.Count==writes,"shortcut preview is read only");
+        fake.Sticky^=1;
+        Reject<InvalidOperationException>(()=>ProfileEngine.Apply(keys,true),"changed accessibility state blocks stale preview");
+        fake.Sticky=original;
+        ProfileEngine.Preview(keys,true);ProfileEngine.Apply(keys,true);
+        Check(fake.Sticky==(original&~4)&&fake.Writes.Count==writes+1,"only the five-Shift shortcut changed");
+        ProfileEngine.Preview(keys,true);ProfileEngine.Apply(keys,true);
+        Check(fake.Writes.Count==writes+1,"disabled shortcut is a no-op");
+        fake.Sticky^=0x40;
+        Reject<IOException>(()=>ProfileEngine.Undo(true),"undo refuses external accessibility changes");
+        fake.Sticky^=0x40;
+        ProfileEngine.UndoOne(key,true);
+        Check(fake.Sticky==original,"exact Sticky Keys state restored");
+        fake.IgnoreShortcutWrite=true;
+        ProfileEngine.Preview(keys,true);
+        Reject<IOException>(()=>ProfileEngine.Apply(keys,true),"shortcut readback mismatch blocks success");
+        fake.IgnoreShortcutWrite=false;
+        ProfileEngine.Undo(true);
+        Check(fake.Sticky==original&&ProfileEngine.UndoableKeys().Length==0,"pending shortcut journal recovered");
     }
 
     private static void NativeRoundTrip()

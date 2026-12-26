@@ -1,0 +1,26 @@
+name: Optional app UI in a disposable server guest
+on:
+  push:
+    branches: [readiness/p0]
+    paths: ['ui/AppManagementPanel.cs', 'engine/Maintenance.cs', 'ui/Configuration.cs', 'core/ProfileEngine.cs', 'tests/driver-vm/tweaks-ui.ps1', 'tests/optional-app-acceptance.ps1', '.github/workflows/optional-app-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./build.ps1
+      - name: Verify first launch, search cancellation, help and user-only package removal
+        shell: powershell
+        env:
+          WINLUMA_DISPOSABLE_APP_TEST: 'yes'
+        run: ./tests/optional-app-acceptance.ps1
+      - name: Verify shortcut preview, apply and restore through the desktop
+        shell: powershell
+        env:
+          WINLUMA_DISPOSABLE_TWEAK_TEST: 'yes'
+        run: ./tests/driver-vm/tweaks-ui.ps1

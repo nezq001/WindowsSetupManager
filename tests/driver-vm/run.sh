@@ -43,6 +43,7 @@ prepare() {
   local release='https://github.com/nezq001/Winluma/releases/download/v1.1.0'
   if [[ "$WINLUMA_TEST_SOURCE" == true ]]; then
     cp "$RUNNER_TEMP/candidate"/Winluma-{Setup-x64.exe,Portable-x64.zip} "$work/"
+    cp tests/driver-vm/driver-ui.ps1 "$work/media/"
     head -n 3 tests/driver-vm/media-sha256.txt > "$out/media-sha256.txt"
     tr -d '\r' < "$RUNNER_TEMP/candidate/SHA256SUMS.txt" >> "$out/media-sha256.txt"
   else
@@ -69,7 +70,7 @@ prepare() {
     rm "$work/$bundle.iso"
   done
   fi
-  cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs} tests/driver-lab-evidence.ps1 "$work/media/"
+  cp tests/driver-vm/{Autounattend.xml,guest.ps1,LabDialog.cs,desktop.ps1} tests/driver-lab-evidence.ps1 "$work/media/"
   sed 's/\r\?$/\r/' tests/driver-vm/winluma-lab-bootstrap.cmd >"$work/media/winluma-lab-bootstrap.cmd"
   if [[ "${WINLUMA_DISCOVERY:-}" == true ]]; then
     cp tests/driver-vm/discovery.ps1 "$work/media/"
@@ -79,6 +80,7 @@ prepare() {
       if [[ "${SCENARIO:-}" == upgrade ]]; then cp "$RUNNER_TEMP/previous.exe" "$work/media/"; fi
     fi
   fi
+  if [[ "${WINLUMA_TWEAK_VM:-}" == true ]]; then cp tests/driver-vm/tweaks-ui.ps1 "$work/media/"; fi
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINLUMA_LAB -o "$work/lab.iso" "$work/media"
 }
 
@@ -200,6 +202,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
+if [[ -f "$work/media/driver-ui.ps1" ]]; then expected=UI-BATCH-REBOOT-ROLLBACK; fi
+if [[ -f "$work/media/tweaks-ui.ps1" ]]; then expected=TWEAK-UI; fi
 if [[ -f "$work/media/discovery.ps1" ]]; then expected=DISCOVERY-120; fi
 if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi

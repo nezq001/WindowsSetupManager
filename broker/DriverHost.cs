@@ -38,13 +38,14 @@ namespace Wsm
             return VerifyChange(id,false,DriverJournal.Get,System.Threading.Thread.Sleep);
         }
         private static void ValidateInstall(DriverCandidate candidate) {
+            DriverTicket.RequireValidatedBinding(candidate);
             DriverNative.Validate(candidate,false);
             DriverJournal.ValidateInstall(candidate);
         }
         private static void ConfirmPlan(DriverCandidate[] plan,Guid backupId) {
             string summary=T("Проверка выбранных драйверов, резервирование и обновление.","Verify, back up and update selected drivers.")+"\r\n\r\n"+
-                T("Резервная копия будет создана до первого обновления. При сбое или перезагрузке выполнение остановится. Откат доступен по устройствам в журнале.",
-                  "Every original package will be backed up before the first update. A failure or restart stops processing. Per-device rollback is available in the journal.")+"\r\n\r\n"+
+                T("Резервная копия будет создана до первого обновления. При сбое или перезагрузке выполнение остановится. Откат доступен только после проверки активного драйвера.",
+                  "Every original package will be backed up before the first update. A failure or restart stops processing. Rollback requires verification of each active driver.")+"\r\n\r\n"+
                 Path.Combine(DriverBatch.BackupRoot,backupId.ToString("N"))+"\r\n\r\n"+
                 String.Join("\r\n\r\n",plan.Select(item=>item.Name+"\r\n"+item.Instance+"\r\n"+
                     item.CurrentInf+" ("+item.CurrentVersion+") → "+item.Inf+" ("+item.Version+")\r\n"+item.Provider+" • "+item.Signer+"\r\n"+DriverTicket.Risk(item.ClassGuid,En)));
@@ -74,32 +75,17 @@ namespace Wsm
             if(candidate==null)throw new InvalidOperationException("Selected local driver changed. Search again.");
             ValidateInstall(candidate);return candidate;
         }
+        internal static void RequireLocalPlan(MixedDriverEntry[] entries) {
+            if(entries.Any(item=>item.Kind!="local"))
+                throw new InvalidOperationException(T("Сначала отдельно подготовьте пакет. Установка доступна только для проверенных конфигураций.",
+                    "Stage packages separately. Only validated configurations can be installed."));
+        }
         private static int InstallMixedPlan(string ticket) {
             var entries=DriverMixedBatch.Parse(VendorStage.ReadBoundedRegular(DriverMixedBatch.RequestPath(ticket),DriverMixedBatch.MaxRequest),ticket);
-            var description=entries.Select(item=>{
-                var active=ValidateOriginal(item);
-                string source;
-                if(item.Kind=="local"){
-                    var local=ResolveLocal(item);
-                    source="Driver Store: "+local.Inf+" ("+local.Version+") • "+local.Provider;
-                }else if(item.Kind=="wua")source=DriverStage.DescribeSelected(item.Ticket,item.Instance);
-                else source=VendorStage.DescribeSelected(item.Ticket,item.Instance,item.Hash);
-                return active.Name+"\r\n"+active.Instance+"\r\n"+active.CurrentInf+" ("+active.CurrentVersion+")\r\n"+source+"\r\n"+DriverTicket.Risk(active.ClassGuid,En);
-            }).ToArray();
-            ConfirmText(T("Подготовить выбранные обновления?\r\nПосле загрузки и проверки всех пакетов будет показан точный план установки. При несовместимом пакете выполнение остановится.",
-                "Prepare the selected updates?\r\nAfter all packages are downloaded and verified, the exact installation plan will be shown. An incompatible package stops processing.")+
-                "\r\n\r\n"+String.Join("\r\n\r\n",description),T("Подготовить выбранные","Prepare selected"));
-            return DriverMixedBatch.Execute(entries,item=>{ValidateOriginal(item);},item=>{
-                ValidateOriginal(item);
-                if(item.Kind=="local")return ResolveLocal(item);
-                var package=item.Kind=="wua"?DriverStage.StageSelected(item.Ticket,item.Instance):
-                    VendorStage.StageSelected(item.Ticket,item.Instance,item.Hash);
-                if(item.Kind=="vendor"&&!String.Equals(package.Hash,item.Hash,StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Staged INF differs from the selected vendor package.");
-                var resolved=DriverMixedBatch.ResolvePrepared(item,package.Inf,package.Hash,DriverNative.List());
-                ValidateInstall(resolved);
-                return resolved;
-            },InstallPlan);
+            // External staging changes the store. Reject the whole plan before staging anything.
+            RequireLocalPlan(entries);
+            foreach(var item in entries)ValidateOriginal(item);
+            return InstallPlan(entries.Select(ResolveLocal).ToArray());
         }
         private static int InstallPlan(DriverCandidate[] plan) {
             foreach(var item in plan) ValidateInstall(item);
@@ -115,7 +101,7 @@ namespace Wsm
                 return row.RestoredInf;
             if(!row.BackupId.HasValue)throw new InvalidOperationException(T("Исходный пакет отсутствует в Driver Store, резервной копии нет.","The original package is missing from Driver Store and no backup was recorded."));
             string source=DriverBackup.PathFor(row.BackupId.Value,selection);
-            var restored=DriverStage.PublishVerifiedInf(source);
+            var restored=DriverStage.PublishVerifiedInf(source,"Backup");
             if(!String.Equals(restored.Hash,selection.CurrentHash,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Restored INF differs from the original package.");
             DriverNative.Validate(selection.WithOriginalInf(restored.Inf),true);

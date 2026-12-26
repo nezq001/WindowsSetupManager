@@ -19,6 +19,8 @@ namespace Wsm
     {
         bool ReadVisual(VisualSetting setting);
         void WriteVisual(VisualSetting setting, bool value);
+        int ReadStickyKeys();
+        void WriteStickyKeys(int flags);
         Guid ActivePowerPlan();
         void RequirePowerPlan(Guid id);
         string PowerPlanName(Guid id);
@@ -46,6 +48,29 @@ namespace Wsm
         [DllImport("user32.dll", ExactSpelling=true, SetLastError=true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SystemParametersInfoW(uint action,uint uiParam,ref AnimationInfo value,uint flags);
+
+        // Only SKF_HOTKEYACTIVE may change. Never replay a different accessibility configuration.
+        internal const int ShortcutActive = 4;
+        [StructLayout(LayoutKind.Sequential)]
+        private struct StickyKeys { public uint Size; public int Flags; }
+        [DllImport("user32.dll", ExactSpelling=true, SetLastError=true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SystemParametersInfoW(uint action,uint uiParam,ref StickyKeys value,uint flags);
+
+        public int ReadStickyKeys()
+        {
+            var info=new StickyKeys {Size=(uint)Marshal.SizeOf(typeof(StickyKeys))};
+            if(!SystemParametersInfoW(0x3A,info.Size,ref info,0))throw new Win32Exception();
+            if((info.Flags&2)==0)throw new InvalidOperationException("Sticky Keys unavailable / Залипание клавиш недоступно.");
+            return info.Flags;
+        }
+
+        public void WriteStickyKeys(int flags)
+        {
+            if((ReadStickyKeys()^flags)!=ShortcutActive)throw new IOException("Sticky Keys changed / Параметры залипания клавиш изменились.");
+            var info=new StickyKeys {Size=(uint)Marshal.SizeOf(typeof(StickyKeys)),Flags=flags};
+            if(!SystemParametersInfoW(0x3B,info.Size,ref info,PersistAndBroadcast))throw new Win32Exception();
+        }
 
         private static uint VisualAction(VisualSetting setting,bool write)
         {

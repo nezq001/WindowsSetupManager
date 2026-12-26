@@ -16,24 +16,25 @@ namespace Wsm
     public static partial class SystemEngine
     {
         private sealed class OptionalApp {
-            internal string Name,Family,Label;
-            internal OptionalApp(string name,string label,string publisher="8wekyb3d8bbwe") {Name=name;Label=label;Family=name+"_"+publisher;}
+            internal string Name,Family,Label,ProductId;
+            internal OptionalApp(string name,string label,string productId,string publisher="8wekyb3d8bbwe") {Name=name;Label=label;ProductId=productId;Family=name+"_"+publisher;}
         }
         // This narrow catalog excludes Store, App Installer, shell/security components
         // and Xbox identity/services. Every action rechecks Windows package metadata.
         private static readonly OptionalApp[] OptionalApps = {
-            new OptionalApp("Microsoft.BingWeather","MSN Weather"),new OptionalApp("Microsoft.BingNews","Microsoft News"),
-            new OptionalApp("Microsoft.MicrosoftSolitaireCollection","Microsoft Solitaire Collection"),new OptionalApp("Microsoft.WindowsFeedbackHub","Feedback Hub"),
-            new OptionalApp("Microsoft.WindowsMaps","Windows Maps"),new OptionalApp("Microsoft.GamingApp","Xbox"),new OptionalApp("Microsoft.XboxApp","Xbox Console Companion"),
-            new OptionalApp("Microsoft.XboxGamingOverlay","Xbox Game Bar"),new OptionalApp("Microsoft.XboxGameOverlay","Xbox Game Overlay"),
-            new OptionalApp("Microsoft.YourPhone","Phone Link"),new OptionalApp("Clipchamp.Clipchamp","Microsoft Clipchamp","yxz26nhyzhsrt"),
-            new OptionalApp("Microsoft.Todos","Microsoft To Do"),new OptionalApp("Microsoft.Windows.Photos","Microsoft Photos"),
-            new OptionalApp("Microsoft.WindowsCamera","Windows Camera"),new OptionalApp("Microsoft.WindowsSoundRecorder","Windows Sound Recorder"),
-            new OptionalApp("Microsoft.ZuneMusic","Windows Media Player"),new OptionalApp("MicrosoftCorporationII.QuickAssist","Quick Assist")
+            new OptionalApp("Microsoft.BingWeather","MSN Weather","9WZDNCRFJ3Q2"),new OptionalApp("Microsoft.BingNews","Microsoft News","9WZDNCRFHVFW"),
+            new OptionalApp("Microsoft.MicrosoftSolitaireCollection","Microsoft Solitaire Collection","9WZDNCRFHWD2"),new OptionalApp("Microsoft.WindowsFeedbackHub","Feedback Hub","9NBLGGH4R32N"),
+            new OptionalApp("Microsoft.WindowsMaps","Windows Maps",null),new OptionalApp("Microsoft.GamingApp","Xbox","9MV0B5HZVK9Z"),new OptionalApp("Microsoft.XboxApp","Xbox Console Companion",null),
+            new OptionalApp("Microsoft.XboxGamingOverlay","Xbox Game Bar","9NZKPSTSNW4P"),new OptionalApp("Microsoft.XboxGameOverlay","Xbox Game Overlay",null),
+            new OptionalApp("Microsoft.YourPhone","Phone Link","9NMPJ99VJBWV"),new OptionalApp("Clipchamp.Clipchamp","Microsoft Clipchamp","9P1J8S7CCWWT","yxz26nhyzhsrt"),
+            new OptionalApp("Microsoft.Todos","Microsoft To Do","9NBLGGH5R558"),new OptionalApp("Microsoft.Windows.Photos","Microsoft Photos","9WZDNCRFJBH4"),
+            new OptionalApp("Microsoft.WindowsCamera","Windows Camera","9WZDNCRFJBBG"),new OptionalApp("Microsoft.WindowsSoundRecorder","Windows Sound Recorder","9WZDNCRFHWKN"),
+            new OptionalApp("Microsoft.ZuneMusic","Windows Media Player","9WZDNCRFJ3PT"),new OptionalApp("MicrosoftCorporationII.QuickAssist","Quick Assist","9P7BP5VNWKX5")
         };
         private static OptionalApp App(string name){var app=OptionalApps.SingleOrDefault(x=>x.Name==name);if(app==null)throw new ArgumentException("Unknown optional app.");return app;}
+        private const string AppPackageQuery="Appx\\Get-AppxPackage -PackageTypeFilter Main,Framework,Resource,Bundle,Optional -ErrorAction Stop";
         private const string AppInventoryScript=
-            "$all=@(Appx\\Get-AppxPackage -PackageTypeFilter Main,Framework,Resource,Bundle,Optional -ErrorAction Stop);"+
+            "$all=@("+AppPackageQuery+");"+
             "function Assess([string]$name,[string]$family){"+
             "$same=@($all | Where-Object {$_.PackageFamilyName -ceq $family});"+
             "$main=@($same | Where-Object {-not $_.IsBundle -and -not $_.IsResourcePackage});"+
@@ -61,7 +62,32 @@ namespace Wsm
             }
             return result;
         }
-        public static string OptionalAppStoreUri(string name){return "ms-windows-store://search/?query="+Uri.EscapeDataString(App(name).Label);}
+        public static string OptionalAppStoreUri(string name){
+            var app=App(name);
+            return app.ProductId==null?null:"ms-windows-store://pdp/?ProductId="+app.ProductId;
+        }
+        public static string OptionalAppPurpose(string name,bool en){
+            switch(name){
+                case "Microsoft.BingWeather":return T(en,"Прогноз погоды и избранные города","Weather forecasts and saved cities");
+                case "Microsoft.BingNews":return T(en,"Новостная лента и подписки","News feed and subscriptions");
+                case "Microsoft.MicrosoftSolitaireCollection":return T(en,"Коллекция пасьянсов и игровой прогресс","Solitaire games and progress");
+                case "Microsoft.WindowsFeedbackHub":return T(en,"Отправка отзывов и сообщений об ошибках Windows","Windows feedback and bug reports");
+                case "Microsoft.WindowsMaps":return T(en,"Карты и маршруты","Maps and directions");
+                case "Microsoft.GamingApp":return T(en,"Библиотека игр Xbox и Game Pass","Xbox and Game Pass library");
+                case "Microsoft.XboxApp":return T(en,"Связь с консолью Xbox","Xbox console connection");
+                case "Microsoft.XboxGamingOverlay":return T(en,"Игровая панель и запись клипов","Game Bar and clip recording");
+                case "Microsoft.XboxGameOverlay":return T(en,"Игровой оверлей Xbox","Xbox game overlay");
+                case "Microsoft.YourPhone":return T(en,"Связь с телефоном и уведомления","Phone connection and notifications");
+                case "Clipchamp.Clipchamp":return T(en,"Монтаж видео. Экспортируйте проекты перед удалением.","Video editing. Export projects before removal.");
+                case "Microsoft.Todos":return T(en,"Задачи и списки. Проверьте синхронизацию.","Tasks and lists. Check sync before removal.");
+                case "Microsoft.Windows.Photos":return T(en,"Просмотр и редактирование фотографий","Photo viewing and editing");
+                case "Microsoft.WindowsCamera":return T(en,"Съёмка фото и видео","Photo and video capture");
+                case "Microsoft.WindowsSoundRecorder":return T(en,"Запись звука. Сохраните важные записи.","Audio recording. Back up important recordings.");
+                case "Microsoft.ZuneMusic":return T(en,"Воспроизведение музыки и видео","Music and video playback");
+                case "MicrosoftCorporationII.QuickAssist":return T(en,"Удалённая помощь с согласия пользователя","Remote assistance with user consent");
+                default:throw new ArgumentException("Unknown optional app.");
+            }
+        }
         public static string OptionalAppReason(OptionalAppInfo app,bool en){
             switch(app.Reason){
                 case "Absent":return T(en,"У текущего пользователя не зарегистрировано.","Not registered for the current user.");
@@ -84,10 +110,15 @@ namespace Wsm
                 "$row=Assess '"+app.Name+"' '"+app.Family+"';"+
                 "if($row.State -ne 'Removable' -or $row.FullName -cne $expected -or $row.Version -cne '"+version.ToString()+"'){'CHANGED';exit 0};"+
                 "Appx\\Remove-AppxPackage -Package $row.FullName -ErrorAction Stop;"+
-                "$remaining=@(Appx\\Get-AppxPackage -ErrorAction Stop | Where-Object {$_.PackageFamilyName -ceq '"+app.Family+"'});"+
+                "$remaining=@("+AppPackageQuery+" | Where-Object {$_.PackageFamilyName -ceq '"+app.Family+"'});"+
                 "if($remaining.Count -eq 0){'REMOVED'}else{'PRESENT'}",-1);
-            if(outcome.Trim()=="CHANGED")throw new InvalidOperationException(T(en,"Пакет или его состояние изменились. Обновите список.","The package or its state changed. Refresh the list."));
-            if(outcome.Trim()!="REMOVED")throw new InvalidOperationException(T(en,"Не удалось подтвердить удаление.","Removal could not be verified."));
+            return OptionalAppRemovalResult(outcome,en);
+        }
+        internal static string OptionalAppRemovalResult(string outcome,bool en){
+            outcome=(outcome??"").Trim();
+            if(outcome=="PRESENT")throw new InvalidOperationException(T(en,"Пакет всё ещё зарегистрирован. Обновите список и проверьте параметры Windows.","The package is still registered. Refresh the list and check Windows app settings."));
+            if(outcome=="CHANGED")throw new InvalidOperationException(T(en,"Пакет или его состояние изменились. Обновите список.","The package or its state changed. Refresh the list."));
+            if(outcome!="REMOVED")throw new InvalidOperationException(T(en,"Не удалось подтвердить удаление.","Removal could not be verified."));
             return T(en,"Удаление для текущего пользователя подтверждено.","Removal verified for the current user.");
         }
 

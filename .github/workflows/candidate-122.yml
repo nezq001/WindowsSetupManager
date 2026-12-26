@@ -16,13 +16,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify upstream build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: 8d4ad1ed6eadeb2aff780431e33babcef0f68042
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51877445806" |
+            jq -e --arg sha "$EXPECTED_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha==$sha and .head_repository.full_name==$repo and
+              .event=="push" and .head_branch=="readiness/p0" and
+              .path==".github/workflows/windows.yml" and .conclusion=="success"' >/dev/null
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: Winluma-preview-x64
           path: ${{ runner.temp }}/candidate
           github-token: ${{ github.token }}
-          run-id: 51870220371
-      - name: Test the build from 8fd45e3 on fresh Windows 11
+          run-id: 51877445806
+      - name: Test the build from 8d4ad1e on fresh Windows 11
         env:
           WINLUMA_DISCOVERY: 'true'
           WINLUMA_TEST_SOURCE: 'true'

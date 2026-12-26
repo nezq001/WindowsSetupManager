@@ -1,6 +1,12 @@
-# Winluma release checklist
+# Следующие действия Winluma
 
-1. Repeat [Windows 11 acceptance](../testing/WINDOWS_11_RELEASES.md) for the final release binaries with standard-user UAC. Keep the legacy storage and installation identifiers.
-2. Leave the previous repository name unused to preserve redirects. Run the [published client check](https://github.com/nezq001/Winluma/actions/workflows/release-discovery.yml) to verify GitHub release discovery from Winluma 1.2.0.
-3. Test both package formats and review the [release notes](../releases/1.2.0.md). Check [known limits](../user/KNOWN_ISSUES.md). Follow the [signing procedure](../RELEASE.md) for signed packages. Never distribute lab certificates or test builds.
-4. Add results to the [test record](../testing/TEST_RESULTS.md). Continue the [hardware matrix](../../tests/driver-lab.md) with supported OEM devices.
+Публичный выпуск [1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1) остаётся без подписи. Рабочая ветка [readiness/p0](https://github.com/nezq001/Winluma/pull/9) проходит приёмку отдельно. Обязательные условия A–E открыты.
+
+[Сборка 8d4ad1e](../testing/READINESS.md) прошла четыре сценария на Windows 11 LTSC. Коммит fd14410 добавил тест первого запуска и отмены, приложение не изменено. Доказательства и ограничения по каждому модулю записаны в [матрице](RELEASE_COMPLETENESS.md).
+
+[1564bf0](../../tests/driver-lab.md) прошёл поиск, отмену, установку и откат через UI на двух адаптерах VirtIO. Подготовка INF теперь имеет отдельный журнал, исходный снимок и проверка публикации разделены с журналом привязок.
+
+1. Подтвердить на следующей согласованной конфигурации поиск во внешнем источнике, загрузку, проверку подписи, подготовку, одобрение до записи и восстановление. Проверить прерывание между публикацией и проверкой результата. Не расширять допуск на непроверенные устройства.
+2. Пройти [сценарии нового пользователя](../testing/READINESS.md) на Windows 11 Home и Pro. Зафиксировать UAC с обычной учётной записью, отказ, ошибки сети, реальные DPI и список поддерживаемых пакетов AppX. Продолжить [аппаратную матрицу](../../tests/driver-lab.md).
+3. Проверить оставшиеся [требования](RELEASE_COMPLETENESS.md), в том числе политики настроек, установку через WinGet и восстановление после прерываний. Зафиксировать результаты по каждой операции.
+4. Завершить [проверку безопасности](../testing/SECURITY_READINESS.md). Настроить [промышленную подпись](../RELEASE.md), повторить тесты на окончательных файлах. Сохранить старое имя репозитория свободным для перенаправлений и установочные идентификаторы для миграции.

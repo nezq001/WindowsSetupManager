@@ -47,7 +47,13 @@ internal static class DriverBrokerTests
             string verified=DriverStage.VerifyPackage(work,"Monitor",@"MONITOR\DELD0DA");
             AssertNoMatchingDevice(verified);
             string hash=HashInf(verified);
-            PreparedDriver published=DriverStage.PublishVerifiedInf(verified);
+            RegistryDriverJournal.RecordPublication("fixture|Monitor test|"+hash+"|?",false);
+            if(!RegistryDriverJournal.PublicationReport(true).Contains("Publication unconfirmed"))
+                throw new InvalidDataException("Unfinished publication reported as verified.");
+            PreparedDriver published=DriverStage.PublishVerifiedInf(verified,"Monitor test");
+            string audit=RegistryDriverJournal.PublicationReport(true);
+            if(!audit.Contains(hash)||!audit.Contains("Verified in Driver Store • "+published.Inf))
+                throw new InvalidDataException("Missing publication audit.");
             string systemInf=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"INF",published.Inf);
             if(!String.Equals(published.Hash,hash,StringComparison.Ordinal)||!String.Equals(HashInf(systemInf),hash,StringComparison.Ordinal))
                 throw new InvalidDataException("Published signed monitor INF differs from the verified source.");
@@ -80,8 +86,45 @@ internal static class DriverBrokerTests
         Console.WriteLine("PASS bounded driver observation, conflict and reboot handling.");
     }
 
+    private static void VerifyBindingPolicy()
+    {
+        var c=new DriverCandidate {
+            ClassGuid=DriverTicket.ClassId("Net"),Instance=@"PCI\VEN_1AF4&DEV_1041&SUBSYS_11001AF4&REV_01\3&11583659&0&18",
+            CurrentProvider="Red Hat, Inc.",Provider="Red Hat, Inc.",CurrentSection="kvmnet6.ndi",Section="kvmnet6.ndi",
+            CurrentVersion="100.101.104.28500",Version="100.103.104.30200",
+            CurrentHash="1F3D96F255FD38EFD0EC6C0474F1D14A82D3DED8A326D5D2383E97E26CCFC3E7",
+            Hash="60F7C0FF6815B6EDC7A8ACF2B46B83C4605DDFBACBCD74B15C9D9653159A3A45"
+        };
+        if(!DriverTicket.BindingPlatform(1,0,0x8664) || DriverTicket.BindingPlatform(3,0,0x8664) ||
+            DriverTicket.BindingPlatform(2,0,0x8664) || DriverTicket.BindingPlatform(0,0,0x8664) ||
+            DriverTicket.BindingPlatform(1,0x8664,0xaa64) || DriverTicket.BindingPlatform(1,0,0xaa64) ||
+            DriverTicket.BindingPlatform(1,0x14c,0x8664) || DriverTicket.BindingPlatform(1,0,0))
+            throw new Exception("Driver binding requires native AMD64 Windows client.");
+        if(!DriverTicket.ValidatedBinding(c,26100)||DriverTicket.ValidatedBinding(c,26200))
+            throw new Exception("NetKVM reference build policy failed.");
+        foreach(Action<DriverCandidate> change in new Action<DriverCandidate>[] {
+            x=>x.ClassGuid=DriverTicket.ClassId("Display"),x=>x.Instance=x.Instance.Replace("REV_01","REV_02"),
+            x=>x.Instance=x.Instance.Replace("1041","10410"),x=>x.Provider="Other",x=>x.CurrentProvider=null,
+            x=>x.Section="other",x=>x.CurrentSection=null,x=>x.Version="0",x=>x.CurrentVersion=null,
+            x=>x.Hash=x.CurrentHash,x=>x.CurrentHash=x.Hash,x=>x.ProblemCode=28
+        }){
+            var altered=c.WithOriginalInf("oem3.inf");
+            change(altered);
+            if(DriverTicket.ValidatedBinding(altered,26100))throw new Exception("Unverified transition accepted.");
+        }
+        var local=new MixedDriverEntry{Kind="local"};
+        DriverHost.RequireLocalPlan(new[]{local});
+        foreach(string source in new[]{"wua","vendor","unknown"}){
+            try{DriverHost.RequireLocalPlan(new[]{local,new MixedDriverEntry{Kind=source}});}
+            catch(InvalidOperationException){continue;}
+            throw new Exception("Mixed batch reached staging.");
+        }
+        Console.WriteLine("PASS exact NetKVM binding scope and mixed request rejection.");
+    }
+
     public static void Main(string[] args)
     {
+        VerifyBindingPolicy();
         VerifyDelayedObservation();
         VendorStageTests.Run();
         DriverBackupTests.Run();
@@ -125,7 +168,7 @@ internal static class DriverBrokerTests
                 throw new InvalidDataException("WUA target instance, class or hardware match");
             foreach(string badInf in new[]{"relative.inf",Path.Combine(dir,"outside.inf")}){
                 bool rejected=false;
-                try{DriverStage.PublishVerifiedInf(badInf);}catch(InvalidDataException){rejected=true;}
+                try{DriverStage.PublishVerifiedInf(badInf,"Negative test");}catch(InvalidDataException){rejected=true;}
                 if(!rejected)throw new InvalidDataException("INF outside the protected workspace accepted.");
             }
             Console.WriteLine("PASS Windows Update selection: exact instance, class, hardware/compatible ID, canonical revision and protected INF path.");

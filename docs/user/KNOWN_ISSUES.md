@@ -1,5 +1,11 @@
 # Known issues and limits
 
+## Development branch only
+
+The current preview restricts device binding to a specific signed NetKVM pair on native Windows 11 x64 build 26100. A newer local version or an online offer may be available for comparison only. Staging can persist in the Driver Store after cancellation. Restoring the original active driver does not remove a staged package. [Test scope](../testing/READINESS.md).
+
+## Existing limitations
+
 - Winquora 1.1.0 cannot follow GitHub API redirects. Download [Winluma 1.2.1](https://github.com/nezq001/Winluma/releases/tag/v1.2.1) manually. Its checker uses GitHub repository ID 1509151846.
 - Published 1.1.0, 1.2.0 and 1.2.1 packages are unsigned. Install updates manually. In-app rollback of the application is unavailable.
 - Driver acceptance covers two virtual Red Hat VirtIO network adapters on Windows 11 Enterprise LTSC x64. Physical Home/Pro systems and discrete graphics, chipset and vendor-specific packages still need hardware testing.

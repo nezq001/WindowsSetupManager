@@ -63,16 +63,23 @@ function Confirm-Catalog([string]$Directory) {
     }
 }
 
-function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [string[]]$ExpectedText) {
+function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [string[]]$ExpectedText, $process=$null) {
     if (!('LabDialog' -as [type])) {
         Add-Type -Path (Join-Path $root 'LabDialog.cs')
     }
-    $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
+    if(!$process){
+        if($driverUI){throw 'Expected broker launched by the application'}
+        $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
+    }
+    # Get-Process attaches to an existing child. Retain its handle before it can exit.
+    $null=$process.Handle
     $confirmed = $false
     $deadline = [datetime]::UtcNow.AddMinutes(3)
     while ([datetime]::UtcNow -lt $deadline) {
         $process.Refresh()
         if ($process.HasExited) {
+            $process.WaitForExit()
+            Write-Lab "EXIT $Verb confirmed=$confirmed code=$($process.ExitCode)"
             if (!$confirmed -or $process.ExitCode -notin @(0, 3010)) {
                 foreach ($delay in @(0,5,15)) {
                     Start-Sleep -Seconds $delay
@@ -157,12 +164,22 @@ try {
         & "$PSScriptRoot\update.ps1"
         return
     }
+    if(Test-Path "$PSScriptRoot\tweaks-ui.ps1"){
+        $installed=Start-Process "$PSScriptRoot\Winluma-Setup.exe" -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /SP- /LANG=english' -Wait -PassThru
+        if($installed.ExitCode -or !(Test-Path $app)){throw "Setup failed $($installed.ExitCode)"}
+        & "$PSScriptRoot\tweaks-ui.ps1"
+        Write-Lab 'WINLUMA-LAB PASS TWEAK-UI'
+        return
+    }
     if ($Bootstrap) {
         if (Test-Path "$root\guest.ps1") {
             & (Join-Path $root 'guest.ps1')
             return
         }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
+        if(Test-Path "$PSScriptRoot\driver-ui.ps1"){
+            Copy-Item "$PSScriptRoot\driver-ui.ps1","$PSScriptRoot\desktop.ps1" -Destination $root
+        }
         foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winluma-Setup.exe','portable.zip','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
@@ -175,6 +192,7 @@ try {
         return
     }
 
+    $driverUI=Test-Path "$root\driver-ui.ps1"
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmmss')
     $marker = Join-Path $root "$boot.lock"
     if (Test-Path $marker) { return }
@@ -206,7 +224,35 @@ try {
         $oldHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $oldInf).Hash
         $newHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $newInf).Hash
         if ($oldHash -eq $newHash) { throw 'Expected two distinct driver INF documents.' }
-        Invoke-Pnp @('/add-driver', $newInf)
+        if($driverUI){
+            if(@([Wsm.DriverNative]::List() | Where-Object Hash -EQ $newHash).Count){throw 'Target already staged'}
+            # Audit mode uses the built-in administrator. Inspect in a separate ordinary profile.
+            $password=ConvertTo-SecureString ([guid]::NewGuid().ToString('N')+'!qQ8') -AsPlainText -Force
+            $user=New-LocalUser -Name LabReader -Password $password
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+            $credential=[pscredential]::new("$env:COMPUTERNAME\LabReader",$password)
+            $reader=Start-Process powershell.exe -Credential $credential -LoadUserProfile -WorkingDirectory $root -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File $root\driver-ui.ps1 Inspect"
+            $observer=Get-Process -Id $reader.Id
+            $null=$observer.Handle
+            if(!$observer.WaitForExit(180000)){throw 'Inspection deadline'}
+            $observer.WaitForExit()
+            Write-Lab "IMPORT inspection exit=$($observer.ExitCode)"
+            $profilePath=(Get-CimInstance Win32_UserProfile | Where-Object SID -EQ $user.SID.Value).LocalPath
+            if(!$profilePath){throw 'Missing ordinary profile'}
+            $result=Get-Content -LiteralPath "$profilePath\inspection.txt" -Raw
+            if($observer.ExitCode -ne 0 -or $result.Trim() -cnotmatch '^[a-f0-9]{64}$'){throw "Inspection failed $result"}
+            $ticket=$result.Trim()
+            Write-Lab "IMPORT verified signed NetKVM as ordinary user $newHash"
+            $relative="WindowsSetupManager\VendorPrepared"
+            $destination=Join-Path $env:LOCALAPPDATA $relative
+            New-Item -ItemType Directory -Path $destination -Force | Out-Null
+            Copy-Item -LiteralPath "$profilePath\AppData\Local\$relative\$ticket" -Destination $destination -Recurse
+            $hostProcess=Start-Process -FilePath $broker -ArgumentList @('stage-vendor',$ticket) -PassThru
+            Invoke-DriverBroker 'stage-vendor' $ticket 'Yes' @('VirtIO / Net',$devices[0],'netkvm.inf','no binding') $hostProcess
+            if(@([Wsm.DriverJournal]::Records()).Count){throw 'Staging created a binding transaction'}
+        }else{
+            Invoke-Pnp @('/add-driver', $newInf)
+        }
         $available = @([Wsm.DriverNative]::List())
         $plan = @(foreach ($id in $devices) {
             $entry = @($available | Where-Object { $_.Instance -ieq $id -and $_.CurrentHash -ieq $oldHash -and $_.Hash -ieq $newHash })
@@ -218,9 +264,13 @@ try {
             $entry[0]
         })
         $null = Write-Phase Baseline $devices $plan.Inf
-        $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
-        $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
-        Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
+        if($driverUI){
+            & "$root\driver-ui.ps1" Install
+        }else{
+            $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
+            $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
+            Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
+        }
         $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
         if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
             !$rows[0].BackupId -or $rows[0].BackupId -ne $rows[1].BackupId) {
@@ -233,17 +283,23 @@ try {
     if (!(Test-Path (Join-Path $evidence 'Installed.json'))) {
         $installed = Write-Phase Installed
         $baseline = Get-Content -Raw -LiteralPath (Join-Path $evidence 'Baseline.json') | ConvertFrom-Json
-        foreach ($device in $installed.Devices) {
-            $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
-            Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
-                $device.Instance, $device.Active.Inf, $before.Active.Inf)
+        if($driverUI){
+            & "$root\driver-ui.ps1" Rollback
+        }else{
+            foreach ($device in $installed.Devices) {
+                $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
+                Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
+                    $device.Instance, $device.Active.Inf, $before.Active.Inf)
+            }
         }
         Start-NextBoot
         return
     }
-    $null = Write-Phase Restored
+    $restored = Write-Phase Restored
+    if($driverUI){ & "$root\driver-ui.ps1" Verify }
     Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
-    Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'
+    if($driverUI){Write-Lab 'WINLUMA-LAB PASS UI-BATCH-REBOOT-ROLLBACK'}
+    else{Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'}
 } catch {
     Write-Lab ("WINLUMA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
     throw

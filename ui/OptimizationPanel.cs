@@ -13,7 +13,8 @@ namespace Wsm
         private readonly HashSet<string> privacyChosen=new HashSet<string>();
         private Guid? savedProfileId;
         private string tweakQuery=String.Empty;
-        private bool favoritesOnly;
+        private bool favoritesOnly, selectedTweaksOnly;
+        private string tweakCategory;
         private HashSet<string> favoriteKeys;
         private HashSet<string> Favorites(){
             if(favoriteKeys==null){
@@ -159,8 +160,10 @@ namespace Wsm
                 catch(Exception error){blocked[key]=error.GetBaseException().Message;}
             }
             string[] visible=keys;
+            Panel sections=body;
+            var categories=new StackPanel{Width=182,Margin=new Thickness(0,0,12,0)};
             if(page=="tweaks"){
-                if(focusSetting!=null){tweakQuery="";favoritesOnly=false;}
+                if(focusSetting!=null){tweakQuery="";favoritesOnly=false;selectedTweaksOnly=false;tweakCategory=ProfileEngine.Category(focusSetting,true);}
                 var favorites=Favorites();var filters=new StackPanel();var bar=new WrapPanel();
                 var query=new TextBox{Text=tweakQuery,Width=230,Margin=new Thickness(0,0,8,0),Padding=Pad(7,5),Background=Bg,Foreground=Fg,BorderBrush=Line};
                 AutomationProperties.SetName(query,T("Поиск настроек","Filter settings"));bar.Children.Add(query);
@@ -168,7 +171,19 @@ namespace Wsm
                 var only=new CheckBox{Content=Txt(T("Избранное","Favorites"),13,Fg,false),IsChecked=favoritesOnly,VerticalAlignment=VerticalAlignment.Center};
                 only.Checked+=delegate{favoritesOnly=true;tweakQuery=query.Text.Trim();Render();};
                 only.Unchecked+=delegate{favoritesOnly=false;tweakQuery=query.Text.Trim();Render();};bar.Children.Add(only);filters.Children.Add(bar);
-                visible=keys.Where(k=>(!favoritesOnly||favorites.Contains(k))&&(k+" "+ProfileEngine.Label(k,en)+" "+ProfileEngine.Detail(k,en)+" "+ProfileEngine.Category(k,en)).IndexOf(tweakQuery,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+                var picked=new CheckBox{Content=Txt(T("Только выбранное","Selected only"),13,Fg,false),Margin=new Thickness(12,0,0,0),IsChecked=selectedTweaksOnly,VerticalAlignment=VerticalAlignment.Center};
+                picked.Click+=delegate{selectedTweaksOnly=picked.IsChecked==true;tweakQuery=query.Text.Trim();Render();};
+                bar.Children.Add(picked);
+                foreach(var category in new string[]{null}.Concat(keys.Select(k=>ProfileEngine.Category(k,true)).Distinct())){
+                    string groupId=category;
+                    string label=groupId==null?T("Все категории","All categories"):ProfileEngine.Category(keys.First(k=>ProfileEngine.Category(k,true)==groupId),en);
+                    var tab=Btn(label,delegate{tweakCategory=groupId;tweakQuery=query.Text.Trim();Render();},groupId==tweakCategory);
+                    tab.Content=Txt(label,13,tab.Foreground,groupId==tweakCategory);
+                    AutomationProperties.SetName(tab,T("Категория: ","Category: ")+label);
+                    categories.Children.Add(tab);
+                }
+                visible=keys.Where(k=>(tweakCategory==null||tweakCategory==ProfileEngine.Category(k,true))&&
+                    (!selectedTweaksOnly||selected.Contains(k))&&(!favoritesOnly||favorites.Contains(k))&&(k+" "+ProfileEngine.Label(k,en)+" "+ProfileEngine.Detail(k,en)+" "+ProfileEngine.Category(k,en)).IndexOf(tweakQuery,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
                 filters.Children.Add(Txt(T("Найдено ","Matches ")+visible.Length+" / "+keys.Length,12,Muted,false));body.Children.Add(Surface(filters));
             }
             var actions=new StackPanel();var ops=new WrapPanel();actions.Children.Add(ops);
@@ -183,6 +198,10 @@ namespace Wsm
                 if(PreviewConfirm(title,details,T("Применить","Apply")))RunAction(title,()=>ProfileEngine.Apply(available,english));
             },true);ops.Children.Add(review);
             ops.Children.Add(Btn(T("Снять все отметки","Clear selection"),delegate{selected.Clear();if(!privacy)preset="";Render();},false));
+            var reveal=Btn(T("Показать выбранное","Reveal selection"),delegate{
+                tweakQuery="";favoritesOnly=false;tweakCategory=null;selectedTweaksOnly=true;Render();
+            },false);
+            if(page=="tweaks")ops.Children.Add(reveal);
             if(!privacy){
                 ops.Children.Add(Btn(T("Импорт профиля","Import profile"),delegate{
                     string file=Browse(false,"wsm-profile");if(file==null)return;
@@ -194,9 +213,20 @@ namespace Wsm
                 },false));
             }
             body.Children.Add(Surface(actions));
+            if(page=="tweaks"){
+                var split=new DockPanel();
+                DockPanel.SetDock(categories,Dock.Left);split.Children.Add(categories);
+                sections=new StackPanel();split.Children.Add(sections);body.Children.Add(split);
+                if(visible.Length==0)sections.Children.Add(Txt(T("Нет подходящих настроек","No matching settings"),14,Muted,false));
+            }
             Action changed=()=>{
                 int count=keys.Count(selected.Contains);int unavailable=keys.Count(k=>selected.Contains(k)&&blocked.ContainsKey(k));
                 summary.Text=T("Выбрано ","Selected ")+count+(unavailable>0?"  ·  "+T("Недоступно ","Unavailable ")+unavailable:"");
+                if(page=="tweaks"){
+                    int hidden=selected.Except(visible).Count();
+                    summary.Text+=T("  ·  Скрыто ","  ·  Hidden ")+hidden;
+                    reveal.Visibility=hidden>0?Visibility.Visible:Visibility.Collapsed;
+                }
                 review.IsEnabled=count>unavailable;
                 if(!privacy&&preset!=""&&!new HashSet<string>(ProfileEngine.Preset(preset)).SetEquals(chosen))preset="";
                 if(presetInfo!=null)presetInfo.Text=PresetLabel(preset)+"  ·  "+PresetDetail(preset);
@@ -216,8 +246,12 @@ namespace Wsm
                             Render();
                         },false);AutomationProperties.SetName(star,T("Изменить избранное: ","Toggle favorite: ")+ProfileEngine.Label(key,en));DockPanel.SetDock(star,Dock.Right);title.Children.Add(star);title.Children.Add(check);row.Children.Add(title);
                     }else row.Children.Add(check);
-                    var detail=Txt(ProfileEngine.Detail(key,en),13,Muted,false);detail.Margin=new Thickness(0,3,0,4);row.Children.Add(detail);
-                    if(states.ContainsKey(key))row.Children.Add(Txt(states[key],13,Accent,true));else{check.IsEnabled=false;row.Children.Add(Txt(T("Недоступно","Unavailable")+"  ·  "+blocked[key],12,Muted,false));}
+                    var detail=Txt(ProfileEngine.Detail(key,en),13,Muted,false);detail.Margin=new Thickness(0,3,0,4);
+                    if(page=="tweaks"){
+                        AutomationProperties.SetName(check,ProfileEngine.Label(key,en));
+                        row.Children.Add(new Expander{Header=T("Описание","Details"),Foreground=Muted,Content=detail});
+                    }else row.Children.Add(detail);
+                    if(states.ContainsKey(key))row.Children.Add(Txt((page=="tweaks"?T("Сейчас → цель   ","Current → target   "):"")+states[key],13,Accent,true));else{check.IsEnabled=false;row.Children.Add(Txt(T("Недоступно","Unavailable")+"  ·  "+blocked[key],12,Muted,false));}
                     check.Checked+=delegate{
                         if(blocked.ContainsKey(key)){check.IsChecked=false;return;}
                         var conflict=ProfileEngine.ConflictGroup(key);
@@ -226,11 +260,14 @@ namespace Wsm
                         }
                         selected.Add(key);changed();
                     };
-                    check.Unchecked+=delegate{selected.Remove(key);changed();};
+                    check.Unchecked+=delegate{
+                        selected.Remove(key);
+                        if(page=="tweaks"&&selectedTweaksOnly)Render();else changed();
+                    };
                     var line=new Border{Child=row,BorderBrush=Line,BorderThickness=new Thickness(0,1,0,0)};panel.Children.Add(line);
                     if(key==focusSetting){line.BorderBrush=Accent;focusSetting=null;Dispatcher.BeginInvoke(new Action(()=>line.BringIntoView()));}
                 }
-                body.Children.Add(Surface(panel));
+                sections.Children.Add(Surface(panel));
             }
             changed();AddReadStatus();
         }

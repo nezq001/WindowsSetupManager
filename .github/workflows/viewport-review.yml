@@ -1,0 +1,32 @@
+name: WPF viewport review
+on:
+  workflow_dispatch:
+  push:
+    branches: [readiness/p0]
+    paths: ['tests/ViewportReview.cs', '.github/workflows/viewport-review.yml', 'ui/*.cs']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./build.ps1
+      - name: Render real WPF controls and inspect logical widths
+        run: |
+          $fx=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
+          $refs=@('WindowsBase','PresentationCore','PresentationFramework') | ForEach-Object {"/r:$fx\WPF\$_.dll"}
+          & "$fx\csc.exe" /nologo /platform:x64 /target:exe @refs "/r:$fx\System.Xaml.dll" /r:build\WindowsSetupManager.exe /out:build\ViewportReview.exe tests\ViewportReview.cs
+          if($LASTEXITCODE){throw 'Viewport probe compilation failed'}
+          & ./build/ViewportReview.exe
+          if($LASTEXITCODE){throw 'Viewport probe failed'}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: WPF-viewport-review
+          path: review/*.png
+          retention-days: 7
+          if-no-files-found: error

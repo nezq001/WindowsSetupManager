@@ -49,7 +49,9 @@ namespace Wsm
             var audio=hardwareIds.Any(x=>Regex.IsMatch(x??"",@"\A(?:HDAUDIO|INTELAUDIO)\\FUNC_01&VEN_10EC&DEV_[0-9A-F]{4}(?:&|\z)",RegexOptions.IgnoreCase));
             string ven=pci==null?null:pci.Groups[1].Value.ToUpperInvariant();
             var d=new VendorDevice{Name=name,Instance=instance,Class=cls,HardwareIds=hardwareIds,CompatibleIds=compatibleIds??new string[0]};
-            if(ven=="10DE" && Eq(cls,"Display")){
+            if(ven=="1AF4" && VendorSignature.DeviceAllowed("VirtIO",cls,instance,hardwareIds,compatibleIds)){
+                d.Vendor="VirtIO";d.Page="https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/";
+            } else if(ven=="10DE" && Eq(cls,"Display")){
                 d.Vendor="NVIDIA";d.Page="https://www.nvidia.com/en-us/drivers/";
                 if(NvidiaModels.Any(m=>Eq(name,"NVIDIA GeForce "+m))) d.Page=NvidiaPage;
             } else if(ven=="1002" && Eq(cls,"Display")){

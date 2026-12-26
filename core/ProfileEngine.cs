@@ -11,7 +11,7 @@ namespace Wsm
 {
     public static class ProfileEngine
     {
-        private enum SettingKind { Registry, Visual, Power }
+        private enum SettingKind { Registry, Visual, Power, Sticky }
         private sealed class Setting
         {
             public string Id, Path, Name, Ru, En, InfoRu, InfoEn, Group;
@@ -27,6 +27,10 @@ namespace Wsm
             public Setting(string id, VisualSetting visual, int value, string ru, string en, string infoRu, string infoEn)
             {
                 Id=id; Group="visual"; Visual=visual; Value=value; Ru=ru; En=en; InfoRu=infoRu; InfoEn=infoEn; Kind=SettingKind.Visual;
+            }
+            public Setting(string id, string ru, string en, string infoRu, string infoEn)
+            {
+                Id=id; Group="keyboard"; Ru=ru; En=en; InfoRu=infoRu; InfoEn=infoEn; Kind=SettingKind.Sticky;
             }
             public Setting(string id, Guid scheme, string ru, string en, string infoRu, string infoEn)
             {
@@ -53,6 +57,9 @@ namespace Wsm
             new Setting("minimize-animation-off",VisualSetting.WindowAnimation,0,"Отключить анимацию сворачивания окон","Disable window minimize animation","Отключает анимацию сворачивания и разворачивания стандартных окон.","Turns off minimize and restore animation for standard windows."),
             new Setting("drag-outline",VisualSetting.FullWindowDrag,0,"Перемещать окна за контур","Drag window outline","При перемещении окна Windows показывает его контур. Содержимое окна перемещается после отпускания.","Windows displays the window outline while dragging. The contents move on release."),
             new Setting("keyboard-cues",VisualSetting.KeyboardCues,1,"Всегда показывать клавиши доступа в меню","Always show menu access keys","Подчёркивает клавиатурные сочетания в стандартных меню Windows.","Underlines keyboard access keys in standard Windows menus."),
+            new Setting("sticky-keys-shortcut-off","Отключить вызов залипания клавиш пятью нажатиями Shift","Disable the five-Shift Sticky Keys shortcut",
+                "Меняется только сочетание клавиш. Само залипание клавиш сохраняет текущее состояние. Если вы используете этот способ включения, оставьте флажок пустым. Доступен откат.",
+                "Only the shortcut changes. Sticky Keys stays in its current state. Leave this unchecked if you rely on the shortcut. Undo restores the shortcut."),
             new Setting("power-balanced",WindowsProfilePlatform.Balanced,"План «Сбалансированный»","Balanced power plan","Выбирает существующий сбалансированный план Windows. Содержимое плана не меняется.","Activates the existing Balanced power plan without changing its settings."),
             new Setting("power-performance",WindowsProfilePlatform.HighPerformance,"План «Высокая производительность»","High performance power plan","Выбирает существующий план высокой производительности. Расход энергии и температура могут вырасти, особенно на ноутбуке.","Activates the existing High performance plan. Energy use and temperature may increase, especially on laptops."),
             new Setting("power-saver",WindowsProfilePlatform.PowerSaver,"План «Экономия энергии»","Power saver power plan","Выбирает существующий энергосберегающий план. Производительность может снизиться.","Activates the existing Power saver plan. Performance may decrease.")
@@ -82,6 +89,7 @@ namespace Wsm
                 case "privacy":return en?"Privacy":"Конфиденциальность";
                 case "personalization":return en?"Personalization":"Персонализация";
                 case "visual":return en?"Visual effects":"Визуальные эффекты";
+                case "keyboard":return en?"Keyboard":"Клавиатура";
                 case "power":return en?"Power":"Электропитание";
                 default:throw new InvalidDataException("Unknown setting category.");
             }
@@ -90,6 +98,7 @@ namespace Wsm
         public static string Detail(string key,bool en)
         {
             var s=Get(key);string info=en?s.InfoEn:s.InfoRu;
+            if(s.Kind==SettingKind.Sticky)return info;
             if(s.Kind==SettingKind.Power)return info+(en?" Medium risk. Changes the active system plan immediately. Undo restores the original available plan. Existing plan settings and administrator policies remain in effect.":" Средний риск. Активный системный план изменяется сразу. Откат возвращает исходный доступный план. Его настройки и политики администратора действуют в штатном порядке.");
             if(s.Kind==SettingKind.Visual)return info+(en?" Low risk. Reversible. Changes apply to applications that honor Windows user preferences.":" Низкий риск. Возможен откат. Изменение учитывают приложения, использующие настройки пользователя Windows.");
             return info+(en?" Low risk. Reversible preference. May require signing in again. Managed policies take precedence.":" Низкий риск. Параметр обратим. Может потребоваться повторный вход. Политики администратора имеют приоритет.");
@@ -148,15 +157,18 @@ namespace Wsm
                 Guid active=Platform.ActivePowerPlan();
                 if(checkApplicable){Platform.RequirePowerPlan(s.Scheme);if(active!=s.Scheme)Platform.RequirePowerPlan(active);}
                 state.BeforeScheme=active.ToString("D");
-            } else if(s.Kind==SettingKind.Visual)state.Before=Platform.ReadVisual(s.Visual)?1:0;
+            } else if(s.Kind==SettingKind.Sticky)state.Before=Platform.ReadStickyKeys();
+            else if(s.Kind==SettingKind.Visual)state.Before=Platform.ReadVisual(s.Visual)?1:0;
             else {
                 if(checkApplicable)RequireRegistryPreference(s);
                 state.Before=ReadRegistry(s);
             }
             return state;
         }
-        private static Entry Goal(Setting s)
+        private static Entry Goal(Setting s,Entry original=null)
         {
+            if(s.Kind==SettingKind.Sticky && original!=null)
+                return new Entry{Id=s.Id,Before=original.Before.Value & ~WindowsProfilePlatform.ShortcutActive};
             return s.Kind==SettingKind.Power?new Entry{Id=s.Id,BeforeScheme=s.Scheme.ToString("D")}:new Entry{Id=s.Id,Before=s.Value};
         }
         private static bool Same(Entry a,Entry b)
@@ -172,6 +184,7 @@ namespace Wsm
         {
             RequireWritable(s,state);
             if(s.Kind==SettingKind.Power)Platform.SetPowerPlan(Guid.Parse(state.BeforeScheme));
+            else if(s.Kind==SettingKind.Sticky)Platform.WriteStickyKeys(state.Before.Value);
             else if(s.Kind==SettingKind.Visual)Platform.WriteVisual(s.Visual,state.Before.Value!=0);
             else WriteRegistry(s,state.Before);
             if(!Same(Read(s,false),state))throw new IOException("Windows did not confirm the requested setting / Windows не подтвердила настройку.");
@@ -183,6 +196,8 @@ namespace Wsm
                 string name=Platform.PowerPlanName(id);
                 return String.Equals(name,id.ToString("D"),StringComparison.OrdinalIgnoreCase)?name:name+" ("+id.ToString("D")+")";
             }
+            if(s.Kind==SettingKind.Sticky)return (state.Before.Value&WindowsProfilePlatform.ShortcutActive)!=0?
+                (en?"Shortcut on":"Вызов включён"):(en?"Shortcut off":"Вызов выключен");
             if(!state.Before.HasValue)return en?"Windows default":"по умолчанию";
             if(!s.Legacy&&(state.Before==0||state.Before==1))
                 return state.Before==1?(en?"On (1)":"Вкл. (1)"):(en?"Off (0)":"Выкл. (0)");
@@ -206,7 +221,7 @@ namespace Wsm
                 reviewed=null;
                 var snapshot=Snapshot(keys);
                 string plan=String.Join(Environment.NewLine,snapshot.Select(e=>{
-                    var s=Get(e.Id);var goal=Goal(s);
+                    var s=Get(e.Id);var goal=Goal(s,e);
                     return Label(e.Id,en)+"   "+Format(s,e,en)+" → "+Format(s,goal,en)+
                         (Same(e,goal)?(en?"   (already set)":"   (уже задано)"):" "+Environment.NewLine+Detail(e.Id,en));
                 }));
@@ -262,6 +277,7 @@ namespace Wsm
                     if(e.Before.HasValue||!Guid.TryParseExact(e.BeforeScheme,"D",out id)||id==Guid.Empty||e.BeforeScheme!=id.ToString("D"))
                         throw new InvalidDataException("Invalid original power plan.");
                 } else if(e.BeforeScheme!=null||
+                    (s.Kind==SettingKind.Sticky&&(!e.Before.HasValue||(e.Before.Value&6)!=6))||
                     (s.Kind==SettingKind.Visual&&(!e.Before.HasValue||(e.Before!=0&&e.Before!=1)))||
                     (s.Kind==SettingKind.Registry&&!s.Legacy&&e.Before.HasValue&&e.Before!=0&&e.Before!=1))
                     throw new InvalidDataException("Invalid original setting.");
@@ -282,7 +298,7 @@ namespace Wsm
                 if(preview==null || current.Length!=preview.Length || !current.Zip(preview,Same).All(s=>s)) {
                     throw new InvalidOperationException(en?"Review the updated plan first.":"Повторите предпросмотр: состояние изменилось.");
                 }
-                var batch=new Batch {CreatedUtc=DateTime.UtcNow.ToString("u"),Version=2,State="pending",Changes=current.Where(e=>!Same(e,Goal(Get(e.Id)))).ToArray()};
+                var batch=new Batch {CreatedUtc=DateTime.UtcNow.ToString("u"),Version=2,State="pending",Changes=current.Where(e=>!Same(e,Goal(Get(e.Id),e))).ToArray()};
                 if(batch.Changes.Length==0) return en?"Already configured.":"Изменения не требуются.";
                 string previous=Logs().FirstOrDefault();
                 long sequence=previous==null?1:checked(Int64.Parse(Path.GetFileNameWithoutExtension(previous),System.Globalization.CultureInfo.InvariantCulture)+1);
@@ -291,7 +307,7 @@ namespace Wsm
                 foreach(var e in batch.Changes) {
                     var s=Get(e.Id);
                     if(!Same(Read(s,true),e))throw new IOException(en?"External change detected. Review recovery.":"Обнаружено внешнее изменение. Проверьте восстановление.");
-                    Write(s,Goal(s));
+                    Write(s,Goal(s,e));
                 }
                 batch.State="applied"; Save(file,batch);
                 return (en?"Applied settings: ":"Применено настроек: ")+batch.Changes.Length;
@@ -318,14 +334,14 @@ namespace Wsm
                     if(selected.Length==0) throw new InvalidOperationException(en?"Refresh the recovery list.":"Обновите список изменений.");
                     foreach(var e in selected) {
                         var s=Get(e.Id);var v=Read(s,false);
-                        if(!Same(v,e)&&!Same(v,Goal(s)))throw new IOException(Label(e.Id,en)+(en?" changed outside Winluma. Undo stopped.":" изменено вне Winluma. Откат остановлен."));
+                        if(!Same(v,e)&&!Same(v,Goal(s,e)))throw new IOException(Label(e.Id,en)+(en?" changed outside Winluma. Undo stopped.":" изменено вне Winluma. Откат остановлен."));
                         if(!Same(v,e))RequireWritable(s,e);
                     }
                     bool interrupted=b.State!="applied";
                     b.State="undoing"; Save(file,b);
                     foreach(var e in selected.Reverse()) {
                         var s=Get(e.Id);var v=Read(s,false);
-                        if(Same(v,Goal(s))&&!Same(v,e))Write(s,e);
+                        if(Same(v,Goal(s,e))&&!Same(v,e))Write(s,e);
                         else if(!Same(v,e))throw new IOException("External change / внешнее изменение.");
                         e.Restored=true;Save(file,b);
                     }
@@ -345,7 +361,7 @@ namespace Wsm
                     if(!en) state=b.State=="undone"?"отменено":b.State=="applied"?"применено":"требуется восстановление";
                     return b.CreatedUtc+"   "+state+Environment.NewLine+String.Join(Environment.NewLine,b.Changes.Select(e=>{
                         var s=Get(e.Id);
-                        return Label(e.Id,en)+"   "+Format(s,e,en)+" → "+Format(s,Goal(s),en)+(e.Restored?(en?" (restored)":" (восстановлено)"):"");
+                        return Label(e.Id,en)+"   "+Format(s,e,en)+" → "+Format(s,Goal(s,e),en)+(e.Restored?(en?" (restored)":" (восстановлено)"):"");
                     }));
                 }).ToArray();
                 return lines.Length==0?(en?"No changes recorded.":"Журнал изменений пуст."):String.Join(Environment.NewLine+Environment.NewLine,lines);

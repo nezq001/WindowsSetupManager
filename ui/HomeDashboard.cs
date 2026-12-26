@@ -14,50 +14,133 @@ namespace Wsm
         private CancellationTokenSource homeAssessmentCancellation;
         private void CancelHomeAssessment(){if(homeAssessmentCancellation!=null)homeAssessmentCancellation.Cancel();}
         private void ResetHomeAssessment(){CancelHomeAssessment();homeAssessmentTask=null;}
+        private int homeStage;
+        private Button HomeRetry(){
+            return Btn(T("Повторить проверку","Scan again"),delegate{
+                cache.Remove(CacheKey());dates.Remove(CacheKey());ResetHomeAssessment();Render();
+            },true);
+        }
         private string CountText(int? count){return count.HasValue?count.Value.ToString():T("Недоступно","Unavailable");}
         private string SecurityText(int? status){
-            switch(status){case 0:return T("Исправно","Good");case 1:return T("Не отслеживается","Not monitored");case 2:return T("Требуется внимание","Attention required");case 3:return T("Отложено","Snoozed");default:return T("Недоступно","Unavailable");}
+            return SystemEngine.SecurityStatusText(status,en);
         }
         private async void RenderHomeAssessment(){
-            var panel=new StackPanel();body.Children.Add(Surface(panel));var stamp=dates.ContainsKey(CacheKey())?dates[CacheKey()]:DateTime.Now;
+            var panel=new StackPanel();body.Children.Add(panel);
+            var stamp=dates[CacheKey()];
             if(homeAssessmentTask==null||stamp!=homeScanStamp){
-                CancelHomeAssessment();homeScanStamp=stamp;
+                CancelHomeAssessment();homeScanStamp=stamp;homeStage=0;
                 var cancel=new CancellationTokenSource();homeAssessmentCancellation=cancel;
-                homeAssessmentTask=Task.Run(()=>SystemEngine.AssessHome(cancel.Token));
+                homeAssessmentTask=Task.Run(()=>SystemEngine.AssessHome(cancel.Token,
+                    i=>{if(!cancel.IsCancellationRequested)Interlocked.Exchange(ref homeStage,i);}));
             }
             int token=revision;
-            panel.Children.Add(Txt(T("Сводка состояния","System assessment"),21,Fg,true));
-            panel.Children.Add(Txt(T("Уточняем локальные результаты…","Checking local results…"),13,Muted,false));
-            var stop=Btn(T("Отменить проверку","Cancel assessment"),CancelHomeAssessment,false);panel.Children.Add(stop);
+            var stage=Txt("",15,Fg,true);
+            string[] steps=en?new[]{"Windows","Device status","Startup","Storage","Windows security","System events","Windows apps","Windows Update cache"}:
+                new[]{"Windows","Состояние устройств","Автозагрузка","Накопители","Защита Windows","Системные события","Приложения Windows","Кэш Windows Update"};
+            var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(200)};
+            timer.Tick+=delegate{
+                if(token!=revision||closed){timer.Stop();return;}
+                stage.Text=T("Локальная проверка · ","Local scan · ")+steps[Volatile.Read(ref homeStage)];
+            };
+            if(!homeAssessmentTask.IsCompleted){
+                panel.Children.Add(BrandDesign.Scanner(Accent,Line,Tint));
+                panel.Children.Add(stage);timer.Start();
+                Button cancelButton=null;
+                cancelButton=Btn(T("Отменить проверку","Cancel assessment"),delegate{
+                    CancelHomeAssessment();timer.Stop();cancelButton.IsEnabled=false;
+                    stage.Text=T("Отмена запрошена. Ожидаем ответа Windows.","Cancellation requested. Waiting for Windows.");
+                },false);
+                cancelButton.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(cancelButton);
+                UpdateStatus();
+            }
             try{
                 var state=await homeAssessmentTask;
                 if(closed||token!=revision||current!="home")return;
-                panel.Children.Clear();
-                panel.Children.Add(Txt(state.Windows??T("Windows • версия недоступна","Windows • version unavailable"),17,Fg,true));
-                panel.Children.Add(Txt(T("Результаты локальной проверки","Local scan results"),13,Muted,false));
-                AddAssessmentRow(panel,T("Драйверы","Drivers"),CountText(state.DevicesWithProblems)+" · "+T("проблемных устройств","devices with problems"),"drivers");
-                AddAssessmentRow(panel,T("Состояние защиты","Windows security"),T("Антивирус: ","Antivirus: ")+SecurityText(state.AntivirusHealth)+" · "+T("Брандмауэр: ","Firewall: ")+SecurityText(state.FirewallHealth),"security");
-                AddAssessmentRow(panel,T("Автозагрузка","Startup"),CountText(state.StartupEntries)+" · "+T("записей WMI","WMI entries"),"startup");
-                AddAssessmentRow(panel,T("Накопители","Storage"),CountText(state.LowSpaceVolumes)+" / "+CountText(state.FixedVolumes)+" · "+T("томов со свободным местом менее 10%","volumes below 10% free space"),"storage");
-                AddAssessmentRow(panel,T("Обновления","Updates"),CountText(state.CachedUpdates)+" · "+T("предложений в локальном кэше","offers in local cache"),"repair");
-                var recommendation=Txt(T("Рекомендуемые действия","Recommended actions"),17,Fg,true);recommendation.Margin=new Thickness(0,14,0,4);panel.Children.Add(recommendation);
-                int count=0;
-                if(state.AntivirusHealth==2||state.FirewallHealth==2){count++;AddRecommendation(panel,T("Проверить защиту Windows","Review Windows security"),T("Служба безопасности сообщает о проблеме антивируса или брандмауэра. Просмотрите конкретный статус.","Windows Security reports an antivirus or firewall issue. Review the reported status."),"security");}
-                if(state.DevicesWithProblems>0){count++;AddRecommendation(panel,T("Проверить проблемные устройства","Review device problems"),T("Устройства с кодом PnP, включая отсутствующие драйверы: ","Devices with PnP codes, including missing drivers: ")+CountText(state.MissingDrivers),"drivers");}
-                if(state.LowSpaceVolumes>0){count++;AddRecommendation(panel,T("Освободить место на дисках","Review available storage"),T("Свободно менее 10% места на одном или нескольких томах. Просмотрите объёмы.","One or more volumes have less than 10% free space. Review volumes."),"storage");}
-                if(state.CachedUpdates>0){count++;AddRecommendation(panel,T("Проверить обновления Windows","Review Windows updates"),T("Локальный кэш содержит предложения. Свежая проверка доступна по запросу.","Local cache contains offers. A fresh check is available on request."),"repair");}
-                if(count==0)panel.Children.Add(Txt(T("Приоритетные проблемы по доступным показателям не выявлены. Другие проверки доступны в разделах программы.","No priority issues were detected in the available checks. Additional checks are available in each section."),13,Muted,false));
-            }catch(OperationCanceledException){if(token==revision&&!closed){panel.Children.Clear();panel.Children.Add(Txt(T("Проверка отменена. Нажмите «Проверить компьютер», чтобы повторить.","Assessment cancelled. Select Check computer to retry."),13,Muted,false));}}
-            catch(Exception e){if(token==revision&&!closed){panel.Children.Remove(stop);panel.Children.Add(Txt(e.GetBaseException().Message,13,Muted,false));}}
+                panel.Children.Clear();ShowHomeState(panel,state);
+            }catch(OperationCanceledException){
+                if(token==revision&&!closed){panel.Children.Clear();panel.Children.Add(Txt(T("Проверка отменена.","Scan cancelled."),14,Muted,false));panel.Children.Add(HomeRetry());}
+            }catch(Exception e){
+                if(token==revision&&!closed){panel.Children.Clear();panel.Children.Add(Txt(e.GetBaseException().Message,14,Muted,false));panel.Children.Add(HomeRetry());}
+            }finally{timer.Stop();if(!closed&&token==revision)UpdateStatus();}
         }
-        private void AddAssessmentRow(Panel panel,string title,string detail,string page){
-            var row=new DockPanel{Margin=new Thickness(0,8,0,0),LastChildFill=true};
-            var open=Btn(T("Подробнее","Details")+"  ›",()=>Go(page),false);DockPanel.SetDock(open,Dock.Right);row.Children.Add(open);
-            var text=new StackPanel();text.Children.Add(Txt(title,14,Fg,true));text.Children.Add(Txt(detail,12,Muted,false));row.Children.Add(text);
-            panel.Children.Add(new Border{Child=row,BorderBrush=Line,BorderThickness=new Thickness(0,1,0,0)});
+        private void ShowHomeState(Panel panel,HomeAssessment state){
+            var heading=new DockPanel();
+            var retry=HomeRetry();retry.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(retry,Dock.Right);heading.Children.Add(retry);
+            var description=new StackPanel();
+            description.Children.Add(Txt(T("Результаты локальной проверки","Local scan results"),13,Accent,true));
+            if(!String.IsNullOrWhiteSpace(state.Windows))description.Children.Add(Txt(state.Windows,13,Muted,false));
+            string status=state.Incomplete?T("Проверка завершена частично","Some checks are unavailable"):
+                T("Локальная проверка завершена","Local scan complete");
+            description.Children.Add(Txt(status,19,Fg,true));
+            string attention=state.AttentionCount>0?T("Разделов с проблемами — ","Areas needing attention — ")+state.AttentionCount:
+                state.Incomplete?T("Недостаточно данных для полной оценки.","Insufficient data for a complete assessment."):
+                T("Срочных проблем по этим показателям нет.","No urgent issues in these checks.");
+            description.Children.Add(Txt(attention,14,Fg,false));
+            heading.Children.Add(description);panel.Children.Add(Surface(heading));
+
+            var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,0,-10,0)};
+            grid.SizeChanged+=delegate{int columns=grid.ActualWidth>=930?3:grid.ActualWidth>=590?2:1;if(grid.Columns!=columns)grid.Columns=columns;};
+            panel.Children.Add(grid);
+            string devices=T("Проблемных устройств — ","Devices with problems — ")+CountText(state.DevicesWithProblems)+
+                T(" · без драйвера — "," · missing drivers — ")+CountText(state.MissingDrivers);
+            string driverStatus=driverSearchRunning?T("Идёт поиск…","Searching…"):
+                driverSearchResult==null?T("Нет результатов онлайн-поиска","No online search results"):
+                InstallableDriverSummary()+
+                (driverSearchResult.Errors.Length>0?T(" · неполный поиск"," · partial search"):"");
+            HomeTile(grid,"drivers",devices+"\n"+driverStatus,T("Открыть драйверы","Review drivers"),state.DevicesWithProblems>0);
+            HomeTile(grid,"optimization",T("Профиль для сравнения · ","Compare profile · ")+PresetLabel(welcomeScenario),T("Выбрать профиль","Choose profile"),false);
+            HomeTile(grid,"tweaks",T("Проводник, интерфейс и конфиденциальность","Explorer, interface and privacy"),T("Настроить","Customize"),false);
+            HomeTile(grid,"startup",T("Записи автозагрузки — ","Startup entries — ")+CountText(state.StartupEntries),T("Управлять","Manage"),false);
+            HomeTile(grid,"storage",(state.FreeGiB.HasValue?state.FreeGiB.Value.ToString("N1")+T(" ГиБ свободно"," GiB free"):CountText(null))+
+                T("\nТомов со свободным местом менее 10% — ","\nVolumes below 10% free — ")+CountText(state.LowSpaceVolumes),T("Проверить диски","Check storage"),state.LowSpaceVolumes>0);
+            HomeTile(grid,"apps",T("Можно удалить для текущей учётной записи — ","Removable for this account — ")+CountText(state.OptionalApps),T("Открыть список","Review apps"),false);
+            var more=new WrapPanel();
+            more.Children.Add(Btn(T("Установить программы","Install software"),()=>Go("software"),false));
+            more.Children.Add(Btn(T("История и восстановление","History and recovery"),()=>Go("recovery"),false));
+            var online=Btn(T("Поиск драйверов в интернете","Check drivers online"),delegate{Go("drivers");SearchDrivers();},false);
+            online.IsEnabled=!driverSearchRunning&&!loadingCandidates&&!vendorBusy&&batchSelection.Count==0&&externalBatchSelection.Count==0;
+            more.Children.Add(online);
+            panel.Children.Add(more);
+            var review=new StackPanel();
+            review.Children.Add(Txt(T("Рекомендуемые действия","Recommended actions"),17,Fg,true));
+            if(state.AntivirusHealth>0||state.FirewallHealth>0)HomeLink(review,"security",T("Проверить защиту","Check protection"),SecuritySummary(state));
+            if(state.DevicesWithProblems>0)HomeLink(review,"drivers",T("Проверить устройства","Review devices"),devices);
+            if(state.LowSpaceVolumes>0)HomeLink(review,"storage",T("Оценить очистку","Preview cleanup"),T("Свободно менее 10% на томах — ","Volumes below 10% free — ")+state.LowSpaceVolumes);
+            if(state.RecentErrors>0)HomeLink(review,"diagnostics",T("Посмотреть события","Review events"),T("Ошибки и критические события за сутки — ","Errors and critical events in 24h — ")+state.RecentErrors+(state.RecentErrors==100?"+":""));
+            if(state.CachedUpdates>0)HomeLink(review,"repair",T("Проверить обновления","Review updates"),T("Предложений в кэше — ","Offers in local cache — ")+state.CachedUpdates);
+            if((!state.AntivirusHealth.HasValue||!state.FirewallHealth.HasValue)&&!(state.AntivirusHealth>0||state.FirewallHealth>0))
+                HomeLink(review,"security",T("Уточнить состояние защиты","Check protection status"),T("Не все данные о защите доступны.","Some protection data is unavailable."));
+            if(review.Children.Count==1)review.Children.Add(Txt(T("Нет подтверждённых рекомендаций.","No confirmed recommendations."),13,Muted,false));
+            review.Children.Add(Txt(SecuritySummary(state),13,Muted,false));
+            review.Children.Add(Txt(T("Обновления в локальном кэше — ","Updates in local cache — ")+CountText(state.CachedUpdates)+
+                T(" · события за сутки — "," · events in 24h — ")+CountText(state.RecentErrors)+(state.RecentErrors==100?"+":""),13,Muted,false));
+            panel.Children.Add(Surface(review));
         }
-        private void AddRecommendation(Panel panel,string title,string detail,string page){
-            AddAssessmentRow(panel,title,detail+"  •  "+T("Проверка и просмотр, низкий риск.","Review only, low risk."),page);
+        private string SecuritySummary(HomeAssessment state){
+            return T("Антивирус · ","Antivirus · ")+SecurityText(state.AntivirusHealth)+T("   Брандмауэр · ","   Firewall · ")+SecurityText(state.FirewallHealth);
+        }
+        private Button HomeAction(string page,string action){
+            var button=Btn(action,()=>Go(page),false);
+            System.Windows.Automation.AutomationProperties.SetName(button,Label(pages.First(p=>p.Id==page))+" — "+action);
+            return button;
+        }
+        private void HomeTile(Panel grid,string page,string detail,string action,bool alert){
+            var section=pages.First(p=>p.Id==page);
+            var contents=new DockPanel();
+            var title=new StackPanel{Orientation=Orientation.Horizontal};
+            var glyph=Txt(section.Glyph,16,Accent,false);glyph.FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets");
+            glyph.Margin=new Thickness(0,0,9,0);title.Children.Add(glyph);
+            title.Children.Add(Txt(Label(section),16,Fg,true));DockPanel.SetDock(title,Dock.Top);contents.Children.Add(title);
+            var open=HomeAction(page,action);open.HorizontalAlignment=HorizontalAlignment.Left;open.Margin=new Thickness(0,8,0,0);
+            DockPanel.SetDock(open,Dock.Bottom);contents.Children.Add(open);
+            var info=Txt(detail,13,alert?Fg:Muted,false);info.Margin=new Thickness(0,6,0,0);contents.Children.Add(info);
+            var card=Surface(contents);card.Margin=new Thickness(0,0,10,10);if(alert)card.BorderBrush=C("#E4AC67","#975219");
+            grid.Children.Add(card);
+        }
+        private void HomeLink(Panel parent,string page,string action,string detail){
+            var row=new DockPanel{Margin=new Thickness(0,8,0,0)};
+            var open=HomeAction(page,action);DockPanel.SetDock(open,Dock.Right);row.Children.Add(open);
+            row.Children.Add(Txt(detail,13,Fg,false));parent.Children.Add(row);
         }
     }
 }

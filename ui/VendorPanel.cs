@@ -46,8 +46,8 @@ namespace Wsm
             string title=T("Подготовка пакета в Driver Store","Stage package in Driver Store");
             string summary=candidate.RelativePath+"\n"+candidate.Provider+" • "+candidate.Version+"\n"+
                 inspection.Device.Name+"\n"+inspection.Device.Instance+"\n"+candidate.HardwareId+"\nSHA256: "+candidate.Hash+"\n\n"+
-                T("Windows запросит права администратора и повторно проверит подпись и совместимость. Пакет будет добавлен в Driver Store. Для привязки к устройству потребуется отдельное подтверждение установки.",
-                  "Windows will request administrator approval and recheck the signature and compatibility. The package will be staged in Driver Store. Binding to the device requires a separate installation confirmation.");
+                T("Windows запросит права администратора и повторно проверит подпись и совместимость. Пакет будет добавлен в Driver Store. Пакет останется в хранилище. Отката подготовки нет. Установка доступна только для проверенных конфигураций.",
+                  "Windows will request administrator approval and recheck the signature and compatibility. The package will be staged in Driver Store. The package stays in the store. Staging cannot be undone here. Only tested configurations allow installation.");
             if(!PreviewConfirm(title,summary,T("Добавить в Driver Store","Stage in Driver Store")))return;
             bool english=en;
             busy=true;IsEnabled=false;progress.Visibility=Visibility.Visible;
@@ -64,8 +64,7 @@ namespace Wsm
                             .OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase)
                             .ThenBy(x=>x.Instance,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Rank).ToArray());
                         if(SelectPreparedMatch(refreshed,inspection.Device.Instance,candidate.Hash)){
-                            report+="\n\n"+T("Подготовленный INF выбран в списке пакетной установки. Проверьте выбор и подтвердите установку отдельно.",
-                                "The staged INF is selected in the batch list. Review the selection and confirm installation separately.");
+                            report+="\n\n"+T("INF выбран для сравнения. ","INF selected for comparison. ")+BindingStatus(refreshed.First(x=>DriverTicket.Key(x)==selectedTicket));
                         }else report+="\n\n"+T("Пакет не появился среди доступных вариантов установки. Проверьте ранг и доступность исходного драйвера в Windows.",
                             "The package did not appear among eligible installation alternatives. Check its rank and availability of the original Windows driver.");
                     }catch(Exception error){report+="\n"+T("Не удалось обновить Driver Store: ","Could not refresh Driver Store: ")+error.GetBaseException().Message;}
@@ -139,6 +138,9 @@ namespace Wsm
                     if(item!=null){var device=(VendorDevice)item.Tag;if(vendorInstance!=device.Instance){vendorOffer=null;vendorNote=null;DiscardVendorInspection();vendorInstance=device.Instance;Dispatcher.BeginInvoke(new Action(()=>RefreshDriverPanel()));}}
                 };
                 panel.Children.Add(list);
+                if(initial.Vendor=="VirtIO")panel.Children.Add(Txt(T(
+                    @"Выберите папку NetKVM\w11\amd64 из образа virtio-win 0.1.302. Один пакет можно подготовить для нескольких одинаковых адаптеров.",
+                    @"Select NetKVM\w11\amd64 from the virtio-win 0.1.302 image. Stage once for matching adapters."),13,Muted,false));
                 var buttons=new WrapPanel();
                 Func<VendorDevice> currentDevice=()=> (VendorDevice)((ComboBoxItem)list.SelectedItem).Tag;
                 var search=Btn(T("Поиск официального пакета","Find official package"),()=>VendorSearch(currentDevice()),false);search.IsEnabled=!vendorBusy&&!driverSearchRunning;buttons.Children.Add(search);

@@ -77,14 +77,17 @@ namespace Wsm
                 code = 1223;
             }
             if (code == 1223) return en ? "The operation was canceled." : "Операция отменена.";
+            if (code != 0 && code != 3010 && (command=="stage" || command=="stage-vendor"))
+                throw new InvalidOperationException((en?"Staging failed. A package may remain in Driver Store. Check Tools and diagnostics → INF publication history. Exit code ":
+                    "Ошибка подготовки. Пакет мог остаться в Driver Store. Откройте «Инструменты и диагностика» → «Журнал подготовки INF». Код ")+code.ToString(CultureInfo.InvariantCulture));
             if (code != 0 && code != 3010)
                 throw new InvalidOperationException((en ? "Driver operation failed. Exit code " : "Ошибка операции с драйвером. Код ") +
                     code.ToString(CultureInfo.InvariantCulture) + ". " + (en
                     ? "Refresh the Drivers page to inspect the journal and the active INF."
                     : "Обновите раздел «Драйверы», чтобы проверить журнал и активный INF."));
             if (command == "stage" || command == "stage-vendor") return en
-                ? "The package is staged. Search the local Driver Store, then select the device and INF you want to install."
-                : "Пакет добавлен в хранилище. Выполните поиск в локальном Driver Store и выберите устройство и INF для установки.";
+                ? "Package verified in Driver Store. Device binding is unchanged. Check installation eligibility in Drivers."
+                : "Пакет проверен в Driver Store. Привязка к устройству не менялась. Проверьте доступность установки в разделе «Драйверы».";
             if(command=="batch" || command=="batch-backup" || command=="batch-update") return code==3010
                 ? (en?"Original packages are backed up. Queue paused for Windows restart. Review the journal and rescan after reboot.":"Исходные пакеты сохранены. Очередь остановлена для перезагрузки. После неё проверьте журнал и повторите поиск.")
                 : (en?"Original packages backed up and all selected operations verified. Per-device rollback is available in the journal.":"Исходные пакеты сохранены, все выбранные операции проверены. Откат каждого устройства доступен в журнале.");

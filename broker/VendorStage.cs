@@ -260,22 +260,11 @@ namespace Wsm
             return request.Vendor+" / "+request.Class+"\n"+request.Inf+"\nSHA256: "+hash;
         }
 
-        internal static PreparedDriver StageSelected(string ticket,string expectedInstance,string expectedHash)
-        {
-            return Stage(ticket,expectedInstance,expectedHash,false);
-        }
-
         internal static void Run(string ticket)
-        {
-            Stage(ticket,null,null,true);
-        }
-
-        private static PreparedDriver Stage(string ticket,string expectedInstance,string expectedHash,bool confirm)
         {
             string source=Source(ticket);
             var request=ReadManifest(source,ticket);
-            string hash=confirm?request.Files.Single(entry=>entry.RelativePath==request.Inf).Hash:
-                CheckSelection(request,expectedInstance,expectedHash);
+            string hash=request.Files.Single(entry=>entry.RelativePath==request.Inf).Hash;
             string root=DriverStage.WorkspaceRoot();
             string work=Path.Combine(root,"vendor-stage-"+Guid.NewGuid().ToString("N"));
             DriverBackup.NewDirectory(work,true);
@@ -285,17 +274,14 @@ namespace Wsm
                 if(!VendorSignature.VendorInfMatches(inf,request.Vendor,request.Class))
                     throw new InvalidDataException("INF class, provider or catalog signature invalid.");
                 string hardware=LiveMatch(request,inf);
-                if(confirm){
-                    DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
+                DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
                         request.Vendor+" / "+request.Class+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
-                        DriverHost.T("Будет добавлен только пакет. Выберите устройство и драйвер для установки отдельно после подготовки.",
-                            "Only the package will be staged. Select the device and driver separately after staging."));
-                }
+                        DriverHost.T("Пакет останется в Driver Store. Привязка и запись для отката не создаются.",
+                            "Staging leaves the package in Driver Store. It creates no binding or rollback record."));
                 LiveMatch(request,inf);
-                PreparedDriver prepared=DriverStage.PublishVerifiedInf(inf);
+                PreparedDriver prepared=DriverStage.PublishVerifiedInf(inf,"OEM");
                 if(!String.Equals(prepared.Hash,hash,StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Published INF differs from vendor manifest.");
-                return prepared;
             }finally{
                 DriverBackup.TrustedParent(root);
                 DriverBackup.VerifyProtection(root,true);

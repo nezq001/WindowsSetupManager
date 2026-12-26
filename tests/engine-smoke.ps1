@@ -21,6 +21,13 @@ class ReadOnlyProbe {
             var timer=Stopwatch.StartNew();
             string report=SystemEngine.Read(section,true);
             if(string.IsNullOrWhiteSpace(report)) return 1;
+            if(section=="security"){
+                if(!report.Contains("Antivirus")||!report.Contains("Firewall")||report.IndexOf("wscapi.dll",StringComparison.OrdinalIgnoreCase)>=0)
+                    throw new Exception("Security status missing or leaked native loader failure.");
+                foreach(var value in new int?[]{null,-1,4})
+                    if(SystemEngine.SecurityStatusText(value,true)!="Unavailable")
+                        throw new Exception("Unknown security provider result must stay unavailable.");
+            }
             var lines=report.Split(new[]{Environment.NewLine},StringSplitOptions.None);
             var actions=SystemEngine.Actions(section,true);
             if(actions.Any(a=>string.IsNullOrWhiteSpace(a.Id)||string.IsNullOrWhiteSpace(a.Detail))) return 2;

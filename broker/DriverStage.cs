@@ -91,27 +91,16 @@ namespace Wsm
             return (string)offer.Title+"\n"+hw+"\n"+key;
         }
 
-        internal static PreparedDriver StageSelected(string key,string instance)
-        {
-            RequireInstance(instance);
-            return Stage(key,instance,false);
-        }
-
         internal static void Run(string key)
-        {
-            Stage(key,null,true);
-        }
-
-        private static PreparedDriver Stage(string key,string instance,bool confirm)
         {
             if(!ValidOffer(key))throw new ArgumentException("Invalid update identity.");
             string cls,hw;
             object sessionObject=NewSession();
             dynamic session=sessionObject;
-            dynamic offer=FindOffer(sessionObject,key,instance,out cls,out hw);
-            if(confirm)DriverHost.Confirm(DriverHost.T("Скачать это предложение Windows Update и добавить пакет в Driver Store?",
+            dynamic offer=FindOffer(sessionObject,key,null,out cls,out hw);
+            DriverHost.Confirm(DriverHost.T("Скачать это предложение Windows Update и добавить пакет в Driver Store?",
                 "Download this Windows Update offer and stage its package in Driver Store?")+"\n\n"+(string)offer.Title+"\n"+hw+"\n"+key+"\n\n"+
-                DriverHost.T("Устройство выбирается отдельно после подготовки пакета.","Select the device separately after staging."));
+                DriverHost.T("Пакет останется в Driver Store. Привязка и запись для отката не создаются.","Staging leaves the package in Driver Store. It creates no binding or rollback record."));
             if(!(bool)offer.EulaAccepted) {
                 string terms=(string)offer.EulaText;
                 if(String.IsNullOrWhiteSpace(terms) || !AcceptTerms((string)offer.Title,terms)) throw new OperationCanceledException();
@@ -140,9 +129,8 @@ namespace Wsm
                     VerifyTree(work);
                 }
                 string inf=VerifyPackage(work,cls,hw);
-                if(!Present(instance,hw,cls)) throw new InvalidOperationException("Device no longer present or compatible.");
-                prepared=PublishVerifiedInf(inf);
-                return prepared;
+                if(!Present(null,hw,cls)) throw new InvalidOperationException("Device no longer present or compatible.");
+                prepared=PublishVerifiedInf(inf,"Windows Update");
             } finally {
                 try {VerifyTree(work);Directory.Delete(work,true);}
                 catch(Exception ex){
@@ -213,7 +201,7 @@ namespace Wsm
 
         // The callers independently verify the INF in a protected broker workspace.
         // SetupAPI publishes it without binding a device and returns its exact name.
-        internal static PreparedDriver PublishVerifiedInf(string inf)
+        internal static PreparedDriver PublishVerifiedInf(string inf,string origin)
         {
             string source=FullInf(inf);
             bool backup=source.StartsWith(DriverBatch.BackupRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
@@ -228,6 +216,8 @@ namespace Wsm
                 DriverBackup.VerifyProtection(source,false);
             }
             string hash=DigestInf(source,true);
+            string intent=DateTime.UtcNow.ToString("o",CultureInfo.InvariantCulture)+"|"+origin+"|"+hash+"|";
+            RegistryDriverJournal.RecordPublication(intent+"?",false);
             var published=new StringBuilder(32768); uint required;
             if(!SetupCopyOEMInfW(source,null,1,0,published,(uint)published.Capacity,out required,IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error(),"Windows could not stage the verified driver package.");
@@ -243,6 +233,7 @@ namespace Wsm
             if(!String.Equals(Path.GetDirectoryName(Path.GetDirectoryName(stored)),Path.Combine(Environment.SystemDirectory,"DriverStore","FileRepository"),StringComparison.OrdinalIgnoreCase)||
                 !String.Equals(DigestInf(stored,false),hash,StringComparison.Ordinal))
                 throw new InvalidDataException("Driver Store INF differs from the verified package.");
+            RegistryDriverJournal.RecordPublication(intent+Path.GetFileName(destination),true);
             return new PreparedDriver{Inf=Path.GetFileName(destination),Hash=hash};
         }
         internal static string VerifyPackage(string work,string cls,string hardwareId)
