@@ -73,7 +73,8 @@ prepare() {
   sed 's/\r\?$/\r/' tests/driver-vm/winluma-lab-bootstrap.cmd >"$work/media/winluma-lab-bootstrap.cmd"
   if [[ "${WINLUMA_DISCOVERY:-}" == true ]]; then
     cp tests/driver-vm/discovery.ps1 "$work/media/"
-    if [[ "${WINLUMA_CANDIDATE:-}" == 121 ]]; then
+    if [[ "${WINLUMA_CANDIDATE:-}" =~ ^12[12]$ ]]; then
+      if [[ "$WINLUMA_CANDIDATE" == 122 ]]; then touch "$work/media/patch122.txt"; fi
       cp "$RUNNER_TEMP/candidate/SHA256SUMS.txt" "$work/media/candidate.txt"
       if [[ "${SCENARIO:-}" == upgrade ]]; then cp "$RUNNER_TEMP/previous.exe" "$work/media/"; fi
     fi
@@ -202,8 +203,8 @@ if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK;
 attempts=225
 if [[ -f "$work/media/discovery.ps1" ]]; then attempts=500; fi
 if [[ -f "$work/media/candidate.txt" ]]; then
-  expected=DISCOVERY-121
-  if [[ -f "$work/media/previous.exe" ]]; then expected=UPGRADE-121; fi
+  expected=DISCOVERY-$WINLUMA_CANDIDATE
+  if [[ -f "$work/media/previous.exe" ]]; then expected=UPGRADE-$WINLUMA_CANDIDATE; fi
 fi
 for ((attempt=0; attempt<attempts; attempt++)); do
   if [[ -f "$out/guest.log" ]]; then

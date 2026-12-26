@@ -7,7 +7,8 @@ $zip=Join-Path $PSScriptRoot 'portable.zip'
 $candidate=Test-Path "$PSScriptRoot\candidate.txt"
 $previous=Join-Path $PSScriptRoot 'previous.exe'
 $upgrade=Test-Path $previous
-$version=if($candidate){'1.2.1'}else{'1.2.0'}
+$patch122=Test-Path "$PSScriptRoot\patch122.txt"
+$version=if($patch122){'1.2.2'}elseif($candidate){'1.2.1'}else{'1.2.0'}
 $key='HKCU:\Software\WindowsSetupManager\UI'
 function Assert-Package($path,$expected){
     if((Get-FileHash $path).Hash -ne $expected){throw "SHA256 mismatch $path"}
@@ -52,8 +53,13 @@ Expand-Archive $zip C:\Portable
 $portable='C:\Portable\WindowsSetupManager.exe'
 if((Get-Item $portable).VersionInfo.ProductVersion -ne $version -or (Test-Path C:\Portable\Wsm.DriverHost.exe)){throw 'Invalid portable package'}
 if($upgrade){
-    Assert-Package $previous 'b44645c81fdd4ba8ea34a1cb3aad6c70583a25e7f5b9b7b9d615910b9a59f01c'
-    Install-PackageUnderTest $previous '1.2.0'
+    if($patch122){
+        Assert-Package $previous 'e49b9203d9d2e6249aff581ece980815452a6607a4b83c4410b15ca19ca38a7d'
+        Install-PackageUnderTest $previous '1.2.1'
+    }else{
+        Assert-Package $previous 'b44645c81fdd4ba8ea34a1cb3aad6c70583a25e7f5b9b7b9d615910b9a59f01c'
+        Install-PackageUnderTest $previous '1.2.0'
+    }
     Test-Window $app
     New-Item $key -Force | Out-Null
     Set-ItemProperty $key Language en
@@ -76,8 +82,17 @@ if($upgrade){
     foreach($name in $values.Keys){if($prefs.$name -ne $values[$name]){throw "Lost $name"}}
     if($prefs.Language -ne 'en' -or $prefs.Theme -ne 'light' -or (Get-Content $fixture) -ne 'winluma-upgrade'){throw 'Lost preferences or local data'}
     Write-Lab 'PRESERVED language theme channel interval LastStable LastBeta and local fixture'
-    Write-Lab 'WINLUMA-LAB PASS UPGRADE-121'
+    Write-Lab ("WINLUMA-LAB PASS UPGRADE-"+$version.Replace('.',''))
     return
+}
+if($patch122){
+    $assembly=[Reflection.Assembly]::LoadFrom($portable)
+    $type=$assembly.GetType('Wsm.SystemEngine',$true)
+    $probe=$type.GetMethod('CheckWinGet',[Reflection.BindingFlags]'NonPublic,Static')
+    $result=$probe.Invoke($null,[object[]]@($true))
+    if($result.StartsWith('WinGet ')){Write-Lab 'WINGET verified source'}
+    elseif($result.StartsWith('Could not verify WinGet.')){Write-Lab 'WINGET unavailable with diagnostic'}
+    else{throw 'Unexpected preflight result'}
 }
 # Bring up the disposable VM adapter only after Windows setup has finished.
 pnputil.exe /add-driver "$PSScriptRoot\new\netkvm.inf" /install
@@ -99,7 +114,7 @@ for($i=0;$i -lt 8;$i++){
         } else { Write-Lab $_.Exception.Message; Start-Sleep 5 }
     }
 }
-if($latest.tag_name -notin @('v1.2.0',"v$version") -or $latest.html_url -cne "https://github.com/nezq001/Winluma/releases/tag/$($latest.tag_name)"){throw 'Unexpected release URL'}
+if($latest.tag_name -notin @('v1.2.0','v1.2.1',"v$version") -or $latest.html_url -cne "https://github.com/nezq001/Winluma/releases/tag/$($latest.tag_name)"){throw 'Unexpected release URL'}
 Write-Lab "API $($latest.html_url)"
 New-Item $key -Force | Out-Null
 function Set-Preference($name,$value){
@@ -132,4 +147,4 @@ foreach($exe in @($app,$portable)){
         Write-Lab "PASS $package $channel=$($prefs.$channel) $other=0 $answer"
     }
 }
-if($candidate){Write-Lab 'WINLUMA-LAB PASS DISCOVERY-121'}else{Write-Lab 'WINLUMA-LAB PASS DISCOVERY-120'}
+Write-Lab ("WINLUMA-LAB PASS DISCOVERY-"+$version.Replace('.',''))

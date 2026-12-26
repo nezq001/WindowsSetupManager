@@ -1,0 +1,45 @@
+name: Winluma 1.2.2 candidate Windows 11 acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows11:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Winluma-preview-x64
+          path: ${{ runner.temp }}/candidate
+          github-token: ${{ github.token }}
+          run-id: 51870220371
+      - name: Test the build from 8fd45e3 on fresh Windows 11
+        env:
+          WINLUMA_DISCOVERY: 'true'
+          WINLUMA_TEST_SOURCE: 'true'
+          WINLUMA_CANDIDATE: '122'
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/candidate" && sha256sum -c SHA256SUMS.txt)
+          if [[ "$SCENARIO" == upgrade ]]; then
+            curl -fsSL --proto '=https' --retry 3 https://github.com/nezq001/Winluma/releases/download/v1.2.1/Winluma-Setup-x64.exe -o "$RUNNER_TEMP/previous.exe"
+            echo "e49b9203d9d2e6249aff581ece980815452a6607a4b83c4410b15ca19ca38a7d  $RUNNER_TEMP/previous.exe" | sha256sum -c -
+          fi
+          bash tests/driver-vm/run.sh prepare
+          bash tests/driver-vm/run.sh accept
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: win11-122-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/winluma-driver-vm-evidence/
+          retention-days: 14
