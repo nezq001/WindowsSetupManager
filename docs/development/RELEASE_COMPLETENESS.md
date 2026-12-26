@@ -1,38 +1,40 @@
 # Winluma · полнота выпуска
 
+[Снимки и протокол](../testing/READINESS.md) · [Проверка безопасности](../testing/SECURITY_READINESS.md) · [Следующие задачи](NEXT_ACTIONS.md)
+
 Исходная точка [269d256](https://github.com/nezq001/Winluma/tree/269d25652cbdde2fe2968349e615e7f60ff07b8a). Публичная версия 1.2.1. [Кандидат 1.2.2](../testing/ACCEPTANCE_122.md) не является стабильным выпуском. Аудит сопоставляет исходное ТЗ, дополнения по драйверам, UX, бренду и критериям A–E. Смежные требования объединены по проверяемому сценарию. PARTIAL не означает поддержку каждого перечисленного примера. Ссылка у отсутствующей функции указывает место интеграции.
 
 [U — интерфейс](../../tests/UiSmoke.cs) · [D — драйверы](../../tests/driver-lab.md) · [P — настройки](../../tests/ProfileOptimizationTests.cs) · [A — приложения](../../tests/OptionalAppTests.cs) · [W — программы](../../tests/DeveloperTests.cs) · [R — поставка](../testing/WINDOWS_11_RELEASES.md). Указан ближайший тест, а не доказательство всей строки. DONE требует действия пользователя, фактического результата и проверки отказа. Неподтверждённые части остаются открытыми.
 
 | ID | Пользовательская функция | Статус | Компонент | UI | Операция | Тест | Windows | Остаток | Приоритет |
 |---|---|---|---|---|---|---|---|---|---|
-| H01 | Автозапуск локальной проверки, повтор, отмена | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | чтение | U | CI | стадии, отмена и повтор при потере источников | P0 |
-| H02 | Windows, PnP, отсутствующие драйверы | BROKEN | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | чтение | U | аудит | в рекомендации перепутаны два счётчика | P0 |
-| H03 | Доступные подтверждённые драйверы, отдельная сеть, пропуск | PARTIAL | [engine/UnifiedDriverScan.cs](../../engine/UnifiedDriverScan.cs) | раздел | поиск | D | часть | нет фонового этапа на главной | P0 |
+| H01 | Автозапуск локальной проверки, повтор, отмена | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | чтение | U | CI | проверить отмену на долгом запросе и повтор при сбое источника | P0 |
+| H02 | Windows, PnP, отсутствующие драйверы | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | чтение | U | CI и фикстуры | раздельные счётчики, нужна машина без драйвера | P0 |
+| H03 | Доступные подтверждённые драйверы, отдельная сеть, пропуск | PARTIAL | [engine/UnifiedDriverScan.cs](../../engine/UnifiedDriverScan.cs) | раздел | поиск | D | часть | поиск по запросу, стадии и отмена в разделе драйверов, нет фонового этапа на главной | P0 |
 | H04 | Автозапуск и необязательные задачи | PARTIAL | [engine/HomeAssessment.cs](../../engine/HomeAssessment.cs) | да | WMI | U | CI | число записей не определяет ненужные | P0 |
-| H05 | Системные ошибки, приложения и возможности оптимизации | PARTIAL | [ui/Shell.cs](../../ui/Shell.cs) | разделы | чтение | U | CI | не сведены в первичный результат | P0 |
-| H06 | Windows Update, антивирус, брандмауэр, диски | PARTIAL | [engine/HomeAssessment.cs](../../engine/HomeAssessment.cs) | да | кэш, WSC | U | CI | нужны размер и актуальность, статус пропусков | P0 |
-| H07 | Адаптивные блоки и прямой переход к действию | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | переход | U | CI | не все 6 блоков, нет адаптивной сетки | P0 |
-| H08 | Приоритеты рекомендаций по риску и профилю | BROKEN | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | расчёт | U | аудит | неполная диагностика может выглядеть успешной | P0 |
+| H05 | Системные ошибки, приложения и возможности оптимизации | PARTIAL | [ui/Shell.cs](../../ui/Shell.cs) | разделы | чтение | U | WPF | события и AppX добавлены, сравнение настроек профиля в отдельном разделе | P0 |
+| H06 | Windows Update, антивирус, брандмауэр, диски | PARTIAL | [engine/HomeAssessment.cs](../../engine/HomeAssessment.cs) | да | кэш, WSC | U | CI | проверить устаревший кэш, отключение служб и защиту стороннего производителя | P0 |
+| H07 | Адаптивные блоки и прямой переход к действию | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | переход | U | WPF | шесть адаптивных блоков, проверить реальный DPI и клавиатуру | P0 |
+| H08 | Приоритеты рекомендаций по риску и профилю | PARTIAL | [ui/HomeDashboard.cs](../../ui/HomeDashboard.cs) | да | расчёт | U | CI | неполные данные отмечены, нужна сортировка по выбранному профилю | P0 |
 | D01 | Инвентаризация, PnP, Hardware и Compatible ID | PARTIAL | [engine/DriverNative.cs](../../engine/DriverNative.cs) | да | SetupAPI | D | VirtIO | непроверенные физические устройства | P0 |
 | D02 | Источники WUA, OEM и производителей | PARTIAL | [engine/UnifiedDriverScan.cs](../../engine/UnifiedDriverScan.cs) | да | поиск | D | часть | нет полного OEM каталога, интерактивные порталы | P0 |
 | D03 | NVIDIA, AMD, Intel, Realtek, загрузка и извлечение | PARTIAL | [broker/VendorStage.cs](../../broker/VendorStage.cs) | да | пакет | D | часть | проверить текущие пакеты и подписи для каждой модели | P1 |
 | D04 | INF, архитектура, сборка, ранг, подпись | PARTIAL | [engine/InfModels.cs](../../engine/InfModels.cs) | да | проверка | D | часть | несколько кандидатов, отклонение несовместимых на физических ПК | P1 |
-| D05 | Компактный список версий, выбор, детали, прогресс | PARTIAL | [ui/DriverSearchPanel.cs](../../ui/DriverSearchPanel.cs) | да | поиск | U | CI | отделить предложения от проверенных обновлений | P0 |
+| D05 | Компактный список версий, выбор, детали, прогресс | PARTIAL | [ui/DriverSearchPanel.cs](../../ui/DriverSearchPanel.cs) | да | поиск | U | CI | проверить отмену во время запроса, сетевые ошибки и выбор с клавиатуры | P0 |
 | D06 | Пакетная установка с копией и после перезапуска | PARTIAL | [broker/DriverHost.cs](../../broker/DriverHost.cs) | да | привязка | D | VirtIO | тест через брокер не покрывает пользовательский выбор | P1 |
 | D07 | Журнал, активный INF, восстановление, прерывание | PARTIAL | [broker/DriverBackup.cs](../../broker/DriverBackup.cs) | да | откат | D | VirtIO | системный каталог может быть необходим для восстановления | P1 |
-| D08 | Ограничение автоматической установки проверенными комбинациями | MISSING | [broker/DriverHost.cs](../../broker/DriverHost.cs) | нет | нет | D | аудит | обязательный фильтр у границы привилегий | P0 |
+| D08 | Ограничение автоматической установки проверенными комбинациями | PARTIAL | [broker/DriverHost.cs](../../broker/DriverHost.cs) | да | проверка перед привязкой | D | CI | допуск NetKVM, проверить с реальными физическими устройствами | P0 |
 | D09 | Intel/AMD CPU, NVIDIA/AMD/Intel GPU, сеть, звук, чипсет, ноутбуки OEM | BLOCKED | [tests/driver-lab.md](../../tests/driver-lab.md) | да | нет стенда | D | нет | нужны физические устройства, в том числе без драйвера | P3 |
-| T01 | Категории, текущие состояния, фильтры, выбор, перечитывание | PARTIAL | [ui/OptimizationPanel.cs](../../ui/OptimizationPanel.cs) | да | профиль | P | CI | показать скрытые выборы и несовместимость | P0 |
+| T01 | Категории, текущие состояния, фильтры, выбор, перечитывание | PARTIAL | [ui/OptimizationPanel.cs](../../ui/OptimizationPanel.cs) | да | профиль | P | WPF | виден скрытый выбор, нужна проверка несовместимых сочетаний | P0 |
 | T02 | Проводник, расширения, скрытые файлы, путь, запуск | PARTIAL | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | да | HKCU | P | CI | проверить обновление оболочки в новом сеансе | P1 |
-| T03 | Залипание клавиш и горячая клавиша | MISSING | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | нет | нет | – | нет | сохранить пользовательские параметры доступности | P0 |
+| T03 | Залипание клавиш и горячая клавиша | PARTIAL | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | да | SPI | P | CI | изменение бита горячей клавиши и возврат проверены на Server, полное управление функцией не реализовано | P0 |
 | T04 | Уведомления, контекстное меню, фоновые приложения | MISSING | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | нет | нет | – | нет | проверить поддерживаемые API для каждой сборки | P1 |
 | T05 | Пуск, реклама, персонализация, языки, запуск приложений | PARTIAL | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | да | HKCU | P | CI | проверка последствий и политик | P1 |
 | T06 | Центр обновления, дополнительные компоненты и правила брандмауэра | PARTIAL | [engine/SystemActions.cs](../../engine/SystemActions.cs) | диагностика | чтение | U | часть | нет полного обратимого управления | P1 |
 | T07 | Экспертный режим, отказ UAC, организационные ограничения | PARTIAL | [ui/Shell.cs](../../ui/Shell.cs) | часть | UAC | U | нет | объяснить причины, проверить просмотр без повышения | P1 |
-| A01 | Инвентаризация AppX/MSIX, назначение, размер, зависимости и последствия | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | да | AppX | A | CI | размер только при достоверном источнике | P1 |
+| A01 | Инвентаризация AppX/MSIX, назначение, размер, зависимости и последствия | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | да | AppX | A | CI | назначение и ограничения описаны для 17 позиций, размер нужен из надёжного источника | P1 |
 | A02 | Clipchamp, Outlook, Copilot, Teams, Xbox, Phone Link | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | часть | AppX | A | часть | каждому пакету нужен тест кнопки, подтверждения и повторного чтения | P1 |
-| A03 | News, Weather, Maps, Feedback Hub, Solitaire и другие необязательные пакеты | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | часть | AppX | A | часть | нет полного приёмочного комплекта по версиям | P1 |
+| A03 | News, Weather, Maps, Feedback Hub, Solitaire и другие необязательные пакеты | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | часть | AppX | A | Server 2025 | Feedback Hub, остальные пакеты и Windows 11 требуют проверки | P1 |
 | A04 | OneDrive и разрешённое удаление Edge, интеграции | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | часть | ограничено | A | нет | проверить обычный деинсталлятор, регион и запреты | P1 |
 | A05 | Provisioned, отключение, скрытие и повторная установка | PARTIAL | [ui/AppManagementPanel.cs](../../ui/AppManagementPanel.cs) | часть | часть | A | нет | разделить области действия, явно описать восстановление | P1 |
 | A06 | Defender, другие антивирусы, статусы и поддерживаемые политики | PARTIAL | [engine/HomeAssessment.cs](../../engine/HomeAssessment.cs) | часть | WSC | U | часть | нет полного управления расписанием и политиками | P3 |
@@ -40,7 +42,7 @@
 | O02 | Work, Balanced, Developer, Custom | PARTIAL | [ui/OptimizationPanel.cs](../../ui/OptimizationPanel.cs) | да | профили | P | CI | проверить каждую конфигурацию на чистой ОС | P1 |
 | O03 | Сравнение, совместимость, точечный выбор, применение и возврат | PARTIAL | [core/ProfileEngine.cs](../../core/ProfileEngine.cs) | да | транзакции | P | CI | проверить отказ, конфликт и перезапуск | P1 |
 | O04 | Библиотека, версии, JSON, перенос и повторное применение | PARTIAL | [ui/Configuration.cs](../../ui/Configuration.cs) | да | файлы | P | CI | чистая вторая машина, отсутствие персональных полей | P2 |
-| O05 | Ускорить загрузку Windows без обещаний процентов | MISSING | [ui/StartupPanel.cs](../../ui/StartupPanel.cs) | раздел | часть | U | нет | нужен единый выбор пользовательских записей и необязательных задач | P1 |
+| O05 | Ускорить загрузку Windows без обещаний процентов | PARTIAL | [ui/StartupPanel.cs](../../ui/StartupPanel.cs) | да | чтение | U | WPF | совместная проверка трёх источников, выбор действий по разделам | P1 |
 | S01 | Run, RunOnce, Startup Folder, планировщик, службы | PARTIAL | [ui/StartupPanel.cs](../../ui/StartupPanel.cs) | да | реестр и задачи | U | CI | авторы, подписи, влияние только при наличии метрик | P1 |
 | S02 | Службы, запуск, состояние, зависимости, риски и откат | PARTIAL | [ui/ServiceManagementPanel.cs](../../ui/ServiceManagementPanel.cs) | да | SCM | U | тестовая служба | нет всех рекомендаций по профилям | P2 |
 | S03 | Очистка, предпросмотр, копия, перенос, откат, отмена | PARTIAL | [ui/StorageCleanupPanel.cs](../../ui/StorageCleanupPanel.cs) | да | файлы | U | CI | проверенные категории, нет полного покрытия разных томов | P2 |
@@ -55,7 +57,7 @@
 | S12 | Точка восстановления, экспорт, история, выборочный откат и перезапуск | PARTIAL | [ui/RecoveryOverviewPanel.cs](../../ui/RecoveryOverviewPanel.cs) | да | возврат | U | часть | единый тест после разрыва транзакции | P1 |
 | U01 | Первый запуск, выбор сценария, объяснение прав, справка | PARTIAL | [ui/Shell.cs](../../ui/Shell.cs) | да | настройки | U | CI | нужны обратная связь об отказе и помощь внутри приложения | P0 |
 | U02 | RU/EN, светлая и графитовая темы, меню, значки, анимация и Reduced Motion | PARTIAL | [ui/BrandDesign.cs](../../ui/BrandDesign.cs) | да | WPF | U | снимки | приёмка каждого экрана, длинные строки | P4 |
-| U03 | 1366×768, 1920×1080, 2560×1440 при 100/125/150% | BLOCKED | [tests/UiSmoke.cs](../../tests/UiSmoke.cs) | да | WPF | U | неполно | нужны реальные профили дисплея и DPI | P4 |
+| U03 | 1366×768, 1920×1080, 2560×1440 при 100/125/150% | PARTIAL | [tests/ViewportReview.cs](../../tests/ViewportReview.cs) | да | WPF | U | 612 вариантов | нужны реальные профили дисплея и DPI | P4 |
 | U04 | Локальная работа, отсутствие телеметрии, конфиденциальность отчётов | PARTIAL | [ui/Reports.cs](../../ui/Reports.cs) | да | экспорт | U | аудит | аудит сетевого трафика и персональных полей | P3 |
 | B01 | Брокер, UAC, запрет произвольных команд, IPC | PARTIAL | [broker/DriverHost.cs](../../broker/DriverHost.cs) | да | runas | D | аудит | см. независимые замечания ниже | P3 |
 | B02 | ACL, DLL, подмена файлов и ссылок, пути, JSON, резервные копии | PARTIAL | [engine/DriverTicket.cs](../../engine/DriverTicket.cs) | косвенно | проверки | D | часть | нужна проверка установленных ACL и граничных случаев | P3 |
