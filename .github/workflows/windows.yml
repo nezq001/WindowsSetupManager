@@ -26,6 +26,7 @@ jobs:
         run: ./tests/engine-smoke.ps1
       - name: Verify app navigation and selection without applying changes
         env:
+          WINLUMA_CAPTURE_SOFTWARE_LIGHT: ${{ runner.temp }}\winluma-catalog-light.png
           WINLUMA_CAPTURE_SOFTWARE: ${{ runner.temp }}\winluma-software.png
           WINLUMA_CAPTURE_RECOVERY: ${{ runner.temp }}\winluma-recovery-overview.png
           WINLUMA_CAPTURE_STORAGE: ${{ runner.temp }}\winluma-storage-health.png
@@ -70,6 +71,11 @@ jobs:
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Winluma-catalog-light
+          path: ${{ runner.temp }}\winluma-catalog-light.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Winluma-software-ui
           path: ${{ runner.temp }}\winluma-software.png

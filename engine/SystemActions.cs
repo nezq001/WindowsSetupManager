@@ -210,6 +210,18 @@ namespace Wsm
         internal static int ExecutePackage(string pkg,string op,bool en)
         {
             if(!PackageIds.Contains(pkg,StringComparer.Ordinal) || (op!="install" && op!="upgrade" && op!="uninstall")) throw new ArgumentException("Unknown package operation");
+            string exe=VerifiedWinGet(en);
+            var start=new ProcessStartInfo(exe,op+" --id "+pkg+" --exact --source winget --interactive")
+            { UseShellExecute=false, WorkingDirectory=Environment.SystemDirectory };
+            using(var process=Process.Start(start))
+            {
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+        }
+
+        private static string VerifiedWinGet(bool en)
+        {
             string location=PowerShellAppx("(Appx\\Get-AppxPackage -Name Microsoft.DesktopAppInstaller | Where-Object {$_.PublisherId -eq '8wekyb3d8bbwe'} | Select-Object -First 1).InstallLocation").Trim();
             string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps")+"\\";
             if(string.IsNullOrEmpty(location) || !Path.GetFullPath(location).StartsWith(root+"Microsoft.DesktopAppInstaller_",StringComparison.OrdinalIgnoreCase))
@@ -219,12 +231,20 @@ namespace Wsm
             var json=new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength=65536, RecursionLimit=6 };
             var source=json.Deserialize<Dictionary<string,object>>(exported);
             if(!SourceIsOfficial(source)) throw new InvalidOperationException(T(en,"Источник winget не соответствует официальному каталогу Microsoft.","The winget source does not match the Microsoft catalog."));
-            var start=new ProcessStartInfo(exe,op+" --id "+pkg+" --exact --source winget --interactive")
-            { UseShellExecute=false, WorkingDirectory=Environment.SystemDirectory };
-            using(var process=Process.Start(start))
-            {
-                process.WaitForExit();
-                return process.ExitCode;
+            return exe;
+        }
+
+        internal static string CheckWinGet(bool en)
+        {
+            try {
+                string version=Capture(VerifiedWinGet(en),"--version",15000,Encoding.UTF8);
+                return "WinGet "+version+Environment.NewLine+
+                    T(en,"Источник соответствует каталогу Microsoft. Доступность отдельных пакетов проверяется при запуске операции.",
+                        "The source matches the Microsoft catalog. Individual packages are checked when an operation starts.");
+            } catch(Exception e) {
+                return T(en,"Не удалось проверить WinGet. Проверьте установщик приложений Microsoft и источник winget. Настройки не изменены.",
+                    "Could not verify WinGet. Check Microsoft App Installer and the winget source. No settings were changed.")+
+                    Environment.NewLine+e.GetBaseException().Message;
             }
         }
 

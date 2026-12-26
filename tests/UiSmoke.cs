@@ -320,7 +320,7 @@ namespace Wsm.Tests
             Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Privacy selection altered the optimization profile.");
             Call("Go","software");panel=Field<StackPanel>("body");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"WinGet history":"История WinGet")),"WinGet history action missing.");
-            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select basic developer tools":"Выбрать базовый набор разработки")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Developer tools":"Набор разработчика")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(Field<HashSet<string>>("packages").SetEquals(SoftwareEngine.DeveloperPreset()),"Developer starter package selection failed.");
             Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Any(c=>Equals(c.Tag,"Rustlang.Rustup")&&c.IsChecked==false),"Optional Rust package missing or preselected.");
             var softwareBody=Field<StackPanel>("body");
@@ -334,7 +334,14 @@ namespace Wsm.Tests
             selectedOnly.IsChecked=true;Pump();
             Assert(Descendants<CheckBox>(softwareBody).Count(c=>SoftwareEngine.Ids.Contains(c.Tag as string)&&c.IsVisible)==5,"Filtered selection lost packages.");
             selectedOnly.IsChecked=false;visibleApps[0].IsChecked=false;Pump();
+            Assert(Descendants<Button>(softwareBody).Any(b=>Equals(b.Content,english?"Check WinGet":"Проверить WinGet")),"Missing source check.");
             if(!english)CaptureHostedView("WINLUMA_CAPTURE_SOFTWARE","WinGet catalog");
+            else {
+                double savedWidth=window.Width;
+                window.Width=820;Pump();window.UpdateLayout();
+                CaptureHostedView("WINLUMA_CAPTURE_SOFTWARE_LIGHT","compact light WinGet catalog");
+                window.Width=savedWidth;Pump();
+            }
         }
 
         private static StorageCleanupCandidate CleanupFixture(string name,string category,long size)

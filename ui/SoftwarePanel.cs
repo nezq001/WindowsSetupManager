@@ -54,21 +54,25 @@ public partial class Shell {
         var summary=Txt("",13,Muted,false);
         controls.Children.Add(summary);body.Children.Add(Surface(controls));
         var tools=new WrapPanel();
-        tools.Children.Add(Btn(T("Импорт списка","Import list"),delegate{
+        tools.Children.Add(Btn(T("Проверить WinGet","Check WinGet"),delegate{
+            bool english=en;
+            RunRead("winget-source","WinGet",()=>SystemEngine.CheckWinGet(english));
+        },false));
+        tools.Children.Add(Btn(T("Импорт","Import"),delegate{
             string file=Browse(false,"wsm-apps");if(file==null)return;
             var ids=SoftwareEngine.Import(file);packages.Clear();packages.UnionWith(ids);Render();
         },false));
-        var export=Btn(T("Экспорт списка","Export list"),delegate{
+        var export=Btn(T("Экспорт","Export"),delegate{
             string file=Browse(true,"wsm-apps");if(file!=null)SoftwareEngine.Export(file,Ordered(SoftwareEngine.Ids,packages));
         },false);
         tools.Children.Add(export);requiresSelection.Add(export);
         tools.Children.Add(Btn(T("История WinGet","WinGet history"),delegate{
             bool english=en;RunRead("software-history",T("История WinGet","WinGet history"),()=>SoftwareEngine.History(english));
         },false));
-        tools.Children.Add(Btn(T("Выбрать базовый набор разработки","Select basic developer tools"),delegate{
+        tools.Children.Add(Btn(T("Набор разработчика","Developer tools"),delegate{
             packages.UnionWith(SoftwareEngine.DeveloperPreset());Render();
         },false));
-        tools.Children.Add(Btn(T("Проверить среду разработки","Check developer environment"),delegate{
+        tools.Children.Add(Btn(T("Проверить среду","Check environment"),delegate{
             bool english=en;RunRead("developer-software",T("Среда разработки","Developer environment"),()=>DeveloperEnvironment.Report(english));
         },false));
         body.Children.Add(tools);AddReadStatus();
@@ -98,6 +102,9 @@ public partial class Shell {
             summary.Text=packages.Count==0?T("Отметьте программы, чтобы выбрать действие.","Select apps to enable actions."):
                 (hiddenSelected>0?T("Включая скрытые фильтром программы (","Includes filtered apps (")+hiddenSelected+"). ":"")+
                 String.Join("  ·  ",Ordered(SoftwareEngine.Ids,packages).Select(x=>SoftwareEngine.Label(x,en)));
+        };
+        find.PreviewKeyDown+=delegate(object sender,System.Windows.Input.KeyEventArgs e){
+            if(e.Key==System.Windows.Input.Key.Escape){find.Clear();e.Handled=true;}
         };
         foreach(string id in SoftwareEngine.Ids){
             string label=SoftwareEngine.Label(id,en),detail=SoftwareEngine.Detail(id,en);
