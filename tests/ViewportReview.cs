@@ -71,6 +71,14 @@ internal static class ViewportReview {
                     while(timer.Elapsed.TotalSeconds<50 && (Field<ProgressBar>("progress").Visibility==Visibility.Visible ||
                         (page=="home" && (Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")==null||
                         !Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").IsCompleted)))) Pump(100);
+                    if(page=="apps"){
+                        var results=Field<StackPanel>("body").Children.OfType<StackPanel>().FirstOrDefault(p=>
+                            p.Children.OfType<TextBlock>().Any(t=>t.Text.StartsWith(english?"Reading Windows packages":"Чтение пакетов Windows")));
+                        if(results!=null){
+                            while(timer.Elapsed.TotalSeconds<50 && results.Children.Count<2)Pump(100);
+                            if(results.Children.Count<2)throw new Exception("App inventory did not render");
+                        }
+                    }
                     foreach(int width in new[]{1366,1920,2560})foreach(int dpi in new[]{100,125,150}){
                         double scale=dpi/100d;
                         int height=width==1366?768:width==1920?1080:1440;
@@ -89,6 +97,6 @@ internal static class ViewportReview {
         }
         Console.WriteLine("LAYOUT {0} logical viewports, {1} potential horizontal overflows. Native monitor DPI not exercised.",total,warnings);
         shell.Close();app.Shutdown();
-        return 0;
+        return warnings==0?0:1;
     }
 }

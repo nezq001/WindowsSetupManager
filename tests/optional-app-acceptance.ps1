@@ -31,12 +31,18 @@ function Press($root,$name){
     if($button.Current.ProcessId -ne $proc.Id -or $button.Current.ControlType -ne [ControlType]::Button){throw 'Wrong target'}
     $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
 }
+Add-Type -TypeDefinition @'
+public static class AppProbe {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern System.IntPtr GetLastActivePopup(System.IntPtr owner);
+}
+'@
 function Wait-Dialog($title){
     Wait-Control $title {
-        $w=[AutomationElement]::RootElement.FindFirst([TreeScope]::Children,[AndCondition]::new(
-            [PropertyCondition]::new([AutomationElement]::ProcessIdProperty,$proc.Id),
-            [PropertyCondition]::new([AutomationElement]::NameProperty,$title)))
-        if($w){$w}
+        $popup=[AppProbe]::GetLastActivePopup($handle)
+        if($popup -eq $handle -or $popup -eq [IntPtr]::Zero){return}
+        $w=[AutomationElement]::FromHandle($popup)
+        if($w.Current.ProcessId -eq $proc.Id -and $w.Current.Name -ceq $title){$w}
     }
 }
 function Package-Count {
@@ -44,6 +50,7 @@ function Package-Count {
 }
 try{
     $main=Wait-Control 'window' {if($proc.MainWindowHandle -ne [IntPtr]::Zero){[AutomationElement]::FromHandle($proc.MainWindowHandle)}}
+    $handle=[IntPtr]$main.Current.NativeWindowHandle
     Press $main 'Installed apps'
     $type=[Reflection.Assembly]::LoadFrom($exe).GetType('Wsm.SystemEngine',$true)
     $list=$type.GetMethod('OptionalAppInventory',[Reflection.BindingFlags]'Public,NonPublic,Static')
