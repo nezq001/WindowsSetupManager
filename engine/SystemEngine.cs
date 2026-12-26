@@ -229,14 +229,16 @@ namespace Wsm
 
         private static string Health(uint provider,bool en)
         {
-            int status;
-            int hr = WscGetSecurityProviderHealth(provider,out status);
-            if(hr!=0) return T(en,"Недоступно","Unavailable")+" (0x"+hr.ToString("X8")+")";
+            return SecurityStatusText(SecurityHealthCode(provider),en);
+        }
+
+        public static string SecurityStatusText(int? status,bool en)
+        {
             switch(status)
             {
                 case 0:return T(en,"Исправно","Good");
                 case 1:return T(en,"Не отслеживается","Not monitored");
-                case 2:return T(en,"Требуется внимание","Poor");
+                case 2:return T(en,"Требуется внимание","Attention required");
                 case 3:return T(en,"Отложено","Snoozed");
                 default:return T(en,"Недоступно","Unavailable");
             }

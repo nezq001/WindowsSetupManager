@@ -22,7 +22,7 @@ namespace Wsm
         }
         private string CountText(int? count){return count.HasValue?count.Value.ToString():T("Недоступно","Unavailable");}
         private string SecurityText(int? status){
-            switch(status){case 0:return T("Исправно","Good");case 1:return T("Не отслеживается","Not monitored");case 2:return T("Требуется внимание","Attention required");case 3:return T("Отложено","Snoozed");default:return T("Недоступно","Unavailable");}
+            return SystemEngine.SecurityStatusText(status,en);
         }
         private async void RenderHomeAssessment(){
             var panel=new StackPanel();body.Children.Add(panel);
