@@ -84,30 +84,8 @@ namespace Wsm
             var entries=DriverMixedBatch.Parse(VendorStage.ReadBoundedRegular(DriverMixedBatch.RequestPath(ticket),DriverMixedBatch.MaxRequest),ticket);
             // External staging changes the store. Reject the whole plan before staging anything.
             RequireLocalPlan(entries);
-            var description=entries.Select(item=>{
-                var active=ValidateOriginal(item);
-                string source;
-                if(item.Kind=="local"){
-                    var local=ResolveLocal(item);
-                    source="Driver Store: "+local.Inf+" ("+local.Version+") • "+local.Provider;
-                }else if(item.Kind=="wua")source=DriverStage.DescribeSelected(item.Ticket,item.Instance);
-                else source=VendorStage.DescribeSelected(item.Ticket,item.Instance,item.Hash);
-                return active.Name+"\r\n"+active.Instance+"\r\n"+active.CurrentInf+" ("+active.CurrentVersion+")\r\n"+source+"\r\n"+DriverTicket.Risk(active.ClassGuid,En);
-            }).ToArray();
-            ConfirmText(T("Подготовить выбранные обновления?\r\nПосле загрузки и проверки всех пакетов будет показан точный план установки. При несовместимом пакете выполнение остановится.",
-                "Prepare the selected updates?\r\nAfter all packages are downloaded and verified, the exact installation plan will be shown. An incompatible package stops processing.")+
-                "\r\n\r\n"+String.Join("\r\n\r\n",description),T("Подготовить выбранные","Prepare selected"));
-            return DriverMixedBatch.Execute(entries,item=>{ValidateOriginal(item);},item=>{
-                ValidateOriginal(item);
-                if(item.Kind=="local")return ResolveLocal(item);
-                var package=item.Kind=="wua"?DriverStage.StageSelected(item.Ticket,item.Instance):
-                    VendorStage.StageSelected(item.Ticket,item.Instance,item.Hash);
-                if(item.Kind=="vendor"&&!String.Equals(package.Hash,item.Hash,StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Staged INF differs from the selected vendor package.");
-                var resolved=DriverMixedBatch.ResolvePrepared(item,package.Inf,package.Hash,DriverNative.List());
-                ValidateInstall(resolved);
-                return resolved;
-            },InstallPlan);
+            foreach(var item in entries)ValidateOriginal(item);
+            return InstallPlan(entries.Select(ResolveLocal).ToArray());
         }
         private static int InstallPlan(DriverCandidate[] plan) {
             foreach(var item in plan) ValidateInstall(item);
