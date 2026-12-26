@@ -35,18 +35,11 @@ Add-Type -TypeDefinition @'
 public static class AppProbe {
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     public static extern System.IntPtr GetLastActivePopup(System.IntPtr owner);
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
-    public static extern System.IntPtr FindWindow(string cls, string title);
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    public static extern System.IntPtr GetWindow(System.IntPtr hwnd,int command);
 }
 '@
 function Wait-Dialog($title){
     Wait-Control $title {
-        $popup=[AppProbe]::FindWindow($null,$title)
-        if($popup -eq [IntPtr]::Zero -or [AppProbe]::GetWindow($popup,4) -ne $handle){
-            $popup=[AppProbe]::GetLastActivePopup($handle)
-        }
+        $popup=[AppProbe]::GetLastActivePopup($handle)
         if($popup -eq $handle -or $popup -eq [IntPtr]::Zero){return}
         $w=[AutomationElement]::FromHandle($popup)
         if($w.Current.ProcessId -eq $proc.Id -and $w.Current.Name -ceq $title){$w}
@@ -77,10 +70,8 @@ try{
     Press $main $remove
     $preview=Wait-Dialog $title
     Press $preview ('Remove '+$target.Label)
-    Start-Sleep -Seconds 4
-    Write-Output "After confirmation count=$(Package-Count) enabled=$($main.Current.IsEnabled)"
-    $active=[AppProbe]::GetLastActivePopup($handle)
-    if($active -ne [IntPtr]::Zero){Write-Output "Active dialog $([AutomationElement]::FromHandle($active).Current.Name)"}
+    $null=Wait-Control 'independent AppX readback' {if((Package-Count) -eq 0){$true}}
+    Write-Output 'PASS Package no longer registered'
     $report=Wait-Dialog $target.Label
     $body=Wait-Control 'result' {$report.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new([AutomationElement]::ControlTypeProperty,[ControlType]::Edit))}
     if($body.GetCurrentPattern([ValuePattern]::Pattern).Current.Value -ne 'Removal verified for the current user.'){throw 'UI did not verify removal'}

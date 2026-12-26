@@ -271,6 +271,7 @@ public partial class Shell : Window {
         var dialog=new Window{Owner=this,Title=title,Width=Math.Min(740,Width-54),Height=Math.Min(560,Height-48),WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Background=Bg,Foreground=Fg,FontFamily=FontFamily,Content=new TextBox{Text=report,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Card,Foreground=Fg,BorderThickness=new Thickness(0),Padding=new Thickness(18)}};
+        AutomationProperties.SetName(dialog,title);
         dialog.ShowDialog();
     }
     private void SearchResults(string query){
