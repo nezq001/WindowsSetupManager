@@ -236,59 +236,7 @@ try {
             $profilePath=(Get-CimInstance Win32_UserProfile | Where-Object SID -EQ $user.SID.Value).LocalPath
             if(!$profilePath){throw 'Missing ordinary profile'}
             $result=Get-Content -LiteralPath "$profilePath\inspection.txt" -Raw
-            if($reader.ExitCode -ne 0 -or $result.Trim() -cnotmatch '^[a-f0-9]{64}
-        $available = @([Wsm.DriverNative]::List())
-        $plan = @(foreach ($id in $devices) {
-            $entry = @($available | Where-Object { $_.Instance -ieq $id -and $_.CurrentHash -ieq $oldHash -and $_.Hash -ieq $newHash })
-            if ($entry.Count -ne 1) {
-                Invoke-Pnp @('/enum-devices','/instanceid',$id,'/drivers')
-                throw "Expected one Winluma candidate with both verified INF hashes for $id."
-            }
-            Write-Lab "PLAN $id $($entry[0].CurrentInf) $($entry[0].CurrentVersion) -> $($entry[0].Inf) $($entry[0].Version)"
-            $entry[0]
-        })
-        $null = Write-Phase Baseline $devices $plan.Inf
-        if($driverUI){
-            & "$root\driver-ui.ps1" Install
-        }else{
-            $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
-            $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
-            Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
-        }
-        $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
-        if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
-            !$rows[0].BackupId -or $rows[0].BackupId -ne $rows[1].BackupId) {
-            throw "Both updates must be accepted by Winluma in the same backup batch. Results: $($rows.Status -join ', ')."
-        }
-        Start-NextBoot
-        return
-    }
-    $null = [Reflection.Assembly]::LoadFrom($app)
-    if (!(Test-Path (Join-Path $evidence 'Installed.json'))) {
-        $installed = Write-Phase Installed
-        $baseline = Get-Content -Raw -LiteralPath (Join-Path $evidence 'Baseline.json') | ConvertFrom-Json
-        if($driverUI){
-            & "$root\driver-ui.ps1" Rollback
-        }else{
-            foreach ($device in $installed.Devices) {
-                $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
-                Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
-                    $device.Instance, $device.Active.Inf, $before.Active.Inf)
-            }
-        }
-        Start-NextBoot
-        return
-    }
-    $restored = Write-Phase Restored
-    if($driverUI){ & "$root\driver-ui.ps1" Verify }
-    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
-    if($driverUI){Write-Lab 'WINLUMA-LAB PASS UI-BATCH-REBOOT-ROLLBACK'}
-    else{Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'}
-} catch {
-    Write-Lab ("WINLUMA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
-    throw
-}
-){throw "Inspection failed $result"}
+            if($reader.ExitCode -ne 0 -or $result.Trim() -cnotmatch '^[a-f0-9]{64}$'){throw "Inspection failed $result"}
             $ticket=$result.Trim()
             Write-Lab "IMPORT verified signed NetKVM as ordinary user $newHash"
             $relative="WindowsSetupManager\VendorPrepared"
