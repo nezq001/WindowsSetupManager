@@ -96,10 +96,13 @@ esac
 qemu-img create -q -f qcow2 "$work/windows.qcow2" 70G
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$work/vars.fd"
 swtpm socket --tpm2 --tpmstate "dir=$work/tpm" --ctrl "type=unixio,path=$work/tpm.sock" --daemon
+secondary=(-netdev user,id=lab1,restrict=on -device virtio-net-pci,netdev=lab1,disable-legacy=on,mac=52:54:00:7a:01:02)
 network=(user,id=lab0,restrict=on)
 if [[ -f "$work/media/discovery.ps1" && ! -f "$work/media/previous.exe" ]]; then
   # Only the release discovery guest needs outbound HTTPS. No host forwarding.
   network=(user,id=lab0,ipv6=off)
+  # A second, offline NIC on the same subnet can win the default route.
+  secondary=()
 fi
 sudo -n qemu-system-x86_64 \
   -enable-kvm -machine q35,smm=on -cpu host -smp 4 -m 8192 \
@@ -114,7 +117,7 @@ sudo -n qemu-system-x86_64 \
   -drive "if=ide,media=cdrom,readonly=on,format=raw,file=$work/lab.iso" \
   -boot order=c,once=d -display none \
   -netdev "${network[@]}" -device virtio-net-pci,netdev=lab0,disable-legacy=on,mac=52:54:00:7a:01:01 \
-  -netdev user,id=lab1,restrict=on -device virtio-net-pci,netdev=lab1,disable-legacy=on,mac=52:54:00:7a:01:02 \
+  "${secondary[@]}" \
   -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$out/guest.log" \
   >"$out/qemu.log" 2>&1 &
 qemu_pid=$!

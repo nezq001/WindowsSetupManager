@@ -98,7 +98,8 @@ if($patch122){
 pnputil.exe /add-driver "$PSScriptRoot\new\netkvm.inf" /install
 if($LASTEXITCODE){throw "VM NIC $LASTEXITCODE"}
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-for($i=0;$i -lt 8;$i++){
+$latest=$null
+for($i=0;$i -lt 12;$i++){
     try {
         $latest=Invoke-RestMethod 'https://api.github.com/repositories/1509151846/releases/latest' -UserAgent "Winluma/$version" -MaximumRedirection 0 -TimeoutSec 15
         break
@@ -114,6 +115,7 @@ for($i=0;$i -lt 8;$i++){
         } else { Write-Lab $_.Exception.Message; Start-Sleep 5 }
     }
 }
+if(!$latest){throw 'GitHub API was unreachable after retrying'}
 if($latest.tag_name -notin @('v1.2.0','v1.2.1',"v$version") -or $latest.html_url -cne "https://github.com/nezq001/Winluma/releases/tag/$($latest.tag_name)"){throw 'Unexpected release URL'}
 Write-Lab "API $($latest.html_url)"
 New-Item $key -Force | Out-Null
