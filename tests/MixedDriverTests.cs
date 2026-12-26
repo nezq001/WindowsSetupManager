@@ -23,6 +23,13 @@ internal static class MixedDriverTests
         var local=Candidate(@"PCI\LOCAL\1","oem11.inf","1.1.0.0",new string('b',64));
         var wua=Candidate(@"PCI\WUA\1","oem12.inf","2.0.0.0",new string('c',64));
         var vendor=Candidate(@"PCI\VENDOR\1","oem13.inf","3.0.0.0",new string('d',64));
+        var backup=Guid.NewGuid();
+        var result=DriverUpdatePreparation.BatchOutcome(new[]{local,wua},3,new[]{
+            new DriverJournalRecord{Sequence=3,Selection=wua,Status="Installed",ActiveInf="stale.inf"},
+            new DriverJournalRecord{Sequence=4,Selection=local,Status="PendingRestart",ActiveInf=local.CurrentInf,BackupId=backup}
+        },true);
+        Check(result.Contains("No new transaction")&&!result.Contains("stale.inf")&&result.Contains("Active INF "+local.CurrentInf)&&
+            result.Contains(backup.ToString("N"))&&result.Contains(DriverJournal.Describe("PendingRestart",true)),"partial batch shows verified state and ignores earlier transactions");
         var entries=new[]{
             new MixedDriverEntry{Kind="local",Instance=local.Instance,OriginalKey=DriverTicket.OriginalKey(local),Ticket=DriverTicket.Key(local),Hash="-"},
             new MixedDriverEntry{Kind="wua",Instance=wua.Instance,OriginalKey=DriverTicket.OriginalKey(wua),Ticket="00000000-1234-4321-1234-123456789000.2",Hash="-"},

@@ -334,11 +334,10 @@ namespace Wsm
                 string preview = item.Name + Environment.NewLine + details + Environment.NewLine +
                     T("Перед установкой подпись и совместимость будут повторно проверены, а исходный драйвер сохранён в резервной копии. Устройство может временно отключиться. Windows может запросить перезагрузку. После перезапуска откройте Winluma для проверки активного INF.",
                       "The signature and compatibility will be rechecked and the original driver backed up before installation. The device may disconnect temporarily. Windows may request a restart. Reopen Winluma after restarting to verify the active INF.");
-                if (!Confirm(title,preview)) return;
+                if (!PreviewConfirm(title,preview,T("Сохранить копию и установить","Back up and install"))) return;
                 bool english = en;
-                string ticket = DriverTicket.Key(item);
                 ResetDriverPanel();
-                RunAction(title,() => DriverCenter.Run("install",ticket,english));
+                RunAction(title,() => DriverUpdatePreparation.Run(new[]{item},new UnifiedDriverOffer[0],english));
         }
     }
 }

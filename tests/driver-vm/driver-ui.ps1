@@ -62,6 +62,7 @@ try{
         Invoke-LabUiButton $start
         $dialog=Read-Preview $title $expected
         Confirm-UiPlan $dialog 'Start verification and update' 'batch-backup' 'Back up and update' ($devices+@($plan.Inf))
+        $null=Read-Preview $title ($devices+@('Original packages','Active INF ','Backup '))
         Close-LabUiReport $title 'Original packages'
         Write-Lab 'UI PASS two-driver plan and result'
     }else{
