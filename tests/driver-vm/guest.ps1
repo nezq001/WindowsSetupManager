@@ -71,11 +71,15 @@ function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [s
         if($driverUI){throw 'Expected broker launched by the application'}
         $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
     }
+    # Get-Process attaches to an existing child. Retain its handle before it can exit.
+    $null=$process.Handle
     $confirmed = $false
     $deadline = [datetime]::UtcNow.AddMinutes(3)
     while ([datetime]::UtcNow -lt $deadline) {
         $process.Refresh()
         if ($process.HasExited) {
+            $process.WaitForExit()
+            Write-Lab "EXIT $Verb confirmed=$confirmed code=$($process.ExitCode)"
             if (!$confirmed -or $process.ExitCode -notin @(0, 3010)) {
                 foreach ($delay in @(0,5,15)) {
                     Start-Sleep -Seconds $delay

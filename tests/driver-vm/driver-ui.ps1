@@ -30,6 +30,7 @@ function Check-ActiveInf($device){
 }
 $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\WindowsSetupManager\UI')
 try{$key.SetValue('Language','en')}finally{$key.Dispose()}
+$failed=$false
 $proc=Start-Process -FilePath $app -PassThru
 try{
     $handle=Wait-LabUi 'Winluma startup' {
@@ -85,6 +86,13 @@ try{
             if(@([Wsm.DriverJournal]::Records() | Where-Object Status -EQ 'RolledBackAfterRestart').Count -ne 2){throw 'Incomplete UI recovery'}
         }
     }
+}catch{
+    $failed=$true
+    Write-Lab ("UI ERROR "+$_.Exception.GetBaseException().Message+' '+$_.ScriptStackTrace)
+    throw
 }finally{
-    if(!$proc.HasExited){$null=$proc.CloseMainWindow();if(!$proc.WaitForExit(15000)){throw 'UI did not close'}}
+    if(!$proc.HasExited){
+        $null=$proc.CloseMainWindow()
+        if(!$proc.WaitForExit(15000) -and !$failed){throw 'UI did not close'}
+    }
 }
