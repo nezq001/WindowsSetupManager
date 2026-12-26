@@ -66,6 +66,28 @@ namespace Wsm
             var app=App(name);
             return app.ProductId==null?null:"ms-windows-store://pdp/?ProductId="+app.ProductId;
         }
+        public static string OptionalAppPurpose(string name,bool en){
+            switch(name){
+                case "Microsoft.BingWeather":return T(en,"Прогноз погоды и избранные города","Weather forecasts and saved cities");
+                case "Microsoft.BingNews":return T(en,"Новостная лента и подписки","News feed and subscriptions");
+                case "Microsoft.MicrosoftSolitaireCollection":return T(en,"Коллекция пасьянсов и игровой прогресс","Solitaire games and progress");
+                case "Microsoft.WindowsFeedbackHub":return T(en,"Отправка отзывов и сообщений об ошибках Windows","Windows feedback and bug reports");
+                case "Microsoft.WindowsMaps":return T(en,"Карты и маршруты","Maps and directions");
+                case "Microsoft.GamingApp":return T(en,"Библиотека игр Xbox и Game Pass","Xbox and Game Pass library");
+                case "Microsoft.XboxApp":return T(en,"Связь с консолью Xbox","Xbox console connection");
+                case "Microsoft.XboxGamingOverlay":return T(en,"Игровая панель и запись клипов","Game Bar and clip recording");
+                case "Microsoft.XboxGameOverlay":return T(en,"Игровой оверлей Xbox","Xbox game overlay");
+                case "Microsoft.YourPhone":return T(en,"Связь с телефоном и уведомления","Phone connection and notifications");
+                case "Clipchamp.Clipchamp":return T(en,"Монтаж видео. Экспортируйте проекты перед удалением.","Video editing. Export projects before removal.");
+                case "Microsoft.Todos":return T(en,"Задачи и списки. Проверьте синхронизацию.","Tasks and lists. Check sync before removal.");
+                case "Microsoft.Windows.Photos":return T(en,"Просмотр и редактирование фотографий","Photo viewing and editing");
+                case "Microsoft.WindowsCamera":return T(en,"Съёмка фото и видео","Photo and video capture");
+                case "Microsoft.WindowsSoundRecorder":return T(en,"Запись звука. Сохраните важные записи.","Audio recording. Back up important recordings.");
+                case "Microsoft.ZuneMusic":return T(en,"Воспроизведение музыки и видео","Music and video playback");
+                case "MicrosoftCorporationII.QuickAssist":return T(en,"Удалённая помощь с согласия пользователя","Remote assistance with user consent");
+                default:throw new ArgumentException("Unknown optional app.");
+            }
+        }
         public static string OptionalAppReason(OptionalAppInfo app,bool en){
             switch(app.Reason){
                 case "Absent":return T(en,"У текущего пользователя не зарегистрировано.","Not registered for the current user.");

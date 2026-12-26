@@ -53,11 +53,16 @@ namespace Wsm
             var row=new DockPanel{LastChildFill=true};
             var info=new StackPanel();
             info.Children.Add(Txt(entry.Label+(String.IsNullOrEmpty(entry.Version)?"":"  ·  "+entry.Version),14,Fg,true));
+            string purpose=SystemEngine.OptionalAppPurpose(entry.Name,english);
+            info.Children.Add(Txt(purpose,13,Muted,false));
             Button action=null;
             if(entry.State=="Removable"){
                 action=Btn(T("Удалить…","Remove…"),delegate{
                     string title=T("Удалить ","Remove ")+entry.Label+"?";
-                    string details=entry.FullName+"\n\n"+T("Только для текущего пользователя. Сохраните файлы и закройте приложение. Локальные данные могут быть потеряны безвозвратно. Отмены нет. Повторная установка не гарантируется.",
+                    string reinstall=SystemEngine.OptionalAppStoreUri(entry.Name)==null?
+                        T("Проверенной ссылки для повторной установки нет.","No verified reinstall link is available."):
+                        T("После удаления ссылка на Microsoft Store появится в списке «Не установлено».","After removal, find the Microsoft Store link under Not installed.");
+                    string details=purpose+"\n"+reinstall+"\n\n"+entry.FullName+"\n\n"+T("Только для текущего пользователя. Сохраните файлы и закройте приложение. Локальные данные могут быть потеряны безвозвратно. Отмены нет. Повторная установка не гарантируется.",
                         "Current user only. Save your files and close the app. Local data may be permanently lost. There is no undo. Reinstallation is not guaranteed.");
                     if(PreviewConfirm(title,details,T("Удалить ","Remove ")+entry.Label))
                         RunAction(entry.Label,()=>SystemEngine.RemoveOptionalApp(entry,english));

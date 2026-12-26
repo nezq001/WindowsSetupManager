@@ -18,6 +18,8 @@ internal static class OptionalAppTests
         var links=names.Except(unsupported).Select(SystemEngine.OptionalAppStoreUri).ToArray();
         Check(links.Distinct().Count()==14&&links.All(uri=>uri!=null&&uri.StartsWith(prefix,StringComparison.Ordinal)&&uri.Length==prefix.Length+12),"distinct Store product links");
         foreach(bool english in new[]{false,true}){
+            Check(names.All(n=>!String.IsNullOrWhiteSpace(SystemEngine.OptionalAppPurpose(n,english))&&
+                SystemEngine.OptionalAppPurpose(n,english)!=SystemEngine.OptionalAppPurpose(n,!english)),"localized purpose for every supported app");
             Check(SystemEngine.OptionalAppRemovalResult("REMOVED\r\n",english).Contains(english?"verified":"подтверждено"),"verified removal");
             foreach(string result in new[]{"PRESENT","CHANGED","REMOVED extra","",null}){
                 try{SystemEngine.OptionalAppRemovalResult(result,english);}
