@@ -183,8 +183,11 @@ namespace Wsm.Tests
             using(var cancel=new System.Threading.CancellationTokenSource()){
                 cancel.Cancel();
                 bool cancelled=false;
-                try{UnifiedDriverScan.Scan(english,cancel.Token,null);}
-                catch(OperationCanceledException){cancelled=true;}
+                var scanner=typeof(Shell).Assembly.GetType("Wsm.UnifiedDriverScan",true);
+                var scan=scanner.GetMethods(System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)
+                    .Single(m=>m.Name=="Scan"&&m.GetParameters().Length==3);
+                try{scan.Invoke(null,new object[]{english,cancel.Token,null});}
+                catch(System.Reflection.TargetInvocationException ex){cancelled=ex.InnerException is OperationCanceledException;}
                 Assert(cancelled,"Cancelled search attempted a new inventory.");
             }
             var older=new DriverCandidate{Instance="TEST-UPDATE",Name="Confirmed fixture",CurrentInf="oem4.inf",Inf="oem5.inf",CurrentProvider="Fixture",Provider="Fixture",CurrentVersion="1.0",Version="2.0",Rank=0x100};
