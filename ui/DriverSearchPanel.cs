@@ -11,6 +11,11 @@ namespace Wsm
     {
         private UnifiedDriverResult driverSearchResult;
         private bool driverSearchRunning;
+        private System.Threading.CancellationTokenSource driverScanCancel;
+        private int driverScanStage;
+        private void CancelDriverSearch(){
+            if(driverScanCancel!=null)driverScanCancel.Cancel();
+        }
         private string driverSearchError;
         private DateTime driverSearchTime;
         private int driverSearchRevision;
@@ -20,6 +25,7 @@ namespace Wsm
 
         private void ResetDriverSearch()
         {
+            CancelDriverSearch();
             driverSearchRevision++;
             driverSearchResult=null;
             driverSearchError=null;
@@ -40,10 +46,19 @@ namespace Wsm
             driverSearchRunning=true;driverSearchError=null;driverSearchResult=null;
             vendorOffer=null;vendorNote=null;DiscardVendorInspection();
             bool english=en;
+            var cancel=new System.Threading.CancellationTokenSource();
+            driverScanCancel=cancel;
+            driverScanStage=0;
+            var stage=new Progress<int>(value=>{
+                if(closed||driverScanCancel!=cancel||token!=driverSearchRevision||cancel.IsCancellationRequested)return;
+                driverScanStage=value;
+                RefreshDriverPanel();
+            });
             RefreshDriverPanel();
             try
             {
-                var result=await Task.Run(()=>UnifiedDriverScan.Scan(english));
+                var result=await Task.Run(()=>UnifiedDriverScan.Scan(english,cancel.Token,stage));
+                cancel.Token.ThrowIfCancellationRequested();
                 if(token!=driverSearchRevision||closed)return;
                 driverSearchResult=result;
                 driverCandidates=result.Local??new DriverCandidate[0];
@@ -51,8 +66,15 @@ namespace Wsm
                 vendorInstance=null;
                 driverSearchTime=DateTime.Now;
             }
+            catch(OperationCanceledException){
+                if(token==driverSearchRevision)driverSearchError=T("Поиск отменён. Пакеты не добавлялись.","Search cancelled. No packages were staged.");
+            }
             catch(Exception error){if(token==driverSearchRevision)driverSearchError=error.GetBaseException().Message;}
-            finally {driverSearchRunning=false;RefreshDriverPanel();}
+            finally {
+                driverSearchRunning=false;driverScanCancel=null;cancel.Dispose();
+                RefreshDriverPanel();
+                if(!closed&&!busy&&current=="home"&&String.IsNullOrWhiteSpace(search.Text))Render();
+            }
         }
 
         private DriverCandidate[] ConfirmedDriverUpdates()
@@ -106,8 +128,14 @@ namespace Wsm
             scan.HorizontalAlignment=HorizontalAlignment.Left;
             head.Children.Add(scan);
             if(driverSearchRunning){
-                head.Children.Add(Txt(T("Проверяем установленные устройства и доступные источники. Это может занять несколько минут.",
-                    "Checking installed devices and available sources. This may take several minutes."),13,Muted,false));
+                bool stopping=driverScanCancel!=null&&driverScanCancel.IsCancellationRequested;
+                string step=driverScanStage==0?T("Устройства, Driver Store, Windows Update и производители","Devices, Driver Store, Windows Update and manufacturers"):
+                    driverScanStage==1?T("Проверка источников и каталога Microsoft","Checking sources and Microsoft Update Catalog"):
+                    T("Сопоставление версий и проверка оригиналов для отката","Matching versions and verifying originals for rollback");
+                head.Children.Add(Txt(stopping?T("Отмена запрошена. Ждём завершения текущих запросов.","Cancellation requested. Waiting for pending requests."):step,13,Muted,false));
+                var stop=Btn(T("Отменить поиск","Cancel search"),delegate{CancelDriverSearch();RefreshDriverPanel();},false);
+                stop.IsEnabled=!stopping&&driverScanCancel!=null;stop.HorizontalAlignment=HorizontalAlignment.Left;
+                head.Children.Add(stop);
                 head.Children.Add(new ProgressBar{Height=3,IsIndeterminate=true,Foreground=Accent,Margin=new Thickness(0,7,0,0)});
             }
             if(driverSearchError!=null)head.Children.Add(Txt(driverSearchError,13,Muted,false));

@@ -61,12 +61,20 @@ namespace Wsm
 
         internal static UnifiedDriverResult Scan(bool en)
         {
+            return Scan(en,System.Threading.CancellationToken.None,null);
+        }
+
+        internal static UnifiedDriverResult Scan(bool en,System.Threading.CancellationToken token,IProgress<int> stage)
+        {
+            token.ThrowIfCancellationRequested();
             var errors=new List<string>();
             var inventory=Task.Run(()=>Collect("PnP",SystemEngine.DriverInventorySnapshot,errors));
             var local=Task.Run(()=>Collect("Driver Store",DriverNative.List,errors));
             var wua=Task.Run(()=>Collect("Windows Update",()=>SystemEngine.DriverOffers(en),errors));
             var vendors=Task.Run(()=>Collect(T(en,"Производители","Manufacturers"),()=>VendorDrivers.SearchAll(VendorDrivers.Devices()),errors));
             Task.WaitAll(inventory,local,wua,vendors);
+            token.ThrowIfCancellationRequested();
+            if(stage!=null)stage.Report(1);
             var offers=vendors.Result;
             // Catalog is a fallback for supported Realtek devices without a WUA offer.
             // Limit external metadata lookups and keep the manufacturer's portal when no
@@ -79,9 +87,12 @@ namespace Wsm
                 var byId=catalog.ToDictionary(x=>x.Instance,StringComparer.OrdinalIgnoreCase);
                 offers=offers.Select(v=>byId.ContainsKey(v.Instance)?byId[v.Instance]:v).ToArray();
             }
+            token.ThrowIfCancellationRequested();
+            if(stage!=null)stage.Report(2);
             var result=Compose(inventory.Result,local.Result,wua.Result,offers,en);
             // Resolve the signed original only for proposals that could join the queue.
             foreach(var group in result.Offers.Where(o=>o.BatchEligible&&o.Candidate==null).GroupBy(o=>o.Instance,StringComparer.OrdinalIgnoreCase)) {
+                token.ThrowIfCancellationRequested();
                 try {
                     var original=DriverNative.GetVerifiedOriginal(group.Key);
                     foreach(var row in group) {
@@ -94,6 +105,7 @@ namespace Wsm
                         T(en,"Автоматическое обновление недоступно: ","Automatic update unavailable: ")+error.GetBaseException().Message;}
                 }
             }
+            token.ThrowIfCancellationRequested();
             result.Errors=errors.ToArray();
             return result;
         }

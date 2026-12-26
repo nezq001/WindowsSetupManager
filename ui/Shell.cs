@@ -78,6 +78,7 @@ public partial class Shell : Window {
         Activated+=delegate{UpdateStatus();};Deactivated+=delegate{UpdateStatus();};
         Closed+=delegate{
             closed=true;
+            CancelDriverSearch();
             CancelHomeAssessment();
             if(serviceReadCancellation!=null)serviceReadCancellation.Cancel();
             if(serviceRuntimeCancellation!=null)serviceRuntimeCancellation.Cancel();

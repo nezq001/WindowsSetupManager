@@ -89,7 +89,7 @@ namespace Wsm
             HomeTile(grid,"drivers",devices+"\n"+driverStatus,T("Открыть драйверы","Review drivers"),state.DevicesWithProblems>0);
             HomeTile(grid,"optimization",T("Профиль для сравнения · ","Compare profile · ")+PresetLabel(welcomeScenario),T("Выбрать профиль","Choose profile"),false);
             HomeTile(grid,"tweaks",T("Проводник, интерфейс и конфиденциальность","Explorer, interface and privacy"),T("Настроить","Customize"),false);
-            HomeTile(grid,"startup",CountText(state.StartupEntries)+T(" записей WMI"," WMI entries"),T("Управлять","Manage"),false);
+            HomeTile(grid,"startup",T("Записи автозагрузки — ","Startup entries — ")+CountText(state.StartupEntries),T("Управлять","Manage"),false);
             HomeTile(grid,"storage",(state.FreeGiB.HasValue?state.FreeGiB.Value.ToString("N1")+T(" ГиБ свободно"," GiB free"):CountText(null))+
                 T(" · томов с запасом менее 10% — "," · volumes below 10% free — ")+CountText(state.LowSpaceVolumes),T("Проверить диски","Check storage"),state.LowSpaceVolumes>0);
             HomeTile(grid,"apps",T("Можно удалить для текущей учётной записи — ","Removable for this account — ")+CountText(state.OptionalApps),T("Открыть список","Review apps"),false);
@@ -102,11 +102,13 @@ namespace Wsm
             panel.Children.Add(more);
             var review=new StackPanel();
             review.Children.Add(Txt(T("Рекомендуемые действия","Recommended actions"),17,Fg,true));
-            if(state.AntivirusHealth!=0||state.FirewallHealth!=0)HomeLink(review,"security",T("Проверить защиту","Check protection"),SecuritySummary(state));
+            if(state.AntivirusHealth>0||state.FirewallHealth>0)HomeLink(review,"security",T("Проверить защиту","Check protection"),SecuritySummary(state));
             if(state.DevicesWithProblems>0)HomeLink(review,"drivers",T("Проверить устройства","Review devices"),devices);
             if(state.LowSpaceVolumes>0)HomeLink(review,"storage",T("Оценить очистку","Preview cleanup"),T("Свободно менее 10% на томах — ","Volumes below 10% free — ")+state.LowSpaceVolumes);
             if(state.RecentErrors>0)HomeLink(review,"diagnostics",T("Посмотреть события","Review events"),T("Ошибки и критические события за сутки — ","Errors and critical events in 24h — ")+state.RecentErrors+(state.RecentErrors==100?"+":""));
             if(state.CachedUpdates>0)HomeLink(review,"repair",T("Проверить обновления","Review updates"),T("Предложений в кэше — ","Offers in local cache — ")+state.CachedUpdates);
+            if((!state.AntivirusHealth.HasValue||!state.FirewallHealth.HasValue)&&!(state.AntivirusHealth>0||state.FirewallHealth>0))
+                HomeLink(review,"security",T("Уточнить состояние защиты","Check protection status"),T("Не все данные о защите доступны.","Some protection data is unavailable."));
             if(review.Children.Count==1)review.Children.Add(Txt(T("Нет подтверждённых рекомендаций.","No confirmed recommendations."),13,Muted,false));
             review.Children.Add(Txt(SecuritySummary(state),13,Muted,false));
             review.Children.Add(Txt(T("Обновления в локальном кэше — ","Updates in local cache — ")+CountText(state.CachedUpdates)+
