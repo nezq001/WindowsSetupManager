@@ -14,6 +14,7 @@ using Wsm;
 internal static class ViewportReview {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     static Shell shell;
+    static FrameworkElement viewport;
     static void Pump(int ms){
         var clock=Stopwatch.StartNew();
         do {
@@ -26,8 +27,8 @@ internal static class ViewportReview {
     }
     static T Field<T>(string name){return (T)typeof(Shell).GetField(name,Private).GetValue(shell);}
     static void Save(string name,double scale){
-        var view=(FrameworkElement)shell.Content;
-        var image=new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth*scale),(int)Math.Ceiling(view.ActualHeight*scale),96*scale,96*scale,PixelFormats.Pbgra32);
+        var view=viewport;
+        var image=new RenderTargetBitmap((int)Math.Round(view.ActualWidth*scale),(int)Math.Round(view.ActualHeight*scale),96*scale,96*scale,PixelFormats.Pbgra32);
         image.Render(view);
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));
         using(var output=File.Create(Path.Combine("review",name+".png")))png.Save(output);
@@ -64,6 +65,13 @@ internal static class ViewportReview {
                 typeof(Shell).GetField("en",Private).SetValue(shell,english);
                 typeof(Shell).GetField("light",Private).SetValue(shell,light);
                 typeof(Shell).GetMethod("Build",Private).Invoke(shell,null);
+                // The hosted desktop may be smaller than the target. Keep the live
+                // visual tree connected, but measure its root independently of HWND limits.
+                viewport=(FrameworkElement)shell.Content;
+                shell.Content=null;
+                var canvas=new Canvas();
+                canvas.Children.Add(viewport);
+                shell.Content=canvas;
                 foreach(string page in pages){
                     typeof(Shell).GetMethod("Go",Private).Invoke(shell,new object[]{page});
                     Pump(350);
@@ -83,7 +91,10 @@ internal static class ViewportReview {
                         double scale=dpi/100d;
                         int height=width==1366?768:width==1920?1080:1440;
                         shell.Width=width/scale;shell.Height=height/scale;
+                        viewport.Width=width/scale;viewport.Height=height/scale;
                         Pump(60);
+                        if(Math.Abs(viewport.ActualWidth*scale-width)>1||Math.Abs(viewport.ActualHeight*scale-height)>1)
+                            throw new Exception("Constrained viewport for "+page);
                         var body=Field<StackPanel>("body");
                         if(body.Children.Count<2)throw new Exception("Empty "+page);
                         string key=(english?"en":"ru")+(light?"-light-":"-dark-")+page+"-"+width+"-"+dpi;
