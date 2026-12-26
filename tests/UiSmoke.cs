@@ -311,6 +311,12 @@ namespace Wsm.Tests
             var filtered=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is string).ToArray();
             Assert(filtered.Length==1&&Equals(filtered[0].Tag,"game-mode"),"Tweak filter did not narrow the list.");
             Assert(Field<HashSet<string>>("chosen").SetEquals(previous),"Filtering altered the selected settings.");
+            var revealSelection=Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Reveal selection":"Показать выбранное"));
+            Assert(revealSelection.Visibility==Visibility.Visible,"Filtered selection needs a reveal action.");
+            revealSelection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var revealed=Descendants<CheckBox>(Field<StackPanel>("body")).Where(c=>c.Tag is string && c.IsChecked==true).Select(c=>(string)c.Tag);
+            Assert(previous.SetEquals(revealed),"Revealing filtered tweaks lost settings.");
+            typeof(Shell).GetField("selectedTweaksOnly",Private).SetValue(window,false);
             typeof(Shell).GetField("tweakQuery",Private).SetValue(window,String.Empty);
             Call("Go","privacy");panel=Field<StackPanel>("body");
             var privacy=Descendants<CheckBox>(panel).Where(c=>c.Tag is string).ToArray();
@@ -767,6 +773,7 @@ namespace Wsm.Tests
         private static void StartupFolderSelection(bool english)
         {
             Call("Go","startup");Pump();var panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Review startup performance":"Ускорить загрузку Windows")),"Startup review entry missing.");
             string refresh=english?"Read Startup folder":"Прочитать папку автозагрузки";
             Assert(Field<Task<StartupFolderSnapshot>>("startupFolderRead")==null&&
                 Descendants<Button>(panel).Single(b=>Equals(b.Content,refresh)).IsEnabled,
@@ -1630,6 +1637,16 @@ namespace Wsm.Tests
                     Assert(clock.Elapsed.TotalSeconds<120,"Dashboard did not finish in the selected language.");
                     CaptureHostedView(english?"WINLUMA_HOME_LIGHT":"WINLUMA_HOME_DARK","home dashboard");
                     Call("Go","profiles");Pump();
+                    var rowMethod=typeof(Shell).GetMethod("OptionalAppRow",Private);
+                    foreach(string item in new[]{"Clipchamp","Outlook"}){
+                        var opt=new OptionalAppInfo{Label=item,Name=item,State="Removable",FullName="fixture",Family="fixture"};
+                        var row=(FrameworkElement)rowMethod.Invoke(window,new object[]{opt,english});
+                        var remove=Descendants<Button>(row).Single();
+                        Assert(System.Windows.Automation.AutomationProperties.GetName(remove).Contains(item),"Ambiguous app removal.");
+                        opt.State="Blocked";
+                        row=(FrameworkElement)rowMethod.Invoke(window,new object[]{opt,english});
+                        Assert(!Descendants<Button>(row).Any(),"Protected app offered removal.");
+                    }
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);
