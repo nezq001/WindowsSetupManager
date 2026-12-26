@@ -73,7 +73,13 @@ try{
                 Check-ActiveInf $device
                 $before=$baseline.Devices | Where-Object Instance -EQ $device.Instance
                 $expected=@($device.Instance,$device.Active.Inf,$before.Active.Inf)
-                Invoke-LabUiButton ('Roll back driver '+[char]0x2014+' '+$device.Instance)
+                $target='DriverRollback.'+([guid]$device.TransactionId).ToString('N')
+                $button=Wait-LabUi $target {
+                    $found=$main.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new([AutomationElement]::AutomationIdProperty,$target))
+                    if($found -and $found.Current.IsEnabled -and $found.Current.ControlType -eq [ControlType]::Button -and $found.Current.ProcessId -eq $proc.Id){$found}
+                }
+                Write-Lab "UI Rollback matched $target"
+                $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
                 $dialog=Read-Preview 'Driver rollback' $expected
                 Confirm-UiPlan $dialog 'Restore original driver' 'rollback' 'Yes' $expected
                 Close-LabUiReport 'Driver rollback' 'Check the driver transaction report'
@@ -88,6 +94,10 @@ try{
     }
 }catch{
     $failed=$true
+    if($Step -eq 'Rollback'){
+        $buttons=$main.FindAll([TreeScope]::Descendants,[PropertyCondition]::new([AutomationElement]::ControlTypeProperty,[ControlType]::Button))
+        foreach($b in $buttons){if($b.Current.Name -like 'Roll back*'){Write-Lab "BUTTON $($b.Current.AutomationId) enabled=$($b.Current.IsEnabled) $($b.Current.Name)"}}
+    }
     Write-Lab ("UI ERROR "+$_.Exception.GetBaseException().Message+' '+$_.ScriptStackTrace)
     throw
 }finally{

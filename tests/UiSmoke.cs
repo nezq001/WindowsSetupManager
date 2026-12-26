@@ -265,9 +265,10 @@ namespace Wsm.Tests
             Call("Go","drivers");panel=Field<StackPanel>("body");
             Assert(Descendants<CheckBox>(panel).Count(c=>c.IsChecked==true)==2,"Selections were not restored after local inventory refresh.");
             var batchId=Guid.NewGuid();
+            var undoId=Guid.NewGuid();
             typeof(Shell).GetField("rollbackOptions",Private).SetValue(window,new[]{
                 new DriverJournalRecord{Selection=newest,BackupId=batchId,Status="PendingRestart",ActiveInf=newest.CurrentInf},
-                new DriverJournalRecord{Selection=differentProvider,BackupId=batchId,Status="Installed",ActiveInf=differentProvider.Inf,RollbackAvailable=true}
+                new DriverJournalRecord{Id=undoId,Selection=differentProvider,BackupId=batchId,Status="Installed",ActiveInf=differentProvider.Inf,RollbackAvailable=true}
             });
             Call("Go","drivers");
             panel=Field<StackPanel>("body");
@@ -276,6 +277,7 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Active INF ":"Активный INF ")+differentProvider.Inf),"Missing verified active INF in driver history.");
             Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Verify active INFs":"Проверить активные INF")),"History refresh missing.");
             Assert(Descendants<Button>(panel).Any(b=>(System.Windows.Automation.AutomationProperties.GetName(b)??"").EndsWith(differentProvider.Instance)),"Rollback lacks device identity.");
+            Assert(Descendants<Button>(panel).Count(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="DriverRollback."+undoId.ToString("N"))==1,"Rollback must reference its transaction.");
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,english?"Roll back driver":"Откатить драйвер"))==1,"Rollback offered to a pending restart or missing for a verified driver.");
             typeof(Shell).GetField("driverCandidates",Private).SetValue(window,new DriverCandidate[0]);
             Call("Go","drivers");panel=Field<StackPanel>("body");

@@ -145,6 +145,7 @@ namespace Wsm
                     ResetDriverPanel();
                     RunAction(title,() => DriverCenter.Run("rollback",choice.Id.ToString("N"),english));
                 },false);
+                AutomationProperties.SetAutomationId(button,"DriverRollback."+choice.Id.ToString("N"));
                 AutomationProperties.SetName(button,button.Content+" — "+choice.Instance);
                 button.IsEnabled = canChange&&!loadingRollbacks&&!driverSearchRunning&&!vendorBusy&&!loadingCandidates;
                 button.HorizontalAlignment = HorizontalAlignment.Left;
