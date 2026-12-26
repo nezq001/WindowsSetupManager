@@ -80,8 +80,40 @@ internal static class DriverBrokerTests
         Console.WriteLine("PASS bounded driver observation, conflict and reboot handling.");
     }
 
+    private static void VerifyBindingPolicy()
+    {
+        var c=new DriverCandidate {
+            ClassGuid=DriverTicket.ClassId("Net"),Instance=@"PCI\VEN_1AF4&DEV_1041&SUBSYS_11001AF4&REV_01\3&11583659&0&18",
+            CurrentProvider="Red Hat, Inc.",Provider="Red Hat, Inc.",CurrentSection="kvmnet6.ndi",Section="kvmnet6.ndi",
+            CurrentVersion="100.101.104.28500",Version="100.103.104.30200",
+            CurrentHash="1F3D96F255FD38EFD0EC6C0474F1D14A82D3DED8A326D5D2383E97E26CCFC3E7",
+            Hash="60F7C0FF6815B6EDC7A8ACF2B46B83C4605DDFBACBCD74B15C9D9653159A3A45"
+        };
+        if(!DriverTicket.ValidatedBinding(c,26100)||DriverTicket.ValidatedBinding(c,26200))
+            throw new Exception("NetKVM reference build policy failed.");
+        foreach(Action<DriverCandidate> change in new Action<DriverCandidate>[] {
+            x=>x.ClassGuid=DriverTicket.ClassId("Display"),x=>x.Instance=x.Instance.Replace("REV_01","REV_02"),
+            x=>x.Instance=x.Instance.Replace("1041","10410"),x=>x.Provider="Other",x=>x.CurrentProvider=null,
+            x=>x.Section="other",x=>x.CurrentSection=null,x=>x.Version="0",x=>x.CurrentVersion=null,
+            x=>x.Hash=x.CurrentHash,x=>x.CurrentHash=x.Hash,x=>x.ProblemCode=28
+        }){
+            var altered=c.WithOriginalInf("oem3.inf");
+            change(altered);
+            if(DriverTicket.ValidatedBinding(altered,26100))throw new Exception("Unverified transition accepted.");
+        }
+        var local=new MixedDriverEntry{Kind="local"};
+        DriverHost.RequireLocalPlan(new[]{local});
+        foreach(string source in new[]{"wua","vendor","unknown"}){
+            try{DriverHost.RequireLocalPlan(new[]{local,new MixedDriverEntry{Kind=source}});}
+            catch(InvalidOperationException){continue;}
+            throw new Exception("Mixed batch reached staging.");
+        }
+        Console.WriteLine("PASS exact NetKVM binding scope and mixed request rejection.");
+    }
+
     public static void Main(string[] args)
     {
+        VerifyBindingPolicy();
         VerifyDelayedObservation();
         VendorStageTests.Run();
         DriverBackupTests.Run();

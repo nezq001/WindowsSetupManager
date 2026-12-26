@@ -175,11 +175,20 @@ namespace Wsm
             return recommendations.GroupBy(BatchInstance,StringComparer.OrdinalIgnoreCase).Select(g=>g.First()).ToArray();
         }
 
+        private string BindingStatus(DriverCandidate candidate)
+        {
+            return DriverTicket.ValidatedBinding(candidate)
+                ? T("Установка проверена в VM","VM-tested installation")
+                : T("Установка не проверена • только просмотр","Unverified installation • review only");
+        }
+
         private void AddBatchSelector(StackPanel panel,bool canChange,DriverCandidate[] candidates,UnifiedDriverOffer[] external)
         {
-            panel.Children.Add(Txt(T("Отметьте по одному пакету для каждого устройства (до 20). Winluma автоматически загрузит выбранные внешние пакеты и проверит их перед обновлением.",
-                "Check one package per device (up to 20). Winluma automatically downloads selected external packages and verifies them before updating."),13,Muted,false));
+            panel.Children.Add(Txt(T("Можно сравнить до 20 пакетов. Установка проверена только для перехода NetKVM 285 → 302 на VirtIO Net в Windows 11 сборки 26100. Внешние пакеты можно подготовить отдельно.",
+                "Compare up to 20 packages. Only NetKVM 285 → 302 on VirtIO Net, Windows 11 build 26100, has passed the VM install test. Stage external packages separately."),13,Muted,false));
             var choices=ConfirmedDriverUpdates();
+            var validated=candidates.Where(c=>DriverTicket.ValidatedBinding(c)).ToArray();
+            if(validated.Length>0)choices=validated;
             var suggested=SuggestedBatchOffers(external,choices);
             // Local inventory is temporarily null while a separate Driver Store refresh
             // is running. Resolve retained tickets only once that refresh completes.
@@ -194,8 +203,8 @@ namespace Wsm
                 choose.HorizontalAlignment=HorizontalAlignment.Left;choose.Margin=new Thickness(0,8,0,4);
                 choose.IsEnabled=!loadingCandidates&&!driverSearchRunning&&!vendorBusy&&!busy;
                 panel.Children.Add(choose);
-                panel.Children.Add(Txt(T("Выбор отдаёт приоритет Windows Update, затем проверенным локальным обновлениям и предложениям производителей. Пакеты производителей проверяются после загрузки.",
-                    "Selection prioritizes Windows Update, confirmed local updates, then manufacturer offers. Manufacturer packages are verified after download."),12,Muted,false));
+                panel.Children.Add(Txt(T("Для сравнения приоритет у Windows Update, затем у локальных версий и предложений производителей. Подтверждение версии не гарантирует проверку установки.",
+                    "Comparison prioritizes Windows Update, local versions, then manufacturer offers. A confirmed version alone does not qualify for installation."),12,Muted,false));
                 if(suggested.Length>DriverBatch.Limit)panel.Children.Add(Txt(T("Будут отмечены первые 20 устройств.","The first 20 devices will be checked."),12,Muted,false));
             }
             if(choices.Length>0){
@@ -226,12 +235,13 @@ namespace Wsm
                 if(selected>DriverBatch.Limit)count.Text+=T("  •  Снимите лишние отметки","  •  Uncheck excess packages");
                 foreach(var check in checkedItems)
                     check.IsEnabled=check.IsChecked==true||selected<DriverBatch.Limit||selectedDevices.Contains(BatchInstance(check.Tag));
-                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit&&selectedDevices.Count==selected;
+                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit&&selectedDevices.Count==selected&&
+                    checkedItems.Where(c=>c.IsChecked==true).All(c=>DriverTicket.ValidatedBinding(c.Tag as DriverCandidate));
                 start.Opacity=start.IsEnabled?1:0.5;
             };
             panel.Children.Add(count);
-            panel.Children.Add(Txt(T("До обновления все выбранные пакеты будут загружены при необходимости и проверены. Winluma сохранит резервную копию исходных драйверов. При ошибке или перезагрузке очередь остановится.",
-                "Selected packages are downloaded as needed and verified, with original drivers backed up before updating. The queue stops on failure or restart."),12,Muted,false));
+            panel.Children.Add(Txt(T("Для установки выберите только проверенные в VM пакеты. Winluma создаст резервную копию исходных драйверов. При сбое или перезагрузке очередь остановится.",
+                "Select only VM-tested packages for installation. Updates start with original drivers backed up. Failure or restart stops the queue."),12,Muted,false));
             panel.Children.Add(start);
             Action<object,string,string> addOption=(option,label,guid)=>{
                 var check=new CheckBox { IsChecked=BatchChecked(option), Content=Txt(label,13,Fg,false),
@@ -247,18 +257,16 @@ namespace Wsm
                 checkedItems.Add(check);panel.Children.Add(check);
             };
             if(external.Length>0){
-                panel.Children.Add(Txt(T("Предложения для загрузки","Offers to download"),15,Fg,true));
+                panel.Children.Add(Txt(T("Внешние пакеты • установка не проверена","External packages • installation unverified"),15,Fg,true));
                 foreach(var offer in external){
-                    string label=offer.Device+"  •  "+offer.Source+"  •  "+DriverStatus(offer.Status)+Environment.NewLine+
-                        offer.CurrentInf+" ("+offer.CurrentVersion+") → "+offer.Title;
+                    string label=offer.Device+"  •  "+offer.Source+"  •  "+offer.Title;
                     addOption(offer,label,offer.ClassGuid);
                 }
             }
             if(candidates.Length>0){
                 panel.Children.Add(Txt(T("Подготовленные пакеты Driver Store","Staged Driver Store packages"),15,Fg,true));
                 foreach(var item in candidates){
-                    string label=item.Name+"  •  Driver Store  •  "+DriverStatus(UnifiedDriverScan.Newer(item)?"update":"alternate")+Environment.NewLine+
-                        (String.IsNullOrWhiteSpace(item.CurrentVersion)?"":item.CurrentVersion+"  ") + item.CurrentInf+" → "+item.Inf+"  "+item.Version;
+                    string label=item.Name+"  •  "+item.CurrentVersion+" → "+item.Version+"  •  "+item.Inf+"  •  "+BindingStatus(item);
                     addOption(item,label,item.ClassGuid);
                 }
             }
@@ -276,24 +284,35 @@ namespace Wsm
                 if (DriverTicket.Key(item) == selectedTicket) selectedIndex = select.Items.Count;
                 select.Items.Add(new ComboBoxItem { Content = item.Name + " · " + item.Inf + " · " + item.Version, Tag = item });
             }
+            var install = Btn(T("Установить выбранный пакет","Install selected package"),delegate {
+                var row = select.SelectedItem as ComboBoxItem;
+                if (row == null) return;
+                var item = (DriverCandidate)row.Tag;
+                if (!canChange || !DriverTicket.ValidatedBinding(item)) return;
+                InstallSelectedDriver(item,details.Text);
+            },true);
             select.SelectionChanged += delegate {
                 var row = select.SelectedItem as ComboBoxItem;
                 if (row == null) return;
                 var item = (DriverCandidate)row.Tag;
                 selectedTicket = DriverTicket.Key(item);
-                details.Text = item.Instance + Environment.NewLine + item.CurrentInf + " → " + item.Inf + Environment.NewLine +
+                install.IsEnabled = canChange && DriverTicket.ValidatedBinding(item);
+                details.Text = BindingStatus(item) + Environment.NewLine + item.Instance + Environment.NewLine + item.CurrentInf + " → " + item.Inf + Environment.NewLine +
                     T("Поставщик","Provider") + "  " + item.Provider + "   ·   " + T("Версия","Version") + "  " + item.Version +
                     Environment.NewLine + T("Подписант","Signer") + "  " + item.Signer + "   ·   " + T("Ранг Windows","Windows rank") + "  0x" + item.Rank.ToString("X8")+Environment.NewLine+DriverTicket.Risk(item.ClassGuid,en);
             };
             select.SelectedIndex = selectedIndex;
             panel.Children.Add(select);
             panel.Children.Add(details);
-            var install = Btn(T("Установить выбранный пакет","Install selected package"),delegate {
-                var row = select.SelectedItem as ComboBoxItem;
-                if (row == null) return;
-                var item = (DriverCandidate)row.Tag;
+            install.HorizontalAlignment = HorizontalAlignment.Left;
+            install.Margin = new Thickness(0,9,0,0);
+            panel.Children.Add(install);
+        }
+
+        private void InstallSelectedDriver(DriverCandidate item,string details)
+        {
                 var title = T("Установить драйвер?","Install driver?");
-                string preview = item.Name + Environment.NewLine + details.Text + Environment.NewLine +
+                string preview = item.Name + Environment.NewLine + details + Environment.NewLine +
                     T("Перед установкой подпись и совместимость будут повторно проверены, а исходный драйвер сохранён в резервной копии. Устройство может временно отключиться. Windows может запросить перезагрузку. После перезапуска откройте Winluma для проверки активного INF.",
                       "The signature and compatibility will be rechecked and the original driver backed up before installation. The device may disconnect temporarily. Windows may request a restart. Reopen Winluma after restarting to verify the active INF.");
                 if (!Confirm(title,preview)) return;
@@ -301,11 +320,6 @@ namespace Wsm
                 string ticket = DriverTicket.Key(item);
                 ResetDriverPanel();
                 RunAction(title,() => DriverCenter.Run("install",ticket,english));
-            },true);
-            install.IsEnabled = canChange;
-            install.HorizontalAlignment = HorizontalAlignment.Left;
-            install.Margin = new Thickness(0,9,0,0);
-            panel.Children.Add(install);
         }
     }
 }

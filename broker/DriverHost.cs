@@ -38,13 +38,14 @@ namespace Wsm
             return VerifyChange(id,false,DriverJournal.Get,System.Threading.Thread.Sleep);
         }
         private static void ValidateInstall(DriverCandidate candidate) {
+            DriverTicket.RequireValidatedBinding(candidate);
             DriverNative.Validate(candidate,false);
             DriverJournal.ValidateInstall(candidate);
         }
         private static void ConfirmPlan(DriverCandidate[] plan,Guid backupId) {
             string summary=T("Проверка выбранных драйверов, резервирование и обновление.","Verify, back up and update selected drivers.")+"\r\n\r\n"+
-                T("Резервная копия будет создана до первого обновления. При сбое или перезагрузке выполнение остановится. Откат доступен по устройствам в журнале.",
-                  "Every original package will be backed up before the first update. A failure or restart stops processing. Per-device rollback is available in the journal.")+"\r\n\r\n"+
+                T("Резервная копия будет создана до первого обновления. При сбое или перезагрузке выполнение остановится. Откат доступен только после проверки активного драйвера.",
+                  "Every original package will be backed up before the first update. A failure or restart stops processing. Rollback requires verification of each active driver.")+"\r\n\r\n"+
                 Path.Combine(DriverBatch.BackupRoot,backupId.ToString("N"))+"\r\n\r\n"+
                 String.Join("\r\n\r\n",plan.Select(item=>item.Name+"\r\n"+item.Instance+"\r\n"+
                     item.CurrentInf+" ("+item.CurrentVersion+") → "+item.Inf+" ("+item.Version+")\r\n"+item.Provider+" • "+item.Signer+"\r\n"+DriverTicket.Risk(item.ClassGuid,En)));
@@ -74,8 +75,15 @@ namespace Wsm
             if(candidate==null)throw new InvalidOperationException("Selected local driver changed. Search again.");
             ValidateInstall(candidate);return candidate;
         }
+        internal static void RequireLocalPlan(MixedDriverEntry[] entries) {
+            if(entries.Any(item=>item.Kind!="local"))
+                throw new InvalidOperationException(T("Сначала отдельно подготовьте пакет. Установка доступна только для проверенных конфигураций.",
+                    "Stage packages separately. Only validated configurations can be installed."));
+        }
         private static int InstallMixedPlan(string ticket) {
             var entries=DriverMixedBatch.Parse(VendorStage.ReadBoundedRegular(DriverMixedBatch.RequestPath(ticket),DriverMixedBatch.MaxRequest),ticket);
+            // External staging changes the store. Reject the whole plan before staging anything.
+            RequireLocalPlan(entries);
             var description=entries.Select(item=>{
                 var active=ValidateOriginal(item);
                 string source;

@@ -9,7 +9,11 @@ namespace Wsm
         private void RunMixedDriverBatch(DriverCandidate[] local,UnifiedDriverOffer[] external){
             if(busy||vendorBusy||driverSearchRunning||loadingCandidates)return;
             string title=T("План обновления выбранных драйверов","Selected driver update plan");
-            try{DriverUpdatePreparation.ValidateSelection(local,external);}
+            try{
+                DriverUpdatePreparation.ValidateSelection(local,external);
+                if(external.Length!=0) throw new InvalidOperationException(T("Подготовьте внешние пакеты отдельно.","Stage external packages separately."));
+                foreach(var item in local)DriverTicket.RequireValidatedBinding(item);
+            }
             catch(Exception error){MessageBox.Show(this,error.Message,title);return;}
             bool acceptingVendor=external.Any(o=>!DriverMixedBatch.ValidWua(o.WuaKey));
             var localRows=local.Select(c=>c.Name+" • Driver Store\n"+c.Instance+"\n"+

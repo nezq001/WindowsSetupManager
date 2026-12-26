@@ -111,7 +111,7 @@ namespace Wsm
             dynamic offer=FindOffer(sessionObject,key,instance,out cls,out hw);
             if(confirm)DriverHost.Confirm(DriverHost.T("Скачать это предложение Windows Update и добавить пакет в Driver Store?",
                 "Download this Windows Update offer and stage its package in Driver Store?")+"\n\n"+(string)offer.Title+"\n"+hw+"\n"+key+"\n\n"+
-                DriverHost.T("Устройство выбирается отдельно после подготовки пакета.","Select the device separately after staging."));
+                DriverHost.T("Пакет останется в Driver Store. Привязка и запись для отката не создаются.","Staging leaves the package in Driver Store. It creates no binding or rollback record."));
             if(!(bool)offer.EulaAccepted) {
                 string terms=(string)offer.EulaText;
                 if(String.IsNullOrWhiteSpace(terms) || !AcceptTerms((string)offer.Title,terms)) throw new OperationCanceledException();
