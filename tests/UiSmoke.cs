@@ -1580,6 +1580,14 @@ namespace Wsm.Tests
                 Assert(Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")!=null&&Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"Local home assessment did not finish.");
                 var results=Descendants<TextBlock>(Field<StackPanel>("body")).Select(t=>t.Text).ToArray();
                 Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("devices with problems")||t.Contains("проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
+                var assessmentPanel=new StackPanel();
+                Call("ShowHomeState",assessmentPanel,new HomeAssessment{DevicesWithProblems=5,MissingDrivers=2});
+                Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("5 ") && t.Text.Contains(" 2")),
+                    "Device and missing-driver counts must remain distinct.");
+                assessmentPanel.Children.Clear();
+                Call("ShowHomeState",assessmentPanel,new HomeAssessment());
+                Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("Insufficient data")||t.Text.Contains("Недостаточно данных")),
+                    "Unknown diagnostics must never show a healthy PC.");
                 string[] pages = {"profiles","optimization","tweaks","software","recovery","drivers","diagnostics","storage","network","security","apps","startup","services","privacy","repair","settings","home"};
                 foreach (var page in pages)
                 {
@@ -1608,6 +1616,9 @@ namespace Wsm.Tests
                     Pump();
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
+                    Call("Go","home");Pump();
+                    CaptureHostedView(english?"WINLUMA_HOME_LIGHT":"WINLUMA_HOME_DARK","home dashboard");
+                    Call("Go","profiles");Pump();
                     OptimizationSelection(english);
                     CleanupSelection(english);
                     CleanupCategoryAndCancellation(english);

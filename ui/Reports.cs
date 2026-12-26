@@ -52,6 +52,8 @@ public partial class Shell {
             var detail=new StackPanel();
             body.Children.Add(Surface(new Expander{Header=Txt(T("Подробная инвентаризация","Detailed inventory"),16,Fg,true),Content=detail,Foreground=Fg}));
             reportPanel=detail;
+            var actions=new WrapPanel();detail.Children.Add(actions);
+            LoadActions(actions,"home",revision);AddSettingsLink(actions);AddReadStatus();
         }
         foreach(var group in (report??"").Replace("\r","").Split(new[]{"\n\n"},StringSplitOptions.RemoveEmptyEntries)){
             var lines=group.Trim().Split('\n');if(lines[0]=="")continue;

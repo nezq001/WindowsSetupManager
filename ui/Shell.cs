@@ -169,7 +169,7 @@ public partial class Shell : Window {
     }
     private void UpdateStatus(){
         if(statusText==null||progress==null)return;
-        bool running=progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
+        bool running=(current=="home"&&homeAssessmentTask!=null&&!homeAssessmentTask.IsCompleted)||progress.Visibility==Visibility.Visible||reads.Values.Any(x=>!x.Done)||driverSearchRunning||vendorBusy||cleanupScan!=null||cleanupReleaseReviewPath!=null||
             (storageVolumeRead!=null&&!storageVolumeRead.IsCompleted)||(serviceRead!=null&&!serviceRead.IsCompleted)||(recoveryRead!=null&&!recoveryRead.IsCompleted)||
             (startupFolderRead!=null&&!startupFolderRead.IsCompleted)||(startupTaskRead!=null&&!startupTaskRead.IsCompleted)||
             (cleanupHistoryRead!=null&&!cleanupHistoryRead.IsCompleted)||(cleanupDestinationRead!=null&&!cleanupDestinationRead.IsCompleted)||(restorePointRead!=null&&!restorePointRead.IsCompleted)||
@@ -222,10 +222,14 @@ public partial class Shell : Window {
         if(RenderConfiguration(current))return;
         Heading(Label(page),current=="home"?Environment.MachineName:null);
         if(current=="drivers"){DriverPanel();AddReadStatus();return;}
-        if(current=="home"&&!welcomed)WelcomePanel();
+        if(current=="home"){
+            if(!welcomed)WelcomePanel();
+            if(cache.ContainsKey(CacheKey()))ShowReport(cache[CacheKey()],dates[CacheKey()]);
+            else LoadReport(revision,CacheKey(),current,en);
+            return;
+        }
         var actions=new WrapPanel();body.Children.Add(actions);
-        actions.Children.Add(Btn(current=="home"?T("Проверить компьютер","Check computer"):T("Обновить","Refresh"),delegate{cache.Remove(CacheKey());if(current=="home")ResetHomeAssessment();if(current=="drivers")ResetDriverPanel();Render();},true));
-        if(current=="home")foreach(var id in new[]{"drivers","profiles","recovery"}){var p=pages.First(x=>x.Id==id);actions.Children.Add(Btn(Label(p)+"  ›",delegate{Go(p.Id);},false));}
+        actions.Children.Add(Btn(T("Обновить","Refresh"),delegate{cache.Remove(CacheKey());Render();},true));
         LoadActions(actions,current,revision);
         AddSettingsLink(actions); AddReadStatus();
         if(MaintenanceVerificationPage)RenderMaintenanceVerification();
@@ -243,7 +247,7 @@ public partial class Shell : Window {
         var stop=Btn(T("Отменить сканирование","Cancel scan"),delegate{System.Threading.CancellationTokenSource c;if(cancellation.TryGetValue(key,out c))c.Cancel();},false);
         stop.HorizontalAlignment=HorizontalAlignment.Center;stop.Margin=new Thickness(0,10,0,0);scan.Children.Add(stop);
         try{cache[key]=await work;dates[key]=DateTime.Now;if(token==revision && !closed){Render();if(section=="home")BrandDesign.Enter(body);}}
-        catch(Exception e){if(token==revision && !closed){progress.Visibility=Visibility.Hidden;body.Children.Remove(activity);string message=e is OperationCanceledException?T("Сканирование отменено.","Scan cancelled."):e.GetBaseException().Message;body.Children.Add(Txt(message,14,Muted,false));}}
+        catch(Exception e){if(token==revision && !closed){progress.Visibility=Visibility.Hidden;body.Children.Remove(activity);string message=e is OperationCanceledException?T("Сканирование отменено.","Scan cancelled."):e.GetBaseException().Message;body.Children.Add(Txt(message,14,Muted,false));if(section=="home")body.Children.Add(HomeRetry());}}
         finally{if(pending.ContainsKey(key) && Object.ReferenceEquals(pending[key],work)){pending.Remove(key);cancellation[key].Dispose();cancellation.Remove(key);}}
     }
     private void ShowReport(string report,DateTime stamp){
@@ -284,8 +288,8 @@ public partial class Shell : Window {
     }
     private void WelcomePanel(){
         var panel=new StackPanel();panel.Children.Add(Txt(T("Начало работы","Welcome"),21,Fg,true));
-        var copy=Txt(T("Выберите язык и основной сценарий. Проверка собирает сведения локально. Вы сможете просмотреть и подтвердить настройки позже.",
-            "Choose your language and primary use. The check reads local data. You can review and confirm changes later."),13,Muted,false);
+        var copy=Txt(T("Выберите язык и основной сценарий. Для просмотра права администратора не нужны. При изменении системы Windows может запросить разрешение. Если отказаться, просмотр останется доступен.",
+            "Choose your language and primary use. Browsing needs no administrator rights. Windows may request permission for system changes. If you decline, you can still browse."),13,Muted,false);
         copy.Margin=new Thickness(0,6,0,12);panel.Children.Add(copy);
         var languages=new WrapPanel();languages.Children.Add(Btn("Русский",()=>SavePrefs(false,light),!en));languages.Children.Add(Btn("English",()=>SavePrefs(true,light),en));panel.Children.Add(languages);
         var scenarios=new WrapPanel();var selectors=new Dictionary<string,Button>();
