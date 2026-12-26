@@ -19,10 +19,10 @@ jobs:
       - name: Verify upstream build provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: 491a900fa2308462a25b20afcc9dbf08ed319e41
+          EXPECTED_SHA: 8d4ad1ed6eadeb2aff780431e33babcef0f68042
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51876596454" |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51877445806" |
             jq -e --arg sha "$EXPECTED_SHA" --arg repo "$GITHUB_REPOSITORY" '
               .head_sha==$sha and .head_repository.full_name==$repo and
               .event=="push" and .head_branch=="readiness/p0" and
@@ -32,8 +32,8 @@ jobs:
           name: Winluma-preview-x64
           path: ${{ runner.temp }}/candidate
           github-token: ${{ github.token }}
-          run-id: 51876596454
-      - name: Test the build from 491a900 on fresh Windows 11
+          run-id: 51877445806
+      - name: Test the build from 8d4ad1e on fresh Windows 11
         env:
           WINLUMA_DISCOVERY: 'true'
           WINLUMA_TEST_SOURCE: 'true'
