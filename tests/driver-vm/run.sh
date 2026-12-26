@@ -79,6 +79,7 @@ prepare() {
       if [[ "${SCENARIO:-}" == upgrade ]]; then cp "$RUNNER_TEMP/previous.exe" "$work/media/"; fi
     fi
   fi
+  if [[ "${WINLUMA_TWEAK_VM:-}" == true ]]; then cp tests/driver-vm/tweaks-ui.ps1 "$work/media/"; fi
   genisoimage -quiet -input-charset utf-8 -J -joliet-long -r -V WINLUMA_LAB -o "$work/lab.iso" "$work/media"
 }
 
@@ -200,6 +201,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 PY
 
 expected=BATCH-REBOOT-ROLLBACK
+if [[ -f "$work/media/tweaks-ui.ps1" ]]; then expected=TWEAK-UI; fi
 if [[ -f "$work/media/discovery.ps1" ]]; then expected=DISCOVERY-120; fi
 if [[ -f "$work/media/published.ps1" ]]; then expected=PUBLISHED-110-$MODE; fi
 if [[ "${WINLUMA_UPDATE_VM:-}" == true ]]; then expected=SIGNED-UPDATE-ROLLBACK; fi

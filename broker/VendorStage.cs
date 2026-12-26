@@ -288,8 +288,8 @@ namespace Wsm
                 if(confirm){
                     DriverHost.Confirm(DriverHost.T("Подготовить подписанный драйвер в Driver Store?","Stage the signed driver in Driver Store?")+"\n\n"+
                         request.Vendor+" / "+request.Class+"\n"+request.Instance+"\n"+hardware+"\n"+request.Inf+"\n\n"+
-                        DriverHost.T("Будет добавлен только пакет. Выберите устройство и драйвер для установки отдельно после подготовки.",
-                            "Only the package will be staged. Select the device and driver separately after staging."));
+                        DriverHost.T("Пакет останется в Driver Store. Привязка и запись для отката не создаются.",
+                            "Staging leaves the package in Driver Store. It creates no binding or rollback record."));
                 }
                 LiveMatch(request,inf);
                 PreparedDriver prepared=DriverStage.PublishVerifiedInf(inf);

@@ -350,6 +350,7 @@ namespace Wsm
                     var latest=Snapshot(devices,ref d,id);
                     if(!SamePackage(latest,active.Inf,active.Section,active.Version,active.Provider,active.Hash))
                         throw new InvalidOperationException("Active driver changed.");
+                    if(!reverse && bind!=null) DriverTicket.RequireValidatedBinding(after.Data);
                     if(bind!=null) reboot=bind(devices,ref d,ref target.Driver);
                 });
             });

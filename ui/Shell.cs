@@ -299,11 +299,11 @@ public partial class Shell : Window {
                 foreach(var choice in selectors){bool active=choice.Key==scenario;choice.Value.Background=active?Tint:Card;choice.Value.Foreground=active?Accent:Fg;choice.Value.BorderBrush=active?Accent:Line;}
             },welcomeScenario==scenario);selectors.Add(scenario,option);scenarios.Children.Add(option);
         }
-        panel.Children.Add(scenarios);
+        languages.Children.Add(scenarios);
         var finish=Btn(T("Сохранить выбор","Save selection"),delegate{
             using(var key=Registry.CurrentUser.CreateSubKey(PrefKey)){key.SetValue("WelcomeCompleted",1);key.SetValue("PreferredScenario",welcomeScenario);}
             welcomed=true;chosen.Clear();chosen.UnionWith(ProfileEngine.Preset(welcomeScenario));preset=welcomeScenario;Render();
-        },true);finish.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(finish);body.Children.Add(Surface(panel));
+        },true);finish.HorizontalAlignment=HorizontalAlignment.Left;languages.Children.Add(finish);body.Children.Add(Surface(panel));
     }
     private void Preferences(){
         Heading(T("Параметры приложения","Preferences"),null);

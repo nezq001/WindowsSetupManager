@@ -121,7 +121,7 @@ namespace Wsm
                 int issues=offers.Where(o=>o.Status=="missing"||o.Status=="problem").Select(o=>o.Instance??o.Title).Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 var counters=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Columns=5,Margin=new Thickness(0,9,0,8)};
                 counters.Children.Add(DriverCounter(driverSearchResult.DeviceCount,T("Устройств","Devices")));
-                counters.Children.Add(DriverCounter(updates,T("Проверенных обновлений","Confirmed updates")));
+                counters.Children.Add(DriverCounter(updates,T("Новых локальных версий","Newer local versions")));
                 counters.Children.Add(DriverCounter(wua,T("Windows Update","Windows Update")));
                 counters.Children.Add(DriverCounter(vendor,T("От производителей","Manufacturer offers")));
                 counters.Children.Add(DriverCounter(issues,T("Проблемные устройства","Device problems")));
@@ -131,8 +131,8 @@ namespace Wsm
                     var message=Txt(error,13,Muted,false);message.Margin=new Thickness(0,5,0,0);head.Children.Add(message);
                 }
                 if(updates==0){
-                    string localStatus=T("Проверенных локальных обновлений пока нет.","No confirmed local updates yet.");
-                    if(EligibleBatchOffers().Length>0)localStatus+=" "+T("Доступные внешние предложения можно отметить для загрузки и проверки в общей очереди.","Available external offers can be selected for download and verification in the combined queue.");
+                    string localStatus=T("Новых локальных версий пока нет.","No newer local versions yet.");
+                    if(EligibleBatchOffers().Length>0)localStatus+=" "+T("Внешние пакеты можно проверить отдельно.","External packages can be reviewed separately.");
                     head.Children.Add(Txt(localStatus,13,Muted,false));
                 }
                 if(available.Length==0&&pending==0&&issues==0)
@@ -174,10 +174,9 @@ namespace Wsm
         private void AddDriverOffer(Panel panel,UnifiedDriverOffer offer,bool canChange)
         {
             var item=new StackPanel();
-            var caption=Txt((offer.Source??"Windows")+"  •  "+DriverStatus(offer.Status),12,
-                offer.Status=="missing"||offer.Status=="problem"?Fg:Accent,true);
-            caption.Margin=new Thickness(0,5,0,3);item.Children.Add(caption);
-            item.Children.Add(Txt(String.IsNullOrWhiteSpace(offer.Device)?offer.Title:offer.Device,15,Fg,true));
+            var name=String.IsNullOrWhiteSpace(offer.Device)?offer.Title:offer.Device;
+            var summary=Txt(name+"  •  "+(offer.Source??"Windows")+"  •  "+DriverStatus(offer.Status),13,Fg,true);
+            if(!String.IsNullOrWhiteSpace(offer.Instance))item.Children.Add(Txt(offer.Instance,12,Muted,false));
             if(!String.IsNullOrWhiteSpace(offer.Device)&&!String.IsNullOrWhiteSpace(offer.Title)&&offer.Device!=offer.Title)
                 item.Children.Add(Txt(offer.Title,13,Fg,false));
             if(!String.IsNullOrWhiteSpace(offer.CurrentVersion)||!String.IsNullOrWhiteSpace(offer.CurrentInf))
@@ -187,8 +186,8 @@ namespace Wsm
                 var note=Txt(offer.Detail,13,Muted,false);note.Margin=new Thickness(0,4,0,5);item.Children.Add(note);
             }
             if(CanSelectBatchOffer(offer))
-                item.Children.Add(Txt(T("Пакет доступен в общей очереди обновления. При необходимости можно подготовить его отдельно.",
-                    "This package is available in the combined update queue. You can also prepare it separately."),12,Muted,false));
+                item.Children.Add(Txt(T("Установка не проверена. Подготовка пакета не создаёт запись для отката.",
+                    "Installation unverified. Staging creates no rollback record."),12,Muted,false));
             var actions=new WrapPanel();
             if(!String.IsNullOrEmpty(offer.WuaKey)&&offer.Status=="wua"){
                 string key=offer.WuaKey;
@@ -211,15 +210,16 @@ namespace Wsm
                     new System.Diagnostics.ProcessStartInfo("ms-settings:windowsupdate-optionalupdates"){UseShellExecute=true}),false));
             }
             item.Children.Add(actions);
-            panel.Children.Add(new Border{Child=item,BorderBrush=Line,BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(0,8,0,5),Margin=new Thickness(0,8,0,0)});
+            panel.Children.Add(new Expander{Header=summary,Content=item,Foreground=Fg,Margin=new Thickness(0,5,0,3),
+                IsExpanded=offer.Status=="missing"||offer.Status=="problem"});
         }
 
         private async void StageWuaDriver(UnifiedDriverOffer offer)
         {
             string title=T("Подготовить предложение Windows Update","Stage Windows Update offer");
             if(!Confirm(title,offer.Title+"\n"+offer.Detail+"\n\n"+
-                T("Windows повторно проверит предложение и добавит подписанный пакет в Driver Store. Для установки на устройство потребуется отдельное подтверждение.",
-                  "Windows will recheck the offer and stage the signed package in Driver Store. Installing it on a device requires separate confirmation.")))return;
+                T("Windows повторно проверит предложение и добавит подписанный пакет в Driver Store. Пакет останется в хранилище. Запись для отката не создаётся.",
+                  "Windows will recheck the offer and stage the signed package in Driver Store. It stays in the store. Staging creates no rollback record.")))return;
             bool english=en;
             busy=true;IsEnabled=false;progress.Visibility=Visibility.Visible;
             string report;
@@ -232,7 +232,7 @@ namespace Wsm
                         var refreshed=await Task.Run(()=>DriverNative.List().OrderBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(c=>c.Rank).ToArray());
                         driverCandidates=refreshed;
                         batchSelection.IntersectWith(refreshed.Select(DriverTicket.Key));
-                        report+="\n\n"+T("Список Driver Store обновлён. Выберите проверенный пакет перед установкой.","Driver Store refreshed. Select an eligible package before installation.");
+                        report+="\n\n"+T("Список Driver Store обновлён. Проверьте статус установки.","Driver Store refreshed. Check installation eligibility.");
                     }catch(Exception error){report+="\n"+T("Не удалось обновить Driver Store: ","Could not refresh Driver Store: ")+error.GetBaseException().Message;}
                 }
             }catch(Exception error){report=error.GetBaseException().Message;}

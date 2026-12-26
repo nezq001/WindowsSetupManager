@@ -61,13 +61,13 @@ namespace Wsm
         }
         private void ShowHomeState(Panel panel,HomeAssessment state){
             var heading=new DockPanel();
-            var retry=HomeRetry();DockPanel.SetDock(retry,Dock.Right);heading.Children.Add(retry);
+            var retry=HomeRetry();retry.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(retry,Dock.Right);heading.Children.Add(retry);
             var description=new StackPanel();
             description.Children.Add(Txt(T("Результаты локальной проверки","Local scan results"),13,Accent,true));
             string status=state.Incomplete?T("Проверка завершена частично","Some checks are unavailable"):
                 T("Локальная проверка завершена","Local scan complete");
             description.Children.Add(Txt(status,19,Fg,true));
-            string attention=state.AttentionCount>0?T("Требуют внимания разделы — ","Areas needing attention — ")+state.AttentionCount:
+            string attention=state.AttentionCount>0?T("Разделов с проблемами — ","Areas needing attention — ")+state.AttentionCount:
                 state.Incomplete?T("Недостаточно данных для полной оценки.","Insufficient data for a complete assessment."):
                 T("Срочных проблем по этим показателям нет.","No urgent issues in these checks.");
             description.Children.Add(Txt(attention,14,Fg,false));
@@ -76,10 +76,10 @@ namespace Wsm
             var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=2,Margin=new Thickness(0,0,-10,0)};
             grid.SizeChanged+=delegate{int columns=grid.ActualWidth>=930?3:grid.ActualWidth>=590?2:1;if(grid.Columns!=columns)grid.Columns=columns;};
             panel.Children.Add(grid);
-            string devices=CountText(state.DevicesWithProblems)+T(" проблемных устройств"," devices with problems")+
+            string devices=T("Проблемных устройств — ","Devices with problems — ")+CountText(state.DevicesWithProblems)+
                 T(" · без драйвера — "," · missing drivers — ")+CountText(state.MissingDrivers);
             string driverStatus=driverSearchRunning?T("Идёт поиск…","Searching…"):
-                driverSearchResult==null?T("Сетевой поиск не завершён","Online search not completed"):
+                driverSearchResult==null?T("Нет результатов онлайн-поиска","No online search results"):
                 T("Подтверждено локально — ","Confirmed locally — ")+ConfirmedDriverUpdates().Length+
                 (driverSearchResult.Errors.Length>0?T(" · неполный поиск"," · partial search"):"");
             HomeTile(grid,"drivers",devices+"\n"+driverStatus,T("Открыть драйверы","Review drivers"),state.DevicesWithProblems>0);

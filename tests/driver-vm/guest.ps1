@@ -157,6 +157,13 @@ try {
         & "$PSScriptRoot\update.ps1"
         return
     }
+    if(Test-Path "$PSScriptRoot\tweaks-ui.ps1"){
+        $installed=Start-Process "$PSScriptRoot\Winluma-Setup.exe" -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /SP- /LANG=english' -Wait -PassThru
+        if($installed.ExitCode -or !(Test-Path $app)){throw "Setup failed $($installed.ExitCode)"}
+        & "$PSScriptRoot\tweaks-ui.ps1"
+        Write-Lab 'WINLUMA-LAB PASS TWEAK-UI'
+        return
+    }
     if ($Bootstrap) {
         if (Test-Path "$root\guest.ps1") {
             & (Join-Path $root 'guest.ps1')

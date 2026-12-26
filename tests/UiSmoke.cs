@@ -1579,7 +1579,7 @@ namespace Wsm.Tests
                 }
                 Assert(Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")!=null&&Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"Local home assessment did not finish.");
                 var results=Descendants<TextBlock>(Field<StackPanel>("body")).Select(t=>t.Text).ToArray();
-                Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("devices with problems")||t.Contains("проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
+                Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("Devices with problems")||t.Contains("Проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
                 var assessmentPanel=new StackPanel();
                 Call("ShowHomeState",assessmentPanel,new HomeAssessment{DevicesWithProblems=5,MissingDrivers=2});
                 Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("5 ") && t.Text.Contains(" 2")),
@@ -1616,7 +1616,11 @@ namespace Wsm.Tests
                     Pump();
                     Assert(Field<StackPanel>("body").Children.OfType<Button>().Any(), "Global settings search returned no results.");
                     search.Clear();
+                    typeof(Shell).GetField("welcomed",Private).SetValue(window,true);
                     Call("Go","home");Pump();
+                    clock.Restart();
+                    while(!Descendants<TextBlock>(Field<StackPanel>("body")).Any(t=>t.Text==(english?"Local scan results":"Результаты локальной проверки"))&&clock.Elapsed.TotalSeconds<120){Pump();Thread.Sleep(80);}
+                    Assert(clock.Elapsed.TotalSeconds<120,"Dashboard did not finish in the selected language.");
                     CaptureHostedView(english?"WINLUMA_HOME_LIGHT":"WINLUMA_HOME_DARK","home dashboard");
                     Call("Go","profiles");Pump();
                     OptimizationSelection(english);
