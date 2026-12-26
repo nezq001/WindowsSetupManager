@@ -52,6 +52,13 @@ try{
     $main=Wait-Control 'window' {if($proc.MainWindowHandle -ne [IntPtr]::Zero){[AutomationElement]::FromHandle($proc.MainWindowHandle)}}
     $handle=[IntPtr]$main.Current.NativeWindowHandle
     Press $main 'Installed apps'
+    Press $main ('Help '+[char]0xb7+' F1')
+    $help=Wait-Dialog ('Help '+[char]0x2014+' Installed apps')
+    $text=$help.FindFirst([TreeScope]::Descendants,[PropertyCondition]::new([AutomationElement]::ControlTypeProperty,[ControlType]::Edit))
+    if(!$text.GetCurrentPattern([ValuePattern]::Pattern).Current.Value.Contains('Save data before removal.')){throw 'Incorrect app help'}
+    $help.GetCurrentPattern([WindowPattern]::Pattern).Close()
+    $null=Wait-Control 'return from help' {if($main.Current.IsEnabled){$true}}
+    Write-Output 'PASS Contextual help'
     $type=[Reflection.Assembly]::LoadFrom($exe).GetType('Wsm.SystemEngine',$true)
     $list=$type.GetMethod('OptionalAppInventory',[Reflection.BindingFlags]'Public,NonPublic,Static')
     $target=$list.Invoke($null,@()) | Where-Object State -CEQ 'Removable' | Select-Object -First 1

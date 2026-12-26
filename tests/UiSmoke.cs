@@ -1620,6 +1620,10 @@ namespace Wsm.Tests
                 string[] pages = {"profiles","optimization","tweaks","software","recovery","drivers","diagnostics","storage","network","security","apps","startup","services","privacy","repair","settings","home"};
                 foreach (var page in pages)
                 {
+                    var help=typeof(Shell).GetMethod("PageHelp",BindingFlags.Static|BindingFlags.NonPublic);
+                    var ru=(string)help.Invoke(null,new object[]{page,false});
+                    var enHelp=(string)help.Invoke(null,new object[]{page,true});
+                    Assert(ru.Length>30&&enHelp.Length>30&&ru!=enHelp,"Missing contextual help for "+page);
                     Call("Go", page);
                     Pump();
                     window.UpdateLayout();
