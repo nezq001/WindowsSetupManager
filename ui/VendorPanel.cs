@@ -138,6 +138,9 @@ namespace Wsm
                     if(item!=null){var device=(VendorDevice)item.Tag;if(vendorInstance!=device.Instance){vendorOffer=null;vendorNote=null;DiscardVendorInspection();vendorInstance=device.Instance;Dispatcher.BeginInvoke(new Action(()=>RefreshDriverPanel()));}}
                 };
                 panel.Children.Add(list);
+                if(initial.Vendor=="VirtIO")panel.Children.Add(Txt(T(
+                    @"Выберите папку NetKVM\w11\amd64 из образа virtio-win 0.1.302. Один пакет можно подготовить для нескольких одинаковых адаптеров.",
+                    @"Select NetKVM\w11\amd64 from the virtio-win 0.1.302 image. Stage once for matching adapters."),13,Muted,false));
                 var buttons=new WrapPanel();
                 Func<VendorDevice> currentDevice=()=> (VendorDevice)((ComboBoxItem)list.SelectedItem).Tag;
                 var search=Btn(T("Поиск официального пакета","Find official package"),()=>VendorSearch(currentDevice()),false);search.IsEnabled=!vendorBusy&&!driverSearchRunning;buttons.Children.Add(search);

@@ -63,11 +63,13 @@ namespace Wsm
         internal static bool ClassAllowed(string vendor,string cls){
             if(vendor=="NVIDIA"||vendor=="AMD")return String.Equals(cls,"Display",StringComparison.OrdinalIgnoreCase);
             if(vendor=="Intel")return new[]{"Display","Net","System"}.Contains(cls,StringComparer.OrdinalIgnoreCase);
+            if(vendor=="VirtIO")return String.Equals(cls,"Net",StringComparison.OrdinalIgnoreCase);
             if(vendor=="Realtek")return new[]{"Net","Media"}.Contains(cls,StringComparer.OrdinalIgnoreCase);
             return false;
         }
         internal static bool HardwareVendorMatches(string vendor,string hardwareId){
             if(String.IsNullOrWhiteSpace(hardwareId))return false;
+            if(vendor=="VirtIO")return Regex.IsMatch(hardwareId,@"\APCI\\VEN_1AF4&DEV_1041&SUBSYS_11001AF4(?:&REV_01(?:\\[^\\]+)?)?\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
             string pciVendor=vendor=="NVIDIA"?"10DE":vendor=="AMD"?"1002":vendor=="Intel"?"8086":vendor=="Realtek"?"10EC":null;
             if(pciVendor==null)return false;
             var options=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
@@ -79,6 +81,10 @@ namespace Wsm
         internal static bool DeviceAllowed(string vendor,string cls,string instance,string[] hardwareIds,string[] compatibleIds){
             if(!ClassAllowed(vendor,cls)||!HardwareVendorMatches(vendor,instance)||
                !(hardwareIds??new string[0]).Any(id=>HardwareVendorMatches(vendor,id)))return false;
+            if(vendor=="VirtIO"){
+                const string model=@"PCI\VEN_1AF4&DEV_1041&SUBSYS_11001AF4&REV_01";
+                return instance.StartsWith(model+@"\",StringComparison.OrdinalIgnoreCase)&&hardwareIds.Contains(model,StringComparer.OrdinalIgnoreCase);
+            }
             return !String.Equals(cls,"System",StringComparison.OrdinalIgnoreCase) ||
                 DriverTicket.IsChipset(instance,compatibleIds??new string[0]);
         }
@@ -86,6 +92,7 @@ namespace Wsm
             if(String.IsNullOrWhiteSpace(provider))return false;
             string[] names=vendor=="NVIDIA"?new[]{"NVIDIA","NVIDIA Corporation"}:
                 vendor=="AMD"?new[]{"AMD","Advanced Micro Devices","Advanced Micro Devices, Inc.","Advanced Micro Devices Inc.","ATI Technologies Inc."}:
+                vendor=="VirtIO"?new[]{"Red Hat, Inc."}:
                 vendor=="Intel"?new[]{"Intel","Intel Corporation","Intel Corp.","Intel(R) Corporation","Intel(R)"}:
                 vendor=="Realtek"?new[]{"Realtek","Realtek Semiconductor Corp.","Realtek Semiconductor Corp","Realtek Semiconductor Corporation"}:new string[0];
             return Array.Exists(names,name=>String.Equals(name,provider.Trim(),StringComparison.OrdinalIgnoreCase));
