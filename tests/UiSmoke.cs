@@ -1648,9 +1648,10 @@ namespace Wsm.Tests
                     CaptureHostedView(english?"WINLUMA_HOME_LIGHT":"WINLUMA_HOME_DARK","home dashboard");
                     Call("Go","profiles");Pump();
                     var rowMethod=typeof(Shell).GetMethod("OptionalAppRow",Private);
-                    foreach(string item in new[]{"Clipchamp","Outlook"}){
-                        var opt=new OptionalAppInfo{Label=item,Name=item,State="Removable",FullName="fixture",Family="fixture"};
+                    foreach(string item in new[]{"Clipchamp","Feedback Hub"}){
+                        var opt=new OptionalAppInfo{Label=item,Name=item=="Clipchamp"?"Clipchamp.Clipchamp":"Microsoft.WindowsFeedbackHub",State="Removable",FullName="fixture",Family="fixture"};
                         var row=(FrameworkElement)rowMethod.Invoke(window,new object[]{opt,english});
+                        Assert(Descendants<TextBlock>(row).Any(x=>x.Text==SystemEngine.OptionalAppPurpose(opt.Name,english)),"Missing package purpose.");
                         var remove=Descendants<Button>(row).Single();
                         Assert(System.Windows.Automation.AutomationProperties.GetName(remove).Contains(item),"Ambiguous app removal.");
                         opt.State="Blocked";
