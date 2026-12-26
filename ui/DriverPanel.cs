@@ -195,7 +195,7 @@ namespace Wsm
             if(driverCandidates!=null)batchSelection.IntersectWith(candidates.Select(DriverTicket.Key));
             externalBatchSelection.IntersectWith(external);
             if(external.Length>0&&suggested.Length>0){
-                var choose=Btn(T("Выбрать доступные предложения","Select available offers"),()=>{
+                var choose=Btn(T("Отметить предложения для сравнения","Select offers for comparison"),()=>{
                     batchSelection.Clear();externalBatchSelection.Clear();
                     foreach(var option in suggested.Take(DriverBatch.Limit))SetBatchChecked(option,true);
                     RefreshDriverPanel();
@@ -208,7 +208,7 @@ namespace Wsm
                 if(suggested.Length>DriverBatch.Limit)panel.Children.Add(Txt(T("Будут отмечены первые 20 устройств.","The first 20 devices will be checked."),12,Muted,false));
             }
             if(choices.Length>0){
-                var choose=Btn(T("Выбрать проверенные обновления","Select confirmed updates"),()=>{
+                var choose=Btn(validated.Length>0?T("Выбрать для установки","Select for installation"):T("Отметить новые версии для сравнения","Select newer versions for comparison"),()=>{
                     batchSelection.Clear();externalBatchSelection.Clear();
                     foreach(var candidate in choices.Take(DriverBatch.Limit))batchSelection.Add(DriverTicket.Key(candidate));
                     RefreshDriverPanel();
@@ -221,13 +221,14 @@ namespace Wsm
             var checkedItems=new List<CheckBox>();
             var count=Txt("",13,Fg,true);
             count.Margin=new Thickness(0,8,0,3);
-            var start=Btn(T("Загрузить, проверить и обновить выбранные","Download, verify and update selected"),delegate {
+            var start=Btn(T("Сохранить копии и установить драйверы","Back up and install selected drivers"),delegate {
                 var selected=checkedItems.Where(c=>c.IsChecked==true).Select(c=>c.Tag).ToArray();
-                if(!canChange||selected.Length==0||selected.Length>DriverBatch.Limit||
+                if(!canChange||selected.Any(x=>!DriverTicket.ValidatedBinding(x as DriverCandidate))||selected.Length==0||selected.Length>DriverBatch.Limit||
                     selected.Select(BatchInstance).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=selected.Length)return;
                 RunMixedDriverBatch(selected.OfType<DriverCandidate>().ToArray(),selected.OfType<UnifiedDriverOffer>().ToArray());
             },true);
             start.Margin=new Thickness(0,6,0,7);
+            var reason=Txt("",13,Accent,false);
             Action selectionChanged=()=>{
                 int selected=checkedItems.Count(c=>c.IsChecked==true);
                 var selectedDevices=new HashSet<string>(checkedItems.Where(c=>c.IsChecked==true).Select(c=>BatchInstance(c.Tag)),StringComparer.OrdinalIgnoreCase);
@@ -235,11 +236,15 @@ namespace Wsm
                 if(selected>DriverBatch.Limit)count.Text+=T("  •  Снимите лишние отметки","  •  Uncheck excess packages");
                 foreach(var check in checkedItems)
                     check.IsEnabled=check.IsChecked==true||selected<DriverBatch.Limit||selectedDevices.Contains(BatchInstance(check.Tag));
-                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit&&selectedDevices.Count==selected&&
-                    checkedItems.Where(c=>c.IsChecked==true).All(c=>DriverTicket.ValidatedBinding(c.Tag as DriverCandidate));
+                int blocked=checkedItems.Count(c=>c.IsChecked==true&&!DriverTicket.ValidatedBinding(c.Tag as DriverCandidate));
+                reason.Text=blocked>0?T("Только для сравнения — ","Comparison only — ")+blocked+
+                    T(". Снимите эти отметки. Установить можно только проверенные на стенде версии.",". Uncheck these items. Only lab-tested versions can be installed."):"";
+                reason.Visibility=blocked>0?Visibility.Visible:Visibility.Collapsed;
+                start.IsEnabled=canChange&&selected>0&&selected<=DriverBatch.Limit&&selectedDevices.Count==selected&&blocked==0;
                 start.Opacity=start.IsEnabled?1:0.5;
             };
             panel.Children.Add(count);
+            panel.Children.Add(reason);
             panel.Children.Add(Txt(T("Для установки выберите только проверенные в VM пакеты. Winluma создаст резервную копию исходных драйверов. При сбое или перезагрузке очередь остановится.",
                 "Select only VM-tested packages for installation. Updates start with original drivers backed up. Failure or restart stops the queue."),12,Muted,false));
             panel.Children.Add(start);

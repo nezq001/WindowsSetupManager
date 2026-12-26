@@ -85,7 +85,7 @@ namespace Wsm
                 T(" · без драйвера — "," · missing drivers — ")+CountText(state.MissingDrivers);
             string driverStatus=driverSearchRunning?T("Идёт поиск…","Searching…"):
                 driverSearchResult==null?T("Нет результатов онлайн-поиска","No online search results"):
-                T("Подтверждено локально — ","Confirmed locally — ")+ConfirmedDriverUpdates().Length+
+                InstallableDriverSummary()+
                 (driverSearchResult.Errors.Length>0?T(" · неполный поиск"," · partial search"):"");
             HomeTile(grid,"drivers",devices+"\n"+driverStatus,T("Открыть драйверы","Review drivers"),state.DevicesWithProblems>0);
             HomeTile(grid,"optimization",T("Профиль для сравнения · ","Compare profile · ")+PresetLabel(welcomeScenario),T("Выбрать профиль","Choose profile"),false);

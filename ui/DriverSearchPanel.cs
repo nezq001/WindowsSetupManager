@@ -84,11 +84,21 @@ namespace Wsm
                 .Select(g=>g.OrderByDescending(c=>Version.Parse(c.Version)).ThenBy(c=>c.Rank).ThenBy(DriverTicket.Key,StringComparer.Ordinal).First())
                 .OrderBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(c=>c.Instance,StringComparer.OrdinalIgnoreCase).ToArray();
         }
+        private string InstallableDriverSummary()
+        {
+            if(!DriverCenter.Installed)return T("Режим просмотра • для установки нужен Setup","Review only • Setup is required for installation");
+            if(loadingCandidates)return T("Проверка локальных пакетов…","Checking local packages…");
+            if(candidateError!=null)return T("Доступность установки неизвестна","Installation eligibility unknown");
+            int count=(driverCandidates??new DriverCandidate[0]).Where(c=>DriverTicket.ValidatedBinding(c))
+                .Select(c=>c.Instance).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            return T("Устройств с проверенной установкой — ","Devices eligible for installation — ")+count;
+        }
+
         private string DriverStatus(string status)
         {
             switch(status)
             {
-                case "update": return T("Обновление подтверждено","Confirmed update");
+                case "update": return T("Более новая локальная версия","Newer local version");
                 case "alternate": return T("Совместимая альтернатива","Compatible alternative");
                 case "missing": return T("Драйвер отсутствует","Missing driver");
                 case "problem": return T("Требуется диагностика","Device problem");
@@ -154,6 +164,7 @@ namespace Wsm
                 counters.Children.Add(DriverCounter(vendor,T("От производителей","Manufacturer offers")));
                 counters.Children.Add(DriverCounter(issues,T("Проблемные устройства","Device problems")));
                 head.Children.Add(counters);
+                head.Children.Add(Txt(InstallableDriverSummary(),14,Fg,true));
                 head.Children.Add(Txt(T("Проверено: ","Checked: ")+driverSearchTime.ToString("g"),12,Muted,false));
                 foreach(string error in driverSearchResult.Errors??new string[0]){
                     var message=Txt(error,13,Muted,false);message.Margin=new Thickness(0,5,0,0);head.Children.Add(message);
