@@ -136,7 +136,12 @@ namespace Wsm
             var scan=Btn(driverSearchRunning?T("Идёт поиск…","Searching…"):T("Поиск","Search"),SearchDrivers,true);
             scan.IsEnabled=!driverSearchRunning&&!vendorBusy&&!loadingCandidates;scan.Width=200;scan.MinHeight=45;scan.FontSize=16;
             scan.HorizontalAlignment=HorizontalAlignment.Left;
-            head.Children.Add(scan);
+            var actions=new WrapPanel();actions.Children.Add(scan);
+            var local=Btn(T("Поиск без интернета","Search offline"),ScanDriverStore,false);
+            local.IsEnabled=scan.IsEnabled;local.MinHeight=45;actions.Children.Add(local);
+            head.Children.Add(actions);
+            if(driverSearchResult!=null)head.Children.Add(Txt(T("Поиск без интернета обновляет только локальные версии. Сетевые предложения сохраняются.","Offline search refreshes only local versions. Existing online offers are retained."),12,Muted,false));
+            if(loadingCandidates)head.Children.Add(Txt(T("Проверяем локальное хранилище драйверов…","Checking the local Driver Store…"),13,Muted,false));
             if(driverSearchRunning){
                 bool stopping=driverScanCancel!=null&&driverScanCancel.IsCancellationRequested;
                 string step=driverScanStage==0?T("Устройства, Driver Store, Windows Update и производители","Devices, Driver Store, Windows Update and manufacturers"):
@@ -285,8 +290,6 @@ namespace Wsm
             tools.Children.Add(Txt(T("Дополнительная диагностика, сохранение драйверов и управление скрытыми предложениями Windows Update.",
                 "Additional diagnostics, driver backup and management of hidden Windows Update offers."),13,Muted,false));
             var bar=new WrapPanel{Margin=new Thickness(0,8,0,0)};tools.Children.Add(bar);
-            var local=Btn(T("Обновить только Driver Store","Refresh Driver Store only"),ScanDriverStore,false);
-            local.IsEnabled=!driverSearchRunning&&!loadingCandidates&&!vendorBusy;bar.Children.Add(local);
             string title=T("Инвентаризация и история","Inventory and history");
             bar.Children.Add(Btn(title,()=>{bool english=en;RunRead("driver-details",title,()=>SystemEngine.Read("drivers",english));},false));
             AddSettingsLink(bar);

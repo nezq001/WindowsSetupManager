@@ -217,6 +217,7 @@ namespace Wsm.Tests
             var external=Field<HashSet<UnifiedDriverOffer>>("externalBatchSelection");external.Clear();
             Call("Go","drivers");Pump();
             var panel=Field<StackPanel>("body");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Search offline":"Поиск без интернета")),"Offline search is missing.");
             string search=english?"Search":"Поиск";
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,search))==1,"Missing or duplicate unified search.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("Offline fixture")),"Missing partial-source error.");
@@ -273,6 +274,8 @@ namespace Wsm.Tests
             Assert(Descendants<TextBlock>(panel).Count(t=>t.Text.Contains(batchId.ToString("N")))==2,"Batch backup location missing from the driver history.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text.Contains(english?"Verification is pending":"Проверка ожидает")),"Pending restart state is missing from the driver history.");
             Assert(Descendants<TextBlock>(panel).Any(t=>t.Text==(english?"Active INF ":"Активный INF ")+differentProvider.Inf),"Missing verified active INF in driver history.");
+            Assert(Descendants<Button>(panel).Any(b=>Equals(b.Content,english?"Verify active INFs":"Проверить активные INF")),"History refresh missing.");
+            Assert(Descendants<Button>(panel).Any(b=>(System.Windows.Automation.AutomationProperties.GetName(b)??"").EndsWith(differentProvider.Instance)),"Rollback lacks device identity.");
             Assert(Descendants<Button>(panel).Count(b=>Equals(b.Content,english?"Roll back driver":"Откатить драйвер"))==1,"Rollback offered to a pending restart or missing for a verified driver.");
             typeof(Shell).GetField("driverCandidates",Private).SetValue(window,new DriverCandidate[0]);
             Call("Go","drivers");panel=Field<StackPanel>("body");

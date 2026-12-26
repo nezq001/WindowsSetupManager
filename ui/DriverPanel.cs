@@ -102,6 +102,14 @@ namespace Wsm
             VendorPanel();
             DriverTools();
 
+            if (rollbackOptions != null || rollbackError != null){
+                var verify=Btn(T("Проверить активные INF","Verify active INFs"),delegate{
+                    if(loadingRollbacks)return;
+                    rollbackError=null;rollbackOptions=null;FindRollbacks();RefreshDriverPanel();
+                },false);
+                verify.IsEnabled=!loadingRollbacks&&!driverSearchRunning&&!vendorBusy&&!loadingCandidates;
+                verify.HorizontalAlignment=HorizontalAlignment.Left;body.Children.Add(verify);
+            }
             if (rollbackOptions == null && !loadingRollbacks && rollbackError == null) FindRollbacks();
             if (rollbackError != null) body.Children.Add(Surface(Txt(T("Откат недоступен: ","Rollback unavailable: ") + rollbackError,13,Muted,false)));
             if (rollbackOptions == null || rollbackOptions.Length == 0) return;
@@ -114,7 +122,11 @@ namespace Wsm
                 string transition = record.TargetInf + " → " + restoredInf;
                 rollback.Children.Add(Txt(record.Selection.Name + Environment.NewLine + record.Instance + Environment.NewLine + transition,13,Fg,true));
                 rollback.Children.Add(Txt(DriverJournal.Describe(record.Status,en),13,Muted,false));
-                if(!String.IsNullOrEmpty(record.ActiveInf))rollback.Children.Add(Txt(T("Активный INF ","Active INF ")+record.ActiveInf,12,Muted,false));
+                if(!String.IsNullOrEmpty(record.ActiveInf)){
+                    var active=Txt(T("Активный INF ","Active INF ")+record.ActiveInf,12,Muted,false);
+                    AutomationProperties.SetName(active,record.Instance+" — "+active.Text);
+                    rollback.Children.Add(active);
+                }
                 if(record.BackupId.HasValue)
                     rollback.Children.Add(Txt(T("Резервная копия","Backup") + Environment.NewLine +
                         System.IO.Path.Combine(DriverCenter.BackupRoot,record.BackupId.Value.ToString("N")),12,Muted,false));
@@ -128,12 +140,13 @@ namespace Wsm
                           "Windows will check the device and original package again. A restart may be required.");
                     if(choice.BackupId.HasValue)details+=Environment.NewLine+T("Если исходный пакет удалён из Driver Store, программа проверит резервную копию и попробует восстановить его.",
                         "If the original package has been removed from the Driver Store, Winluma will check the backup and attempt to restore it.");
-                    if (!Confirm(title,details)) return;
+                    if (!PreviewConfirm(title,details,T("Восстановить исходный драйвер","Restore original driver"))) return;
                     bool english = en;
                     ResetDriverPanel();
                     RunAction(title,() => DriverCenter.Run("rollback",choice.Id.ToString("N"),english));
                 },false);
-                button.IsEnabled = canChange;
+                AutomationProperties.SetName(button,button.Content+" — "+choice.Instance);
+                button.IsEnabled = canChange&&!loadingRollbacks&&!driverSearchRunning&&!vendorBusy&&!loadingCandidates;
                 button.HorizontalAlignment = HorizontalAlignment.Left;
                 rollback.Children.Add(button);
             }
@@ -251,6 +264,7 @@ namespace Wsm
             Action<object,string,string> addOption=(option,label,guid)=>{
                 var check=new CheckBox { IsChecked=BatchChecked(option), Content=Txt(label,13,Fg,false),
                     Tag=option,Foreground=Fg,Margin=new Thickness(0,5,0,0),ToolTip=DriverTicket.Risk(guid,en)};
+                AutomationProperties.SetName(check,option is DriverCandidate?label:label+" — "+BatchInstance(option));
                 check.Checked+=delegate {
                     var conflicts=checkedItems.Where(c=>!Object.ReferenceEquals(c,check)&&c.IsChecked==true&&
                         String.Equals(BatchInstance(c.Tag),BatchInstance(option),StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -272,7 +286,7 @@ namespace Wsm
                 panel.Children.Add(Txt(T("Подготовленные пакеты Driver Store","Staged Driver Store packages"),15,Fg,true));
                 foreach(var item in candidates){
                     string label=item.Name+"  •  "+item.CurrentVersion+" → "+item.Version+"  •  "+item.Inf+"  •  "+BindingStatus(item);
-                    addOption(item,label,item.ClassGuid);
+                    addOption(item,label+Environment.NewLine+item.Instance,item.ClassGuid);
                 }
             }
             selectionChanged();
