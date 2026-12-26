@@ -84,49 +84,5 @@ public partial class Shell {
         catch(Exception e){if(token==revision)body.Children.Add(Txt(e.GetBaseException().Message,14,Muted,false));}
         finally{if(token==revision)progress.Visibility=Visibility.Hidden;}
     }
-    private void Software(){
-        Heading(T("Установка программ","Software center"),T("Пакеты из каталога WinGet. Выберите программы и действие.","Packages from the WinGet catalog. Select apps and an action."));
-        var setup=new WrapPanel();
-        setup.Children.Add(Btn(T("Выбрать базовый набор разработки","Select basic developer tools"),delegate{
-            packages.Clear();packages.UnionWith(SoftwareEngine.DeveloperPreset());Render();
-        },false));
-        setup.Children.Add(Btn(T("Проверить среду разработки","Check developer environment"),delegate{
-            bool english=en;RunRead("developer-software",T("Среда разработки","Developer environment"),()=>DeveloperEnvironment.Report(english));
-        },false));
-        setup.Children.Add(Btn(T("История WinGet","WinGet history"),delegate{
-            bool english=en;
-            RunRead("software-history",T("История WinGet","WinGet history"),()=>SoftwareEngine.History(english));
-        },false));
-        setup.Children.Add(Btn(T("Снять все отметки","Clear selection"),delegate{packages.Clear();Render();},false));
-        body.Children.Add(setup);
-        var row=new WrapPanel();body.Children.Add(row);
-        foreach(string op in new[]{"install","upgrade","uninstall"}){
-            string label=op=="install"?T("Установить","Install"):op=="upgrade"?T("Обновить","Upgrade"):T("Удалить","Uninstall");
-            row.Children.Add(Btn(label,delegate{
-                string[] ids=Ordered(SoftwareEngine.Ids,packages);if(!EnsureSelected(ids))return;bool english=en;
-                string summary=label+"\n\n"+String.Join("\n",ids.Select(id=>SoftwareEngine.Label(id,english)+"  •  "+id))+"\n\n"+T("Для пакетов действуют условия их издателей. Установщик может запросить права администратора.","Publisher terms apply. A package installer may request administrator privileges.");
-                if(op=="uninstall")summary+="\n"+T("Удаление может затронуть данные программы. Автоматический откат недоступен.","Removal can affect application data. Automatic rollback is unavailable.");
-                if(PreviewConfirm(label,summary,label))RunAction(label,()=>SoftwareEngine.Run(ids,op,english));
-            },op=="install"));
-        }
-        row.Children.Add(Btn(T("Импорт списка","Import list"),delegate{
-            string file=Browse(false,"wsm-apps");if(file==null)return;var ids=SoftwareEngine.Import(file);packages.Clear();packages.UnionWith(ids);Render();
-        },false));
-        row.Children.Add(Btn(T("Экспорт списка","Export list"),delegate{
-            var ids=Ordered(SoftwareEngine.Ids,packages);if(!EnsureSelected(ids))return;
-            string file=Browse(true,"wsm-apps");if(file!=null)SoftwareEngine.Export(file,ids);
-        },false));
-        foreach(var group in SoftwareEngine.Ids.GroupBy(id=>SoftwareEngine.Category(id,en))){
-            var card=new StackPanel();card.Children.Add(Txt(group.Key,16,Fg,true));
-            foreach(string id in group){
-                var check=new CheckBox{Tag=id,Content=Txt(SoftwareEngine.Label(id,en),14,Fg,true),Foreground=Fg,Margin=new Thickness(0,9,0,0),IsChecked=packages.Contains(id)};
-                check.Checked+=delegate{packages.Add(id);};check.Unchecked+=delegate{packages.Remove(id);};card.Children.Add(check);
-                string detail=SoftwareEngine.Detail(id,en);
-                card.Children.Add(Txt(id+(String.IsNullOrEmpty(detail)?"":"  ·  "+detail),12,Muted,false));
-            }
-            body.Children.Add(Surface(card));
-        }
-        AddReadStatus();
-    }
 }
 }

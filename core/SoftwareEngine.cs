@@ -93,12 +93,18 @@ namespace Wsm
         {
             return RunPackages(ids,operation,en,HistoryDirectory,SystemEngine.ExecutePackage);
         }
-        internal static string RunPackages(string[] ids,string operation,bool en,string directory,Func<string,string,bool,int> execute)
+        internal static string RunPackages(string[] ids,string operation,bool en,string directory,Func<string,string,bool,int> execute,
+            System.Threading.CancellationToken stop=default(System.Threading.CancellationToken),Action<int,string> starting=null)
         {
             if(!new[]{"install","upgrade","uninstall"}.Contains(operation)) throw new ArgumentException("Unknown operation");
             var result=new List<string>();
-            string[] selected=Validate(ids);
+            string[] selected=Validate(ids).ToArray();
             for(int i=0;i<selected.Length;i++){
+                if(stop.IsCancellationRequested) {
+                    result.Add((en?"Stopped. Not attempted: ":"Остановлено. Не запускались: ")+String.Join(", ",selected.Skip(i)));
+                    break;
+                }
+                if(starting!=null)starting(i,selected[i]);
                 try {result.Add(ManagePackage(selected[i],operation,en,directory,execute));}
                 catch(Exception ex) {
                     result.Add(ex.GetBaseException().Message);

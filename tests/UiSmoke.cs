@@ -323,6 +323,18 @@ namespace Wsm.Tests
             Descendants<Button>(panel).Single(b=>Equals(b.Content,english?"Select basic developer tools":"Выбрать базовый набор разработки")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Assert(Field<HashSet<string>>("packages").SetEquals(SoftwareEngine.DeveloperPreset()),"Developer starter package selection failed.");
             Assert(Descendants<CheckBox>(Field<StackPanel>("body")).Any(c=>Equals(c.Tag,"Rustlang.Rustup")&&c.IsChecked==false),"Optional Rust package missing or preselected.");
+            var softwareBody=Field<StackPanel>("body");
+            var query=Descendants<TextBox>(softwareBody).Single(x=>Equals(x.Tag,"package-search"));
+            query.Text="firefoX";Pump();
+            var visibleApps=Descendants<CheckBox>(softwareBody).Where(c=>SoftwareEngine.Ids.Contains(c.Tag as string)&&c.IsVisible).ToArray();
+            Assert(visibleApps.Length==1 && Equals(visibleApps[0].Tag,"Mozilla.Firefox"),"Package filtering failed.");
+            visibleApps[0].IsChecked=true;
+            query.Text="";
+            var selectedOnly=Descendants<CheckBox>(softwareBody).Single(c=>Equals(c.Tag,"only-selected"));
+            selectedOnly.IsChecked=true;Pump();
+            Assert(Descendants<CheckBox>(softwareBody).Count(c=>SoftwareEngine.Ids.Contains(c.Tag as string)&&c.IsVisible)==5,"Filtered selection lost packages.");
+            selectedOnly.IsChecked=false;visibleApps[0].IsChecked=false;Pump();
+            if(!english)CaptureHostedView("WINLUMA_CAPTURE_SOFTWARE","WinGet catalog");
         }
 
         private static StorageCleanupCandidate CleanupFixture(string name,string category,long size)

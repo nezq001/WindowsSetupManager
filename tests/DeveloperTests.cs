@@ -16,6 +16,15 @@ internal static class DeveloperTests
         string log=Path.Combine(dir,"winget-v1.tsv");
         try {
             Check(PackageHistory.Report(dir,true).Contains("No package") && !Directory.Exists(dir),"empty history is read-only");
+            using(var stop=new System.Threading.CancellationTokenSource()){
+                int attempts=0,progress=0;
+                string stopped=SoftwareEngine.RunPackages(new[]{"Git.Git","7zip.7zip"},"install",true,dir,
+                    (pkg,op,en)=>{attempts++;stop.Cancel();return 0;},stop.Token,
+                    (index,id)=>{if(index==0 && id=="Git.Git")progress++;});
+                Check(progress==1 && attempts==1 && stopped.Contains("Not attempted: 7zip.7zip") &&
+                    !PackageHistory.Report(dir,true).Contains("7zip"),"stop after current package without phantom history");
+                File.Delete(log);
+            }
             int calls=0;
             string report=SoftwareEngine.RunPackages(new[]{"Git.Git","7zip.7zip","Mozilla.Firefox"},"upgrade",true,dir,
                 (pkg,op,en)=>++calls==1?0:-1);
