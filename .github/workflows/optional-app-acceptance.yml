@@ -1,0 +1,21 @@
+name: Optional app UI in a disposable server guest
+on:
+  push:
+    branches: [readiness/p0]
+    paths: ['tests/optional-app-acceptance.ps1', '.github/workflows/optional-app-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: ./build.ps1
+      - name: Verify named prompt, cancellation and user-only package removal
+        shell: powershell
+        env:
+          WINLUMA_DISPOSABLE_APP_TEST: 'yes'
+        run: ./tests/optional-app-acceptance.ps1
