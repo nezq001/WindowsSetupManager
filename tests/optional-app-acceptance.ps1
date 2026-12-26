@@ -11,7 +11,7 @@ $exe=(Resolve-Path 'build\WindowsSetupManager.exe').Path
 $key='HKCU:\Software\WindowsSetupManager\UI'
 New-Item $key -Force | Out-Null
 Set-ItemProperty $key Language en
-Set-ItemProperty $key WelcomeCompleted 1
+Set-ItemProperty $key WelcomeCompleted 0
 $proc=Start-Process $exe -PassThru
 function Wait-Control($label,[scriptblock]$read){
     $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -51,6 +51,26 @@ function Package-Count {
 try{
     $main=Wait-Control 'window' {if($proc.MainWindowHandle -ne [IntPtr]::Zero){[AutomationElement]::FromHandle($proc.MainWindowHandle)}}
     $handle=[IntPtr]$main.Current.NativeWindowHandle
+    $null=Wait-Control 'first-run local results' {Find-ByName $main 'Local scan results'}
+    Press $main 'Save selection'
+    $null=Wait-Control 'saved profile' {
+        $saved=Get-ItemProperty $key
+        if($saved.WelcomeCompleted -eq 1 -and $saved.PreferredScenario -eq 'Balanced'){$true}
+    }
+    Press $main 'Scan again'
+    $null=Wait-Control 'repeat scan' {Find-ByName $main 'Local scan results'}
+    Write-Output 'PASS Welcome, local assessment, independent preferences readback and rescan'
+    function Read-InfInventory {
+        $items=Get-ChildItem -LiteralPath "$env:windir\INF" -Filter 'oem*.inf' -File | Sort-Object Name
+        if(!$items){throw 'No OEM inventory for comparison'}
+        ($items | ForEach-Object {$_.Name+':'+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}) -join '|'
+    }
+    $prior=Read-InfInventory
+    Press $main 'Check drivers online'
+    Press $main 'Cancel search'
+    $null=Wait-Control 'cancelled search result' {Find-ByName $main 'Search cancelled. No packages were staged.'}
+    if((Read-InfInventory) -cne $prior){throw 'Published OEM INF inventory changed'}
+    Write-Output 'PASS Online search cancellation, published OEM INF names and hashes unchanged'
     Press $main 'Installed apps'
     Press $main ('Help '+[char]0xb7+' F1')
     $help=Wait-Dialog ('Help '+[char]0x2014+' Installed apps')
@@ -62,7 +82,7 @@ try{
     $type=[Reflection.Assembly]::LoadFrom($exe).GetType('Wsm.SystemEngine',$true)
     $list=$type.GetMethod('OptionalAppInventory',[Reflection.BindingFlags]'Public,NonPublic,Static')
     $target=$list.Invoke($null,@()) | Where-Object State -CEQ 'Removable' | Select-Object -First 1
-    if(!$target){Write-Output 'BLOCKED No removable catalog app for this hosted user';return}
+    if(!$target){throw 'BLOCKED No removable catalog app for this hosted user'}
     $before=Package-Count
     if(!$before){throw 'Missing test baseline'}
     Write-Output "OBSERVED $($target.Name) $($target.Version)"

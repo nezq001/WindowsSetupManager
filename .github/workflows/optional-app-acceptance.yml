@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./build.ps1
-      - name: Verify named prompt, cancellation and user-only package removal
+      - name: Verify first launch, search cancellation, help and user-only package removal
         shell: powershell
         env:
           WINLUMA_DISPOSABLE_APP_TEST: 'yes'
