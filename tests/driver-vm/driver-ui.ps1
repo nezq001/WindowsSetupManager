@@ -1,6 +1,30 @@
 using namespace System.Windows.Automation
-param([ValidateSet('Install','Rollback','Verify')][string]$Step)
+param([ValidateSet('Inspect','Install','Rollback','Verify')][string]$Step)
 $ErrorActionPreference='Stop'
+if($Step -eq 'Inspect'){
+    $outputFile=Join-Path $env:USERPROFILE 'inspection.txt'
+    try{
+        if($env:COMPUTERNAME -ine 'WinlumaLab' -or $env:USERNAME -ine 'LabReader' -or
+            (Get-CimInstance Win32_ComputerSystem).Model -cne 'Disposable driver VM'){throw 'Wrong lab account or machine'}
+        $assembly=[Reflection.Assembly]::LoadFrom("$env:ProgramFiles\Windows Setup Manager\WindowsSetupManager.exe")
+        $adapters=@([Wsm.VendorDrivers]::Devices() | Where-Object Vendor -EQ 'VirtIO' | Sort-Object Instance)
+        if($adapters.Count -ne 2){throw 'Missing VirtIO devices'}
+        $path=Join-Path $PSScriptRoot 'new'
+        $inspection=[Wsm.VendorDrivers]::InspectDetailed($adapters[0],$path,$true)
+        try{
+            $candidate=$inspection.Candidates[0]
+            if($inspection.Candidates.Length -ne 1 -or $candidate.Hash -ine (Get-FileHash "$path\netkvm.inf").Hash -or
+                $candidate.Version -ne '100.103.104.30200'){throw 'Unexpected NetKVM preview'}
+            $prepare=$assembly.GetType('Wsm.VendorPackage',$true).GetMethod('Prepare',[Reflection.BindingFlags]'NonPublic,Static')
+            $ticket=$prepare.Invoke($null,[object[]]@($inspection.PSObject.BaseObject,$candidate.PSObject.BaseObject))
+            [IO.File]::WriteAllText($outputFile,$ticket)
+        }finally{$inspection.Dispose()}
+    }catch{
+        [IO.File]::WriteAllText($outputFile,$_.Exception.GetBaseException().Message+' '+$_.ScriptStackTrace)
+        exit 1
+    }
+    exit 0
+}
 Confirm-LabGuest
 . "$PSScriptRoot\desktop.ps1"
 
