@@ -232,11 +232,15 @@ try {
             Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
             $credential=[pscredential]::new("$env:COMPUTERNAME\LabReader",$password)
             $reader=Start-Process powershell.exe -Credential $credential -LoadUserProfile -WorkingDirectory $root -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File $root\driver-ui.ps1 Inspect"
-            if(!$reader.WaitForExit(180000)){throw 'Inspection deadline'}
+            $observer=Get-Process -Id $reader.Id
+            $null=$observer.Handle
+            if(!$observer.WaitForExit(180000)){throw 'Inspection deadline'}
+            $observer.WaitForExit()
+            Write-Lab "IMPORT inspection exit=$($observer.ExitCode)"
             $profilePath=(Get-CimInstance Win32_UserProfile | Where-Object SID -EQ $user.SID.Value).LocalPath
             if(!$profilePath){throw 'Missing ordinary profile'}
             $result=Get-Content -LiteralPath "$profilePath\inspection.txt" -Raw
-            if($reader.ExitCode -ne 0 -or $result.Trim() -cnotmatch '^[a-f0-9]{64}$'){throw "Inspection failed $result"}
+            if($observer.ExitCode -ne 0 -or $result.Trim() -cnotmatch '^[a-f0-9]{64}$'){throw "Inspection failed $result"}
             $ticket=$result.Trim()
             Write-Lab "IMPORT verified signed NetKVM as ordinary user $newHash"
             $relative="WindowsSetupManager\VendorPrepared"
