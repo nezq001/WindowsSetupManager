@@ -2,7 +2,7 @@ name: Optional app UI in a disposable server guest
 on:
   push:
     branches: [readiness/p0]
-    paths: ['tests/optional-app-acceptance.ps1', '.github/workflows/optional-app-acceptance.yml']
+    paths: ['tests/driver-vm/tweaks-ui.ps1', 'tests/optional-app-acceptance.ps1', '.github/workflows/optional-app-acceptance.yml']
 permissions:
   contents: read
 jobs:
@@ -19,3 +19,8 @@ jobs:
         env:
           WINLUMA_DISPOSABLE_APP_TEST: 'yes'
         run: ./tests/optional-app-acceptance.ps1
+      - name: Verify shortcut preview, apply and restore through the desktop
+        shell: powershell
+        env:
+          WINLUMA_DISPOSABLE_TWEAK_TEST: 'yes'
+        run: ./tests/driver-vm/tweaks-ui.ps1

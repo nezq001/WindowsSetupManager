@@ -1,6 +1,15 @@
 using namespace System.Windows.Automation
 $ErrorActionPreference='Stop'
-Confirm-LabGuest
+if($env:WINLUMA_DISPOSABLE_TWEAK_TEST -ceq 'yes'){
+    if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true' -or
+       $env:GITHUB_REPOSITORY -cne 'nezq001/Winluma' -or $env:USERNAME -ne 'runneradmin' -or
+       (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3){
+        throw 'Disposable hosted Windows Server VM required'
+    }
+    $app=(Resolve-Path 'build\WindowsSetupManager.exe').Path
+}else{
+    Confirm-LabGuest
+}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
@@ -111,4 +120,5 @@ try {
         $key.Dispose()
     }
 }
-Write-Lab 'PASS TWEAK-UI'
+if($env:WINLUMA_DISPOSABLE_TWEAK_TEST -ceq 'yes'){Write-Output 'PASS TWEAK-UI'}
+else{Write-Lab 'PASS TWEAK-UI'}
