@@ -293,6 +293,11 @@ namespace Wsm
             string title=T("Инвентаризация и история","Inventory and history");
             bar.Children.Add(Btn(title,()=>{bool english=en;RunRead("driver-details",title,()=>SystemEngine.Read("drivers",english));},false));
             AddSettingsLink(bar);
+            string logTitle=T("Журнал подготовки INF","INF publication history");
+            bar.Children.Add(Btn(logTitle,()=>ReportDialog(logTitle,
+                T("Последние 32 операции. Время UTC. Наличие пакета в Driver Store не означает, что устройство его использует.",
+                  "Last 32 operations in UTC. A staged package may not be active on any device.")+
+                Environment.NewLine+Environment.NewLine+RegistryDriverJournal.PublicationReport(en)),false));
             LoadDriverTools(bar,revision);
             var expander=new Expander{Header=Txt(T("Инструменты и диагностика","Tools and diagnostics"),16,Fg,true),Content=tools,IsExpanded=driverToolsExpanded,Foreground=Fg};
             expander.Expanded+=delegate{driverToolsExpanded=true;};expander.Collapsed+=delegate{driverToolsExpanded=false;};

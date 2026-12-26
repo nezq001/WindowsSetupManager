@@ -101,7 +101,7 @@ namespace Wsm
                 return row.RestoredInf;
             if(!row.BackupId.HasValue)throw new InvalidOperationException(T("Исходный пакет отсутствует в Driver Store, резервной копии нет.","The original package is missing from Driver Store and no backup was recorded."));
             string source=DriverBackup.PathFor(row.BackupId.Value,selection);
-            var restored=DriverStage.PublishVerifiedInf(source);
+            var restored=DriverStage.PublishVerifiedInf(source,"Backup");
             if(!String.Equals(restored.Hash,selection.CurrentHash,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Restored INF differs from the original package.");
             DriverNative.Validate(selection.WithOriginalInf(restored.Inf),true);

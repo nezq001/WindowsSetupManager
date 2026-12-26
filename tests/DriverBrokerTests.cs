@@ -47,7 +47,13 @@ internal static class DriverBrokerTests
             string verified=DriverStage.VerifyPackage(work,"Monitor",@"MONITOR\DELD0DA");
             AssertNoMatchingDevice(verified);
             string hash=HashInf(verified);
-            PreparedDriver published=DriverStage.PublishVerifiedInf(verified);
+            RegistryDriverJournal.RecordPublication("fixture|Monitor test|"+hash+"|?",false);
+            if(!RegistryDriverJournal.PublicationReport(true).Contains("Publication unconfirmed"))
+                throw new InvalidDataException("Unfinished publication reported as verified.");
+            PreparedDriver published=DriverStage.PublishVerifiedInf(verified,"Monitor test");
+            string audit=RegistryDriverJournal.PublicationReport(true);
+            if(!audit.Contains(hash)||!audit.Contains("Verified in Driver Store • "+published.Inf))
+                throw new InvalidDataException("Missing publication audit.");
             string systemInf=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"INF",published.Inf);
             if(!String.Equals(published.Hash,hash,StringComparison.Ordinal)||!String.Equals(HashInf(systemInf),hash,StringComparison.Ordinal))
                 throw new InvalidDataException("Published signed monitor INF differs from the verified source.");
@@ -162,7 +168,7 @@ internal static class DriverBrokerTests
                 throw new InvalidDataException("WUA target instance, class or hardware match");
             foreach(string badInf in new[]{"relative.inf",Path.Combine(dir,"outside.inf")}){
                 bool rejected=false;
-                try{DriverStage.PublishVerifiedInf(badInf);}catch(InvalidDataException){rejected=true;}
+                try{DriverStage.PublishVerifiedInf(badInf,"Negative test");}catch(InvalidDataException){rejected=true;}
                 if(!rejected)throw new InvalidDataException("INF outside the protected workspace accepted.");
             }
             Console.WriteLine("PASS Windows Update selection: exact instance, class, hardware/compatible ID, canonical revision and protected INF path.");

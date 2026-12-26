@@ -44,6 +44,30 @@ namespace Wsm
     internal sealed class RegistryDriverJournal : IDriverJournalStore
     {
         private const string Path = @"SOFTWARE\WindowsSetupManager\DriverTransactions";
+        // Publication survives a cancelled or failed binding. Never use this log as a rollback ticket.
+        private const string StagePath=@"SOFTWARE\WindowsSetupManager\DriverPublication";
+        internal static void RecordPublication(string entry,bool completed){
+            using(var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))
+            using(var key=machine.CreateSubKey(StagePath)){
+                var entries=key.GetValue("Recent") as string[]??new string[0];
+                key.SetValue("Recent",new[]{entry}.Concat(entries.Skip(completed?1:0)).Take(32).ToArray(),RegistryValueKind.MultiString);
+                key.Flush();
+            }
+        }
+        internal static string PublicationReport(bool en){
+            using(var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))
+            using(var key=machine.OpenSubKey(StagePath,false)){
+                var entries=key==null?null:key.GetValue("Recent") as string[];
+                if(entries==null||entries.Length==0)return en?"No publications recorded.":"Записей о подготовке пока нет.";
+                return String.Join(Environment.NewLine+Environment.NewLine,entries.Take(32).Select(entry=>{
+                    var parts=entry.Split('|');
+                    if(parts.Length!=4||entry.Length>256)throw new InvalidDataException("Invalid publication record.");
+                    return parts[0]+"   "+parts[1]+Environment.NewLine+"SHA-256   "+parts[2]+Environment.NewLine+
+                        (parts[3]=="?"?(en?"Publication unconfirmed. Check the Driver Store.":"Публикация не подтверждена. Проверьте Driver Store."):
+                        (en?"Verified in Driver Store • ":"Проверено в Driver Store • ")+parts[3]);
+                }));
+            }
+        }
         internal static JavaScriptSerializer Serializer()
         {
             return new JavaScriptSerializer { MaxJsonLength=65536, RecursionLimit=6 };
