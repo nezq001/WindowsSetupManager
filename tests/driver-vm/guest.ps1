@@ -63,11 +63,14 @@ function Confirm-Catalog([string]$Directory) {
     }
 }
 
-function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [string[]]$ExpectedText) {
+function Invoke-DriverBroker([string]$Verb, [string]$Ticket, [string]$Button, [string[]]$ExpectedText, $process=$null) {
     if (!('LabDialog' -as [type])) {
         Add-Type -Path (Join-Path $root 'LabDialog.cs')
     }
-    $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
+    if(!$process){
+        if($driverUI){throw 'Expected broker launched by the application'}
+        $process = Start-Process -FilePath $broker -ArgumentList @($Verb, $Ticket) -PassThru
+    }
     $confirmed = $false
     $deadline = [datetime]::UtcNow.AddMinutes(3)
     while ([datetime]::UtcNow -lt $deadline) {
@@ -170,6 +173,9 @@ try {
             return
         }
         New-Item -ItemType Directory -Path $root, $evidence -Force | Out-Null
+        if(Test-Path "$PSScriptRoot\driver-ui.ps1"){
+            Copy-Item "$PSScriptRoot\driver-ui.ps1","$PSScriptRoot\desktop.ps1" -Destination $root
+        }
         foreach ($file in @('guest.ps1','LabDialog.cs','driver-lab-evidence.ps1','Winluma-Setup.exe','portable.zip','old','new')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Recurse
         }
@@ -182,6 +188,7 @@ try {
         return
     }
 
+    $driverUI=Test-Path "$root\driver-ui.ps1"
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmmss')
     $marker = Join-Path $root "$boot.lock"
     if (Test-Path $marker) { return }
@@ -225,9 +232,13 @@ try {
             $entry[0]
         })
         $null = Write-Phase Baseline $devices $plan.Inf
-        $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
-        $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
-        Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
+        if($driverUI){
+            & "$root\driver-ui.ps1" Install
+        }else{
+            $key = $assembly.GetType('Wsm.DriverTicket', $true).GetMethod('Key')
+            $ticket = ($plan | ForEach-Object { $key.Invoke($null, [object[]]@($_.PSObject.BaseObject)) }) -join ','
+            Invoke-DriverBroker 'batch-backup' $ticket 'Back up and update' ($devices + @($plan.Inf))
+        }
         $rows = @([Wsm.DriverJournal]::Records() | Where-Object { $_.Instance -in $devices })
         if ($rows.Count -ne 2 -or @($rows | Where-Object Phase -NE 'InstallAccepted').Count -or
             !$rows[0].BackupId -or $rows[0].BackupId -ne $rows[1].BackupId) {
@@ -240,17 +251,23 @@ try {
     if (!(Test-Path (Join-Path $evidence 'Installed.json'))) {
         $installed = Write-Phase Installed
         $baseline = Get-Content -Raw -LiteralPath (Join-Path $evidence 'Baseline.json') | ConvertFrom-Json
-        foreach ($device in $installed.Devices) {
-            $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
-            Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
-                $device.Instance, $device.Active.Inf, $before.Active.Inf)
+        if($driverUI){
+            & "$root\driver-ui.ps1" Rollback
+        }else{
+            foreach ($device in $installed.Devices) {
+                $before = $baseline.Devices | Where-Object Instance -EQ $device.Instance
+                Invoke-DriverBroker 'rollback' ([guid]$device.TransactionId).ToString('N') 'Yes' @(
+                    $device.Instance, $device.Active.Inf, $before.Active.Inf)
+            }
         }
         Start-NextBoot
         return
     }
-    $null = Write-Phase Restored
+    $restored = Write-Phase Restored
+    if($driverUI){ & "$root\driver-ui.ps1" Verify }
     Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name $taskName -ErrorAction SilentlyContinue
-    Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'
+    if($driverUI){Write-Lab 'WINLUMA-LAB PASS UI-BATCH-REBOOT-ROLLBACK'}
+    else{Write-Lab 'WINLUMA-LAB PASS BATCH-REBOOT-ROLLBACK'}
 } catch {
     Write-Lab ("WINLUMA-LAB FAIL " + $_.Exception.GetBaseException().Message + ' ' + $_.ScriptStackTrace)
     throw
