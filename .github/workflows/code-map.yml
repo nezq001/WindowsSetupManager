@@ -1,0 +1,42 @@
+name: Winluma code map
+on:
+  push:
+    branches: [readiness/p0]
+    paths: ['**.cs', '.github/workflows/code-map.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  map:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Extract C# structure locally on the disposable runner
+        run: |
+          python3 -m venv "$RUNNER_TEMP/map"
+          source "$RUNNER_TEMP/map/bin/activate"
+          pip install --quiet 'https://github.com/Graphify-Labs/graphify/archive/93060102f482ff4c757344187fe51b0192bdc3ad.zip'
+          mkdir "$RUNNER_TEMP/src"
+          git ls-files -z '*.cs' | xargs -0 cp --parents -t "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src"
+          graphify extract . --code-only
+          python - <<'PY'
+          import json,pathlib,collections
+          graph=json.loads(next(pathlib.Path('.').rglob('graph.json')).read_text())
+          nodes={n['id']:n.get('source_file','') for n in graph['nodes']}
+          edges=graph.get('links',graph.get('edges',[]))
+          print("GRAPH",len(nodes),len(edges))
+          assert len(nodes)>50 and edges
+          pairs=collections.Counter((nodes.get(e['source']),nodes.get(e['target'])) for e in edges)
+          for (a,b),cnt in pairs.most_common():
+              if a!=b and any(x in str(a) for x in ['HomeDashboard','OptimizationPanel','DriverSearchPanel','Shell.cs','HomeAssessment']):
+                  print("EDGE",a,b,cnt)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Winluma-code-map
+          path: ${{ runner.temp }}/src/**/graph.json
+          if-no-files-found: error
