@@ -45,7 +45,11 @@ namespace Wsm
             if(!homeAssessmentTask.IsCompleted){
                 panel.Children.Add(BrandDesign.Scanner(Accent,Line,Tint));
                 panel.Children.Add(stage);timer.Start();
-                var cancelButton=Btn(T("Отменить проверку","Cancel assessment"),CancelHomeAssessment,false);
+                Button cancelButton=null;
+                cancelButton=Btn(T("Отменить проверку","Cancel assessment"),delegate{
+                    CancelHomeAssessment();timer.Stop();cancelButton.IsEnabled=false;
+                    stage.Text=T("Отмена запрошена. Ожидаем ответа Windows.","Cancellation requested. Waiting for Windows.");
+                },false);
                 cancelButton.HorizontalAlignment=HorizontalAlignment.Left;panel.Children.Add(cancelButton);
                 UpdateStatus();
             }
@@ -98,7 +102,7 @@ namespace Wsm
             panel.Children.Add(more);
             var review=new StackPanel();
             review.Children.Add(Txt(T("Рекомендуемые действия","Recommended actions"),17,Fg,true));
-            if(state.AntivirusHealth==2||state.FirewallHealth==2)HomeLink(review,"security",T("Проверить защиту","Check protection"),SecuritySummary(state));
+            if(state.AntivirusHealth!=0||state.FirewallHealth!=0)HomeLink(review,"security",T("Проверить защиту","Check protection"),SecuritySummary(state));
             if(state.DevicesWithProblems>0)HomeLink(review,"drivers",T("Проверить устройства","Review devices"),devices);
             if(state.LowSpaceVolumes>0)HomeLink(review,"storage",T("Оценить очистку","Preview cleanup"),T("Свободно менее 10% на томах — ","Volumes below 10% free — ")+state.LowSpaceVolumes);
             if(state.RecentErrors>0)HomeLink(review,"diagnostics",T("Посмотреть события","Review events"),T("Ошибки и критические события за сутки — ","Errors and critical events in 24h — ")+state.RecentErrors+(state.RecentErrors==100?"+":""));

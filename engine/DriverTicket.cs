@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -30,8 +31,30 @@ namespace Wsm
         }
         // NetKVM on the two VirtIO adapters in VM run 51644149139. Published
         // OEM names and PCI location are assigned by Windows, so do not pin them.
+        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+        private struct PlatformVersion {
+            internal uint Size,Major,Minor,Build,Platform;
+            [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] internal string ServicePack;
+            internal ushort ServiceMajor,ServiceMinor,Suite;
+            internal byte ProductType,Reserved;
+        }
+        [DllImport("kernel32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]
+        private static extern bool GetVersionExW(ref PlatformVersion version);
+        [DllImport("kernel32.dll",ExactSpelling=true)]
+        private static extern bool IsWow64Process2(IntPtr process,out ushort processMachine,out ushort nativeMachine);
+        internal static bool BindingPlatform(byte product,ushort process,ushort native) {
+            // VER_NT_WORKSTATION, native process, IMAGE_FILE_MACHINE_AMD64.
+            return product==1 && process==0 && native==0x8664;
+        }
         internal static bool ValidatedBinding(DriverCandidate c) {
-            return ValidatedBinding(c,Environment.OSVersion.Version.Build);
+            if(c==null || IntPtr.Size!=8)return false;
+            try {
+                var version=new PlatformVersion{Size=(uint)Marshal.SizeOf(typeof(PlatformVersion))};
+                ushort process,native;
+                return GetVersionExW(ref version) && IsWow64Process2(new IntPtr(-1),out process,out native) &&
+                    BindingPlatform(version.ProductType,process,native) && ValidatedBinding(c,(int)version.Build);
+            } catch(EntryPointNotFoundException){return false;}
+              catch(DllNotFoundException){return false;}
         }
         internal static bool ValidatedBinding(DriverCandidate c,int build) {
             const string model=@"PCI\VEN_1AF4&DEV_1041&SUBSYS_11001AF4&REV_01\";

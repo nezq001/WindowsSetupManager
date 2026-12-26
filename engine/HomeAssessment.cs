@@ -12,11 +12,11 @@ namespace Wsm
         public double? FreeGiB;
         public int? OptionalApps,RecentErrors;
         public int AttentionCount {
-            get {return (AntivirusHealth==2||FirewallHealth==2?1:0)+(DevicesWithProblems>0?1:0)+(LowSpaceVolumes>0?1:0);}
+            get {return (AntivirusHealth>=2||FirewallHealth>=2?1:0)+(DevicesWithProblems>0?1:0)+(LowSpaceVolumes>0?1:0);}
         }
         public bool Incomplete {
             get {return String.IsNullOrWhiteSpace(Windows)||!DevicesWithProblems.HasValue||!MissingDrivers.HasValue||
-                !AntivirusHealth.HasValue||!FirewallHealth.HasValue||!StartupEntries.HasValue||!FreeGiB.HasValue||
+                !AntivirusHealth.HasValue||!FirewallHealth.HasValue||AntivirusHealth==1||FirewallHealth==1||!StartupEntries.HasValue||!FreeGiB.HasValue||
                 !LowSpaceVolumes.HasValue||!CachedUpdates.HasValue||!OptionalApps.HasValue||!RecentErrors.HasValue;}
         }
     }

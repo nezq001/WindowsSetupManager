@@ -89,6 +89,11 @@ internal static class DriverBrokerTests
             CurrentHash="1F3D96F255FD38EFD0EC6C0474F1D14A82D3DED8A326D5D2383E97E26CCFC3E7",
             Hash="60F7C0FF6815B6EDC7A8ACF2B46B83C4605DDFBACBCD74B15C9D9653159A3A45"
         };
+        if(!DriverTicket.BindingPlatform(1,0,0x8664) || DriverTicket.BindingPlatform(3,0,0x8664) ||
+            DriverTicket.BindingPlatform(2,0,0x8664) || DriverTicket.BindingPlatform(0,0,0x8664) ||
+            DriverTicket.BindingPlatform(1,0x8664,0xaa64) || DriverTicket.BindingPlatform(1,0,0xaa64) ||
+            DriverTicket.BindingPlatform(1,0x14c,0x8664) || DriverTicket.BindingPlatform(1,0,0))
+            throw new Exception("Driver binding requires native AMD64 Windows client.");
         if(!DriverTicket.ValidatedBinding(c,26100)||DriverTicket.ValidatedBinding(c,26200))
             throw new Exception("NetKVM reference build policy failed.");
         foreach(Action<DriverCandidate> change in new Action<DriverCandidate>[] {

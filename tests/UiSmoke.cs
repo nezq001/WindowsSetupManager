@@ -1580,6 +1580,13 @@ namespace Wsm.Tests
                 Assert(Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask")!=null&&Field<System.Threading.Tasks.Task<HomeAssessment>>("homeAssessmentTask").Status==System.Threading.Tasks.TaskStatus.RanToCompletion,"Local home assessment did not finish.");
                 var results=Descendants<TextBlock>(Field<StackPanel>("body")).Select(t=>t.Text).ToArray();
                 Assert(results.Any(t=>t=="Local scan results"||t=="Результаты локальной проверки")&&results.Any(t=>t.Contains("Devices with problems")||t.Contains("Проблемных устройств"))&&results.Any(t=>t.Contains("WMI entries")||t.Contains("записей WMI"))&&results.Any(t=>t.Contains("10%")||t.Contains("local cache")||t.Contains("локальном кэше")),"Local dashboard results or count labels missing.");
+                var protection=new HomeAssessment{Windows="Test",DevicesWithProblems=0,MissingDrivers=0,StartupEntries=0,FreeGiB=25,
+                    LowSpaceVolumes=0,CachedUpdates=0,OptionalApps=0,RecentErrors=0,AntivirusHealth=0,FirewallHealth=0};
+                Assert(!protection.Incomplete && protection.AttentionCount==0,"Healthy provider state misclassified.");
+                protection.FirewallHealth=1;
+                Assert(protection.Incomplete,"Unmonitored firewall looks healthy.");
+                protection.FirewallHealth=0;protection.AntivirusHealth=3;
+                Assert(protection.AttentionCount==1,"Snoozed protection omitted.");
                 var assessmentPanel=new StackPanel();
                 Call("ShowHomeState",assessmentPanel,new HomeAssessment{DevicesWithProblems=5,MissingDrivers=2});
                 Assert(Descendants<TextBlock>(assessmentPanel).Any(t=>t.Text.Contains("5 ") && t.Text.Contains(" 2")),
